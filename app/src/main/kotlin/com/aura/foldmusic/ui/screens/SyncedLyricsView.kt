@@ -1,61 +1,63 @@
 package com.aura.foldmusic.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.FormatQuote
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.aura.foldmusic.models.LyricLine
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.ui.components.LyricSweep
+import com.aura.foldmusic.ui.components.rememberSmoothTime
+import kotlinx.coroutines.delay
 import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
 
 /**
- * Live synced lyrics with word-by-word illumination, soft-blurred inactive lines,
- * tap any lyric line to seek directly to that moment, and bottom Sync Offset + Speed Matcher bar.
+ * Lyrics on the open screen. The line being sung stays a third of the way down and its words light up in
+ * time; scroll away to read ahead and it comes back by itself. Songs without timing read as plain text.
  */
 @Composable
 fun SyncedLyricsView(
@@ -65,244 +67,124 @@ fun SyncedLyricsView(
     modifier: Modifier = Modifier
 ) {
     val lines = state.currentLyrics
-    val effectiveTime = state.effectiveLyricTime
-    val activeIdx = state.activeLyricIndex
-    val listState = rememberLazyListState()
-
-    LaunchedEffect(activeIdx) {
-        if (activeIdx != null && activeIdx in lines.indices) {
-            listState.animateScrollToItem(
-                index = activeIdx,
-                scrollOffset = if (compactMode) -40 else -160
-            )
+    if (lines.isEmpty()) {
+        Box(modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    when {
+                        !state.hasActiveTrack -> "Lyrics show up here"
+                        state.isFetchingLyrics -> "Looking for lyrics…"
+                        else -> "No lyrics for this song"
+                    },
+                    color = Color.White.copy(alpha = 0.85f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center
+                )
+                if (!state.isFetchingLyrics) Text(
+                    if (state.hasActiveTrack) "Instrumental, or nobody has added them yet. You can import an .lrc file in Settings, under Lyrics."
+                    else "Play something in Spotify or any music app.",
+                    color = Color.White.copy(alpha = 0.60f), fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center
+                )
+            }
         }
+        return
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        when {
-            state.isFetchingLyrics && lines.isEmpty() -> {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
-                        Text("Pulling synced lyrics…", color = Color.White.copy(alpha = 0.65f), fontSize = 14.sp)
-                    }
-                }
-            }
+    val active = state.activeLyricIndex
+    val list = rememberLazyListState((active ?: 0).coerceIn(lines.indices))
+    val time = rememberSmoothTime(state.effectiveLyricTime, state.isPlaying)
+    val dragged by list.interactionSource.collectIsDraggedAsState()
+    var reading by remember { mutableStateOf(false) }
+    val size = if (compactMode) 20 else 29
 
-            lines.isEmpty() -> {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.FormatQuote,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.38f),
-                            modifier = Modifier.size(38.dp)
-                        )
-                        Text(
-                            text = "No lyrics found for this track",
-                            color = Color.White.copy(alpha = 0.72f),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Play any song in Spotify, Apple Music, YouTube Music, or Local Files to sync live lyrics automatically.",
-                            color = Color.White.copy(alpha = 0.48f),
-                            fontSize = 12.5.sp,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            }
+    LaunchedEffect(dragged, state.areLyricsTimed) {
+        if (!state.areLyricsTimed) return@LaunchedEffect
+        if (dragged) reading = true else if (reading) { delay(3500); reading = false }
+    }
 
-            else -> {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(
-                        top = if (compactMode) 16.dp else 44.dp,
-                        bottom = if (compactMode) 60.dp else 140.dp,
-                        start = if (compactMode) 12.dp else 22.dp,
-                        end = if (compactMode) 12.dp else 22.dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(if (compactMode) 14.dp else 22.dp),
-                    modifier = Modifier.weight(1f).fillMaxWidth()
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val lead = maxHeight * if (compactMode) 0.28f else 0.32f
+        LaunchedEffect(active, reading, lines) {
+            if (active == null || reading || active !in lines.indices) return@LaunchedEffect
+            val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == active }
+            // Glide when the line is on screen; jump there after a seek
+            if (item != null) list.animateScrollBy(item.offset.toFloat(), spring(dampingRatio = 1f, stiffness = 60f))
+            else list.scrollToItem(active)
+        }
+        LazyColumn(
+            state = list,
+            contentPadding = PaddingValues(top = lead, bottom = maxHeight * 0.55f),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        Brush.verticalGradient(0f to Color.Transparent, 0.10f to Color.Black, (if (compactMode) 0.80f else 0.70f) to Color.Black, (if (compactMode) 1f else 0.89f) to Color.Transparent),
+                        blendMode = BlendMode.DstIn
+                    )
+                }
+        ) {
+            itemsIndexed(lines, key = { _, line -> line.id }) { i, line ->
+                val on = i == active
+                val away = active?.let { abs(i - it) } ?: 0
+                val scale by animateFloatAsState(if (on) 1f else 0.90f, spring(0.82f, 170f), label = "line_scale")
+                val alpha by animateFloatAsState(
+                    when {
+                        !state.areLyricsTimed || on -> 1f
+                        reading -> 0.75f
+                        active != null && i < active -> 0.38f
+                        else -> (0.66f - away * 0.07f).coerceAtLeast(0.34f)
+                    },
+                    spring(stiffness = Spring.StiffnessLow), label = "line_alpha"
+                )
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(remember { MutableInteractionSource() }, null, enabled = state.areLyricsTimed) {
+                            controller.haptics.tap(state.glowSettings.hapticControls)
+                            controller.seekToLyric(line)
+                            reading = false
+                        }
+                        .padding(horizontal = if (compactMode) 8.dp else 16.dp, vertical = if (compactMode) 6.dp else 11.dp)
+                        .graphicsLayer {
+                            val s = if (state.areLyricsTimed) scale else 0.80f
+                            scaleX = s; scaleY = s; this.alpha = alpha
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                        }
                 ) {
-                    itemsIndexed(lines, key = { _, line -> line.id }) { idx, line ->
-                        val isActive = idx == activeIdx
-                        val isPast = activeIdx != null && idx < activeIdx
-                        val distance = activeIdx?.let { abs(idx - it) } ?: 3
-
-                        LyricRowItem(
-                            line = line,
-                            currentTime = effectiveTime,
-                            isActive = isActive,
-                            isPast = isPast,
-                            distanceFromActive = distance,
-                            compactMode = compactMode,
-                            onTap = {
-                                val target = (line.timestamp - state.lyricOffset) / max(0.5, state.lyricSpeed)
-                                controller.seekTo(target)
-                            }
-                        )
-                    }
-                }
-
-                if (!compactMode) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                    ) {
-                        LyricSyncFooterBar(state = state, controller = controller)
-                    }
+                    val style = TextStyle(fontSize = size.sp, lineHeight = (size * 1.26f).sp, fontWeight = FontWeight.Bold)
+                    if (on) LyricSweep(line, time, Color.White, Color.White.copy(alpha = 0.42f), style)
+                    else Text(line.text, color = Color.White, style = style, modifier = Modifier.fillMaxWidth())
                 }
             }
+        }
+        if (!compactMode && state.areLyricsTimed) TimingPill(state, controller, Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 4.dp))
+    }
+}
+
+/** Closed: one quiet word. Open: nudge this song's lyrics earlier or later. */
+@Composable
+private fun TimingPill(state: AuraUiState, controller: AuraController, modifier: Modifier) {
+    var open by remember { mutableStateOf(false) }
+    val haptics = state.glowSettings.hapticControls
+    LaunchedEffect(open, state.lyricOffset) { if (open) { delay(6000); open = false } }
+    AnimatedContent(
+        open,
+        transitionSpec = { fadeIn(spring(stiffness = 500f)) togetherWith fadeOut(spring(stiffness = 900f)) },
+        label = "timing", modifier = modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.30f))
+    ) { shown ->
+        if (!shown) {
+            PillText(if (state.lyricOffset == 0.0) "Timing" else "Timing %+.1f s".format(state.lyricOffset)) { controller.haptics.tap(haptics); open = true }
+        } else Row(verticalAlignment = Alignment.CenterVertically) {
+            PillText("Later") { controller.haptics.faderDetent(haptics); controller.adjustLyricOffset(-0.2) }
+            Text("%+.1f s".format(state.lyricOffset), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            PillText("Sooner") { controller.haptics.faderDetent(haptics); controller.adjustLyricOffset(0.2) }
         }
     }
 }
 
 @Composable
-private fun LyricRowItem(
-    line: LyricLine,
-    currentTime: Double,
-    isActive: Boolean,
-    isPast: Boolean,
-    distanceFromActive: Int,
-    compactMode: Boolean,
-    onTap: () -> Unit
-) {
-    val scale by animateFloatAsState(
-        targetValue = if (isActive) 1.02f else 0.985f,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 320f),
-        label = "lyric_scale"
-    )
-    val blurDp = if (isActive) 0.dp else min(2.2f, distanceFromActive * 0.6f).dp
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onTap)
-            .padding(horizontal = 12.dp, vertical = if (compactMode) 5.dp else 8.dp)
-    ) {
-        if (isActive) {
-            val annotated = buildAnnotatedString {
-                if (line.words.isEmpty()) {
-                    withStyle(SpanStyle(color = Color.White)) { append(line.text) }
-                } else {
-                    line.words.forEachIndexed { idx, w ->
-                        if (idx > 0) append(" ")
-                        val prog = when {
-                            currentTime >= w.endTime -> 1.0
-                            currentTime <= w.startTime -> 0.0
-                            else -> (currentTime - w.startTime) / max(0.05, w.endTime - w.startTime)
-                        }
-                        val alpha = (0.42 + 0.58 * prog).toFloat()
-                        withStyle(SpanStyle(color = Color.White.copy(alpha = alpha))) {
-                            append(w.text)
-                        }
-                    }
-                }
-            }
-            Text(
-                text = annotated,
-                fontSize = if (compactMode) 20.sp else 28.sp,
-                lineHeight = if (compactMode) 26.sp else 36.sp,
-                fontWeight = FontWeight.Bold
-            )
-        } else {
-            val opacity = if (isPast) 0.30f else max(0.24f, 0.56f - distanceFromActive * 0.08f)
-            Text(
-                text = line.text,
-                color = Color.White.copy(alpha = opacity),
-                fontSize = if (compactMode) 17.sp else 24.sp,
-                lineHeight = if (compactMode) 23.sp else 31.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = if (blurDp > 0.dp) Modifier.blur(blurDp) else Modifier
-            )
-        }
-    }
-}
-
-@Composable
-private fun LyricSyncFooterBar(
-    state: AuraUiState,
-    controller: AuraController
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.42f))
-            .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
-        Text("Sync", color = Color.White.copy(alpha = 0.55f), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-        SyncChip("-0.5s") { controller.adjustLyricOffset(-0.5) }
-        Text(
-            text = "%+.1fs".format(state.lyricOffset),
-            color = Color.White,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace
-        )
-        SyncChip("+0.5s") { controller.adjustLyricOffset(0.5) }
-
-        Box(modifier = Modifier.width(1.dp).height(14.dp).background(Color.White.copy(alpha = 0.16f)))
-
-        Text("Speed", color = Color.White.copy(alpha = 0.55f), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.12f))
-                .clickable { controller.adjustLyricSpeed(-0.05) }
-        ) {
-            Icon(Icons.Rounded.Remove, null, tint = Color.White, modifier = Modifier.size(13.dp))
-        }
-        Text(
-            text = "%.2fx".format(state.lyricSpeed),
-            color = Color.White,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace
-        )
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.12f))
-                .clickable { controller.adjustLyricSpeed(0.05) }
-        ) {
-            Icon(Icons.Rounded.Add, null, tint = Color.White, modifier = Modifier.size(13.dp))
-        }
-
-        if (abs(state.lyricOffset) > 0.05 || abs(state.lyricSpeed - 1.0) > 0.01) {
-            SyncChip("Reset") { controller.resetLyricSync() }
-        }
-    }
-}
-
-@Composable
-private fun SyncChip(label: String, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.13f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 3.5.dp)
-    ) {
-        Text(
-            text = label,
-            color = Color.White.copy(alpha = 0.92f),
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = FontFamily.Monospace
-        )
+private fun PillText(text: String, onClick: () -> Unit) {
+    Box(Modifier.heightIn(min = 44.dp).clickable(onClick = onClick).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = Color.White.copy(alpha = 0.80f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }

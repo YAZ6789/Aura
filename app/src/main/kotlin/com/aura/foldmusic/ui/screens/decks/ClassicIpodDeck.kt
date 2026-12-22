@@ -1,2243 +1,877 @@
 package com.aura.foldmusic.ui.screens.decks
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.VolumeDown
-import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChanged
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
-import androidx.compose.ui.unit.sp
-import com.aura.foldmusic.models.LyricLine
-import com.aura.foldmusic.models.RGBColor
-import com.aura.foldmusic.models.Track
-import com.aura.foldmusic.models.formatPlaybackTime
+import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.services.AuraController
+import com.aura.foldmusic.services.AuraMediaListenerService
 import com.aura.foldmusic.services.AuraUiState
-import com.aura.foldmusic.services.BatteryStatus
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.aura.foldmusic.services.LibraryCollection
+import com.aura.foldmusic.services.SpotifyLibrary
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.sin
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-private enum class IpodFinish(
-    val shortLabel: String,
-    val bodyTop: Color,
-    val bodyMid: Color,
-    val bodyBottom: Color,
-    val chamferHighlight: Color,
-    val chamferShadow: Color,
-    val wheelOuterTop: Color,
-    val wheelOuterBottom: Color,
-    val wheelGroove: Color,
-    val centerTop: Color,
-    val centerBottom: Color,
-    val centerRim: Color,
-    val legendColor: Color,
-    val pressTint: Color,
-    val isGlossy: Boolean,
-    val swatchPrimary: Color,
-    val swatchWheel: Color
-) {
-    SPACE_BLACK(
-        shortLabel = "Black",
-        bodyTop = Color(0xFF23252A),
-        bodyMid = Color(0xFF17181C),
-        bodyBottom = Color(0xFF0E0F12),
-        chamferHighlight = Color(0x42FFFFFF),
-        chamferShadow = Color(0x99000000),
-        wheelOuterTop = Color(0xFF2B2D33),
-        wheelOuterBottom = Color(0xFF1F2126),
-        wheelGroove = Color(0xFF0A0B0E),
-        centerTop = Color(0xFF1A1C21),
-        centerBottom = Color(0xFF23252B),
-        centerRim = Color(0xFF3A3D45),
-        legendColor = Color(0xFFD5D9E2),
-        pressTint = Color(0x2EFFFFFF),
-        isGlossy = false,
-        swatchPrimary = Color(0xFF1D1F24),
-        swatchWheel = Color(0xFF2D3037)
-    ),
-    CLASSIC_SILVER(
-        shortLabel = "Silver",
-        bodyTop = Color(0xFFE5E7EC),
-        bodyMid = Color(0xFFD2D6DD),
-        bodyBottom = Color(0xFFBEC3CC),
-        chamferHighlight = Color(0xCCFFFFFF),
-        chamferShadow = Color(0x55757C88),
-        wheelOuterTop = Color(0xFFFCFDFF),
-        wheelOuterBottom = Color(0xFFE9ECF2),
-        wheelGroove = Color(0xFFB3B8C2),
-        centerTop = Color(0xFFC8CDD6),
-        centerBottom = Color(0xFFDDE1E8),
-        centerRim = Color(0xFFAEB4BF),
-        legendColor = Color(0xFF7B828E),
-        pressTint = Color(0x241B2538),
-        isGlossy = false,
-        swatchPrimary = Color(0xFFD5D9E0),
-        swatchWheel = Color(0xFFF8F9FB)
-    ),
-    U2_SPECIAL(
-        shortLabel = "U2 Red",
-        bodyTop = Color(0xFF1A1A1F),
-        bodyMid = Color(0xFF0D0D11),
-        bodyBottom = Color(0xFF050507),
-        chamferHighlight = Color(0x52FFFFFF),
-        chamferShadow = Color(0xCC000000),
-        wheelOuterTop = Color(0xFFE01F2B),
-        wheelOuterBottom = Color(0xFFAB0D17),
-        wheelGroove = Color(0xFF080203),
-        centerTop = Color(0xFF121216),
-        centerBottom = Color(0xFF1D1D23),
-        centerRim = Color(0xFF421015),
-        legendColor = Color(0xFFF5F6FA),
-        pressTint = Color(0x38FFFFFF),
-        isGlossy = true,
-        swatchPrimary = Color(0xFF0C0C10),
-        swatchWheel = Color(0xFFD41924)
-    )
+internal enum class IpodScreen {
+    MENU, MUSIC, PLAYLISTS, ALBUMS, ARTISTS, SONGS, COVER_FLOW, NOW_PLAYING, LYRICS, UP_NEXT,
+    EXTRAS, CLOCK, BRICK, SETTINGS, MODELS, FINISHES, ABOUT
 }
 
-private enum class IpodScreen(val headerTitle: String) {
-    MENU("iPod"),
-    NOW_PLAYING("Now Playing"),
-    LYRICS("Live Lyrics"),
-    UP_NEXT("Up Next")
+private enum class Key { PREVIOUS, MENU, PLAY, NEXT, CENTER }
+
+/** One screen in the stack of menus; remembers which row was chosen when you come back to it. */
+internal class IpodPage(val screen: IpodScreen, val title: String = "", val collection: LibraryCollection? = null) {
+    var index by mutableIntStateOf(0)
 }
 
-private enum class WheelZone {
-    NONE,
-    TOP,
-    LEFT,
-    RIGHT,
-    BOTTOM,
-    CENTER
+/** Kept outside the composition so folding and unfolding returns you to the same iPod screen. */
+internal object IpodMemory {
+    val stack = mutableStateListOf(IpodPage(IpodScreen.MENU, "iPod"), IpodPage(IpodScreen.NOW_PLAYING, "Now Playing"))
+
+    fun show(vararg pages: IpodPage) {
+        stack.clear()
+        stack += IpodPage(IpodScreen.MENU, "iPod")
+        stack += pages
+    }
 }
 
-private data class IpodMenuItem(
-    val id: String,
-    val label: String,
-    val trailingBadge: String? = null
-)
+private class MenuItem(val row: LcdRow, val run: () -> Unit)
 
-private val LcdSelectionBrush = Brush.verticalGradient(
-    colors = listOf(
-        Color(0xFF63B8FF),
-        Color(0xFF2882EE),
-        Color(0xFF115BCE)
-    )
-)
-
-private val LcdProgressFillBrush = Brush.verticalGradient(
-    colors = listOf(
-        Color(0xFF7AC8FF),
-        Color(0xFF2E8BF2),
-        Color(0xFF1661CE),
-        Color(0xFF2B7CE4)
-    )
-)
-
-private val LcdHeaderBrush = Brush.verticalGradient(
-    colors = listOf(
-        Color(0xFFF4F7FB),
-        Color(0xFFE0E6EE),
-        Color(0xFFCBD4DF)
-    )
-)
-
+/**
+ * The closed Fold 8 becomes the front of an iPod: body to every edge, screen on top, working wheel below.
+ * MENU goes back a level (hold it for the top), the centre selects, the wheel scrolls or changes the volume.
+ * Hold the centre for Aura's settings, hold play to put it to sleep, hold a skip button to run through the song.
+ */
 @Composable
-fun ClassicIpodDeck(
-    state: AuraUiState,
-    controller: AuraController
-) {
+fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
     val view = LocalView.current
-    val hapticsOn = state.glowSettings.hapticControls
+    val context = LocalContext.current
+    val settings = state.glowSettings
+    val haptics = settings.hapticControls
+    val savedSkin = IpodSkin.byId(settings.ipodSkinId)
+    val library by controller.spotify.state.collectAsState()
+    val scope = rememberCoroutineScope()
 
-    var finish by rememberSaveable { mutableStateOf(IpodFinish.SPACE_BLACK) }
-    var currentScreen by rememberSaveable { mutableStateOf(IpodScreen.NOW_PLAYING) }
-    var menuSelectedIndex by rememberSaveable { mutableIntStateOf(0) }
-    var upNextSelectedIndex by remember { mutableIntStateOf(0) }
-    var lyricsSelectedIndex by remember { mutableIntStateOf(0) }
-    var lyricsManualScrollUntilMs by remember { mutableLongStateOf(0L) }
-
-    // Now Playing wheel modes: Volume overlay vs Diamond Scrub mode
-    var isScrubMode by remember { mutableStateOf(false) }
-    var isActivelyScrubbing by remember { mutableStateOf(false) }
+    val stack = IpodMemory.stack
+    val page = stack.last()
+    val game = remember { BrickGame() }
+    var browseTick by remember { mutableIntStateOf(0) }
+    var browsing by remember { mutableStateOf(false) }
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubActive by remember { mutableStateOf(false) }
     var scrubRatio by remember { mutableFloatStateOf(0f) }
-    var showVolumeOverlay by remember { mutableStateOf(false) }
-    var volumeOverlayTrigger by remember { mutableIntStateOf(0) }
-    var localVolume by remember { mutableFloatStateOf(state.volume) }
+    var volume by remember { mutableFloatStateOf(state.volume) }
+    var volumeTick by remember { mutableIntStateOf(0) }
+    var volumeShown by remember { mutableStateOf(false) }
+    var triedConnect by remember { mutableStateOf(false) }
+    var letterTick by remember { mutableIntStateOf(0) }
+    var letterShown by remember { mutableStateOf(false) }
+    var touchTick by remember { mutableIntStateOf(0) }
+    var lit by remember { mutableStateOf(true) }
+    var asleep by remember { mutableStateOf(false) }
 
-    // Keep localVolume synced with system volume when not actively spinning volume
-    LaunchedEffect(state.volume, showVolumeOverlay) {
-        if (!showVolumeOverlay) {
-            localVolume = state.volume
+    val clicker = remember(settings.wheelClickSound) { if (settings.wheelClickSound) IpodClicker() else null }
+    DisposableEffect(clicker) { onDispose { clicker?.release() } }
+
+    val liveRatio = (state.currentTime / max(1.0, state.duration)).toFloat().coerceIn(0f, 1f)
+    val upcoming = state.upcomingTracks
+
+    LaunchedEffect(state.volume, volumeShown) { if (!volumeShown) volume = state.volume }
+    LaunchedEffect(volumeTick) { if (volumeTick > 0) { volumeShown = true; delay(1800); volumeShown = false } }
+    LaunchedEffect(browseTick) { if (browseTick > 0) { browsing = true; delay(4500); browsing = false } }
+    LaunchedEffect(letterTick) { if (letterTick > 0) { letterShown = true; delay(550); letterShown = false } }
+    LaunchedEffect(state.activeLyricIndex, browsing, page) {
+        if (page.screen == IpodScreen.LYRICS && !browsing) state.activeLyricIndex?.let { page.index = it }
+    }
+    LaunchedEffect(state.currentTrack?.id) { browsing = false; scrubbing = false; scrubActive = false }
+    LaunchedEffect(touchTick, settings.ipodBacklightSeconds) {
+        lit = true
+        if (settings.ipodBacklightSeconds > 0) { delay(settings.ipodBacklightSeconds * 1000L); lit = false }
+    }
+    // Left alone in a menu, an iPod drifts back to the song that is playing
+    LaunchedEffect(touchTick, page, state.isPlaying) {
+        if (state.isPlaying && page.screen !in STAY) {
+            delay(40_000)
+            IpodMemory.show(IpodPage(IpodScreen.NOW_PLAYING, "Now Playing"))
         }
     }
-
-    // Auto-dismiss Volume overlay 2.2s after last wheel tick
-    LaunchedEffect(volumeOverlayTrigger) {
-        if (volumeOverlayTrigger > 0) {
-            showVolumeOverlay = true
-            delay(2200L)
-            showVolumeOverlay = false
-        }
+    LaunchedEffect(page) {
+        page.collection?.let { controller.spotify.loadTracks(it.uri) }
+        if (page.screen == IpodScreen.MUSIC && library.isLoggedIn) controller.spotify.refreshIfOld()
     }
 
-    // Sync scrub preview ratio with playback when not actively dragging
-    LaunchedEffect(state.currentTime, state.duration, isActivelyScrubbing) {
-        if (!isActivelyScrubbing) {
-            scrubRatio = (state.currentTime / max(1.0, state.duration)).toFloat().coerceIn(0f, 1f)
-        }
+    // Lists of iPods preview live on the body as you scroll, and are kept when you press the centre
+    val skin = when (page.screen) {
+        IpodScreen.MODELS -> IpodEra.entries[page.index].let { e -> if (e == savedSkin.era) savedSkin else e.skins.first() }
+        IpodScreen.FINISHES -> savedSkin.era.skins[page.index.coerceIn(savedSkin.era.skins.indices)]
+        else -> savedSkin
+    }
+    val theme = remember(skin.era) { LcdTheme.of(skin.era) }
+
+    fun open(screen: IpodScreen, title: String, of: LibraryCollection? = null, index: Int = 0) {
+        stack += IpodPage(screen, title, of).also { it.index = index }
+    }
+    fun save(s: IpodSkin) = controller.updateGlowSettings { it.copy(ipodSkinId = s.id) }
+    fun nowPlaying() { scrubbing = false; IpodMemory.show(IpodPage(IpodScreen.NOW_PLAYING, "Now Playing")) }
+    fun connect() { triedConnect = true; controller.connectSpotify() }
+
+    val waiting = page.collection?.let { it.uri in library.loading || (library.notes[it.uri] == null && library.error == null && library.tracks[it.uri] == null && library.artistAlbums[it.uri] == null) } == true
+    val covers = remember(library.albums, upcoming, state.currentTrack?.id, state.currentArtwork) {
+        if (library.albums.isNotEmpty()) library.albums.map { a -> FlowItem(a.title, a.subtitle, a.artworkUrl, null) { open(IpodScreen.SONGS, a.title, a) } }
+        else listOfNotNull(state.currentTrack).map { FlowItem(it.title, it.artist, null, state.currentArtwork) { nowPlaying() } } +
+            upcoming.map { t -> FlowItem(t.title, t.artist, null, controller.bitmapForKey(t.artworkCacheKey)) { controller.selectTrack(t.id); nowPlaying() } }
     }
 
-    // Reset track-specific indices on track change
-    LaunchedEffect(state.currentTrack?.id) {
-        upNextSelectedIndex = 0
-        lyricsSelectedIndex = state.activeLyricIndex ?: 0
-        lyricsManualScrollUntilMs = 0L
-        if (isActivelyScrubbing) {
-            isActivelyScrubbing = false
-        }
-    }
-
-    // Keep Up Next highlight in bounds when queue changes
-    val upcomingTracks = state.upcomingTracks
-    LaunchedEffect(upcomingTracks.size) {
-        if (upcomingTracks.isEmpty()) {
-            upNextSelectedIndex = 0
-        } else if (upNextSelectedIndex > upcomingTracks.lastIndex) {
-            upNextSelectedIndex = upcomingTracks.lastIndex
-        }
-    }
-
-    // Auto-follow live synced lyrics when user is not scrolling with the Click Wheel
-    LaunchedEffect(state.activeLyricIndex) {
-        val activeIdx = state.activeLyricIndex ?: return@LaunchedEffect
-        if (System.currentTimeMillis() > lyricsManualScrollUntilMs) {
-            lyricsSelectedIndex = activeIdx
-        }
-    }
-
-    val artworkBitmap: ImageBitmap? = remember(state.currentArtwork) {
-        state.currentArtwork?.asImageBitmap()
-    }
-
-    val menuItems = remember(finish, upcomingTracks.size, state.currentLyrics.size) {
-        listOf(
-            IpodMenuItem("now_playing", "Now Playing"),
-            IpodMenuItem(
-                id = "lyrics",
-                label = "Live Lyrics",
-                trailingBadge = if (state.currentLyrics.isNotEmpty()) "${state.currentLyrics.size}" else null
-            ),
-            IpodMenuItem(
-                id = "up_next",
-                label = "Up Next",
-                trailingBadge = if (upcomingTracks.isNotEmpty()) "${upcomingTracks.size}" else null
-            ),
-            IpodMenuItem("finish", "Finish: ${finish.shortLabel}"),
-            IpodMenuItem("settings", "Aura Settings")
-        )
-    }
-
-    // Smooth animated hardware colors when switching between Black, Silver, and U2 Red
-    val bodyTop by animateColorAsState(finish.bodyTop, tween(380), label = "bodyTop")
-    val bodyMid by animateColorAsState(finish.bodyMid, tween(380), label = "bodyMid")
-    val bodyBottom by animateColorAsState(finish.bodyBottom, tween(380), label = "bodyBottom")
-    val chamferHi by animateColorAsState(finish.chamferHighlight, tween(380), label = "chamferHi")
-    val chamferLo by animateColorAsState(finish.chamferShadow, tween(380), label = "chamferLo")
-
-    val onMenuSelect: (Int) -> Unit = { idx ->
-        when (idx) {
-            0 -> currentScreen = IpodScreen.NOW_PLAYING
-            1 -> currentScreen = IpodScreen.LYRICS
-            2 -> currentScreen = IpodScreen.UP_NEXT
-            3 -> {
-                val entries = IpodFinish.entries
-                finish = entries[(finish.ordinal + 1) % entries.size]
+    /** The rows of a menu page; null for screens that are not a list. */
+    fun items(p: IpodPage): List<MenuItem>? {
+        fun go(label: String, screen: IpodScreen, detail: String? = null, index: Int = 0) = MenuItem(LcdRow(label, detail)) { open(screen, label, index = index) }
+        fun collections(list: List<LibraryCollection>, detail: Boolean) =
+            list.map { c -> MenuItem(LcdRow(c.title, c.subtitle.takeIf { detail && it.isNotBlank() })) { open(IpodScreen.SONGS, c.title, c) } }
+        return when (p.screen) {
+            IpodScreen.MENU -> buildList {
+                if (!state.isNotificationAccessEnabled) add(MenuItem(LcdRow("Connect Spotify")) { connect() })
+                add(go("Music", IpodScreen.MUSIC))
+                if (theme.color) add(go("Cover Flow", IpodScreen.COVER_FLOW))
+                add(go("Lyrics", IpodScreen.LYRICS, index = state.activeLyricIndex ?: 0))
+                add(go("Extras", IpodScreen.EXTRAS))
+                add(go("Settings", IpodScreen.SETTINGS))
+                if (library.isLoggedIn) add(MenuItem(LcdRow("Shuffle Songs", arrow = false)) { controller.spotify.play(SpotifyLibrary.LIKED, shuffle = true); nowPlaying() })
+                add(MenuItem(LcdRow("Now Playing")) { open(IpodScreen.NOW_PLAYING, "Now Playing") })
             }
-            4 -> {
-                controller.haptics.settingsLongPress(hapticsOn, view)
-                controller.openSettings()
+            IpodScreen.MUSIC -> buildList {
+                if (library.isLoggedIn) {
+                    add(go("Playlists", IpodScreen.PLAYLISTS))
+                    add(go("Artists", IpodScreen.ARTISTS))
+                    add(go("Albums", IpodScreen.ALBUMS))
+                    add(MenuItem(LcdRow("Liked Songs")) {
+                        open(IpodScreen.SONGS, "Liked Songs", LibraryCollection(SpotifyLibrary.LIKED, SpotifyLibrary.LIKED, "Liked Songs"))
+                    })
+                } else add(MenuItem(LcdRow("Add My Playlists")) { controller.openSettings(SettingsCategory.MUSIC) })
+                add(go(state.upcomingTitle, IpodScreen.UP_NEXT))
+                add(MenuItem(LcdRow("Library Window")) { controller.openLibrary() })
+                add(MenuItem(LcdRow("Open Spotify")) { controller.launchMusicApp(AuraMediaListenerService.SPOTIFY_PACKAGE) })
             }
-        }
-    }
-
-    val onWheelTick: (Int) -> Unit = { step ->
-        when (currentScreen) {
-            IpodScreen.MENU -> {
-                val next = (menuSelectedIndex + step).coerceIn(0, menuItems.lastIndex)
-                if (next == menuSelectedIndex) {
-                    controller.haptics.menuBoundaryBump(hapticsOn, view)
-                } else {
-                    menuSelectedIndex = next
+            IpodScreen.PLAYLISTS -> collections(library.playlists, false)
+            IpodScreen.ALBUMS -> collections(library.albums, true)
+            IpodScreen.ARTISTS -> collections(library.artists, false)
+            IpodScreen.SONGS -> if (p.collection.isArtist) collections(library.artistAlbums[p.collection?.uri].orEmpty(), true) else library.tracks[p.collection?.uri].orEmpty().map { t ->
+                MenuItem(LcdRow(t.title, t.artist, arrow = false)) { controller.spotify.play(p.collection!!.uri, t.uri); nowPlaying() }
+            }
+            IpodScreen.UP_NEXT -> upcoming.map { t -> MenuItem(LcdRow(t.title, t.artist, arrow = false)) { controller.selectTrack(t.id); nowPlaying() } }
+            IpodScreen.EXTRAS -> listOf(go("Clock", IpodScreen.CLOCK), go("Brick", IpodScreen.BRICK))
+            IpodScreen.SETTINGS -> buildList {
+                add(go("Change iPod", IpodScreen.MODELS, savedSkin.era.year, savedSkin.era.ordinal))
+                if (savedSkin.era.skins.size > 1) add(go("Change Color", IpodScreen.FINISHES, savedSkin.title, savedSkin.era.skins.indexOf(savedSkin)))
+                add(MenuItem(LcdRow("Clicker", if (settings.wheelClickSound) "On" else "Off", arrow = false)) {
+                    controller.updateGlowSettings { it.copy(wheelClickSound = !it.wheelClickSound) }
+                })
+                add(MenuItem(LcdRow("Backlight", if (settings.ipodBacklightSeconds == 0) "Always On" else "${settings.ipodBacklightSeconds} Seconds", arrow = false)) {
+                    val choices = listOf(0, 10, 30, 60)
+                    controller.updateGlowSettings { it.copy(ipodBacklightSeconds = choices[(choices.indexOf(it.ipodBacklightSeconds) + 1) % choices.size]) }
+                })
+                add(MenuItem(LcdRow("Aura Settings")) { controller.openSettings() })
+                add(go("About", IpodScreen.ABOUT))
+            }
+            IpodScreen.MODELS -> IpodEra.entries.map { era ->
+                MenuItem(LcdRow(era.title, era.year, listOf(era.skins.first().body, era.skins.first().wheel), checked = era == savedSkin.era)) {
+                    val pick = if (era == savedSkin.era) savedSkin else era.skins.first()
+                    save(pick)
+                    if (era.skins.size > 1) open(IpodScreen.FINISHES, era.title, index = era.skins.indexOf(pick)) else nowPlaying()
                 }
             }
-            IpodScreen.UP_NEXT -> {
-                if (upcomingTracks.isNotEmpty()) {
-                    val next = (upNextSelectedIndex + step).coerceIn(0, upcomingTracks.lastIndex)
-                    if (next == upNextSelectedIndex) {
-                        controller.haptics.menuBoundaryBump(hapticsOn, view)
-                    } else {
-                        upNextSelectedIndex = next
-                    }
-                }
+            IpodScreen.FINISHES -> savedSkin.era.skins.map { finish ->
+                MenuItem(LcdRow(finish.title, null, listOf(finish.body, finish.wheel), checked = finish == savedSkin, arrow = false)) { save(finish); nowPlaying() }
             }
-            IpodScreen.LYRICS -> {
-                if (state.currentLyrics.isNotEmpty()) {
-                    lyricsManualScrollUntilMs = System.currentTimeMillis() + 4500L
-                    val next = (lyricsSelectedIndex + step).coerceIn(0, state.currentLyrics.lastIndex)
-                    if (next == lyricsSelectedIndex) {
-                        controller.haptics.menuBoundaryBump(hapticsOn, view)
-                    } else {
-                        lyricsSelectedIndex = next
-                    }
-                }
-            }
-            IpodScreen.NOW_PLAYING -> {
-                if (isScrubMode) {
-                    if (!isActivelyScrubbing) {
-                        isActivelyScrubbing = true
-                        controller.beginScrubbing()
-                    }
-                    val nextRatio = (scrubRatio + step * 0.015f).coerceIn(0f, 1f)
-                    if (nextRatio == scrubRatio) {
-                        controller.haptics.menuBoundaryBump(hapticsOn, view)
-                    }
-                    scrubRatio = nextRatio
-                    controller.scrubPreview(scrubRatio)
-                } else {
-                    val nextVol = (localVolume + step * 0.035f).coerceIn(0f, 1f)
-                    if (nextVol == localVolume) {
-                        controller.haptics.menuBoundaryBump(hapticsOn, view)
-                    }
-                    localVolume = nextVol
-                    volumeOverlayTrigger++
-                    controller.updateVolume(nextVol)
-                }
-            }
+            IpodScreen.ABOUT -> listOf(
+                LcdRow("Aura", runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull(), arrow = false),
+                LcdRow("Playlists", "${library.playlists.size}", arrow = false),
+                LcdRow("Albums", "${library.albums.size}", arrow = false),
+                LcdRow("Saved Lyrics", "${state.vaultStats.cachedLyricsCount}", arrow = false),
+                LcdRow("Battery", "${state.batteryStatus.percentage}%", arrow = false),
+                LcdRow("Model", savedSkin.era.title, arrow = false)
+            ).map { MenuItem(it) {} }
+            else -> null
         }
     }
+    val rows = items(page)
 
-    val onSpinEnded: () -> Unit = {
-        controller.haptics.buttonReleaseTick(hapticsOn, view)
-        if (isActivelyScrubbing) {
-            isActivelyScrubbing = false
-            controller.endScrubbing(scrubRatio)
-        }
+    fun moved(current: Int, step: Int, last: Int): Int {
+        val next = (current + step).coerceIn(0, last.coerceAtLeast(0))
+        if (next == current) controller.haptics.menuBoundaryBump(haptics, view)
+        return next
     }
 
-    val onCenterClick: () -> Unit = {
-        when (currentScreen) {
-            IpodScreen.MENU -> onMenuSelect(menuSelectedIndex)
-            IpodScreen.NOW_PLAYING -> {
-                if (isScrubMode) {
-                    if (isActivelyScrubbing) {
-                        isActivelyScrubbing = false
-                        controller.endScrubbing(scrubRatio)
-                    }
-                    isScrubMode = false
-                } else {
-                    showVolumeOverlay = false
-                    scrubRatio = (state.currentTime / max(1.0, state.duration)).toFloat().coerceIn(0f, 1f)
-                    isScrubMode = true
-                }
+    fun turn(step: Int, speed: Float) {
+        when (page.screen) {
+            IpodScreen.LYRICS -> if (state.currentLyrics.isNotEmpty()) {
+                browseTick++
+                page.index = moved(page.index, step, state.currentLyrics.lastIndex)
             }
-            IpodScreen.UP_NEXT -> {
-                upcomingTracks.getOrNull(upNextSelectedIndex)?.let { selected ->
-                    controller.selectTrack(selected.id)
-                    currentScreen = IpodScreen.NOW_PLAYING
-                }
-            }
-            IpodScreen.LYRICS -> {
-                state.currentLyrics.getOrNull(lyricsSelectedIndex)?.let { line ->
-                    lyricsManualScrollUntilMs = 0L
-                    controller.seekTo(line.timestamp)
-                }
-            }
-        }
-    }
-
-    val onZoneClick: (WheelZone) -> Unit = { zone ->
-        when (zone) {
-            WheelZone.TOP -> {
-                if (isActivelyScrubbing) {
-                    isActivelyScrubbing = false
-                    controller.endScrubbing(scrubRatio)
-                }
-                isScrubMode = false
-                showVolumeOverlay = false
-                currentScreen = if (currentScreen == IpodScreen.MENU) {
-                    IpodScreen.NOW_PLAYING
-                } else {
-                    IpodScreen.MENU
-                }
-            }
-            WheelZone.LEFT -> controller.previousTrack()
-            WheelZone.RIGHT -> controller.nextTrack()
-            WheelZone.BOTTOM -> controller.togglePlayPause()
-            WheelZone.CENTER -> onCenterClick()
-            WheelZone.NONE -> Unit
-        }
-    }
-
-    // Full anodized metallic iPod Classic chassis
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(bodyTop, bodyMid, bodyBottom)
-                )
-            )
-    ) {
-        // Metallic brushed grain, chamfered side bevels, top/bottom hardware contours & U2 gloss
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-
-            // Subtle anodized aluminum vertical sheen across faceplate curvature
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    0.0f to Color.Black.copy(alpha = 0.24f),
-                    0.045f to chamferHi.copy(alpha = chamferHi.alpha * 0.45f),
-                    0.16f to Color.Transparent,
-                    0.50f to chamferHi.copy(alpha = chamferHi.alpha * 0.16f),
-                    0.84f to Color.Transparent,
-                    0.955f to chamferHi.copy(alpha = chamferHi.alpha * 0.35f),
-                    1.0f to Color.Black.copy(alpha = 0.28f)
-                )
-            )
-
-            // Brushed aluminum horizontal micro-grain (matte finishes) or polycarbonate gloss (U2)
-            if (finish.isGlossy) {
-                val glossPath = Path().apply {
-                    moveTo(0f, 0f)
-                    lineTo(w * 0.78f, 0f)
-                    lineTo(w * 0.26f, h * 0.62f)
-                    lineTo(0f, h * 0.48f)
-                    close()
-                }
-                drawPath(
-                    path = glossPath,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.085f),
-                            Color.White.copy(alpha = 0.015f),
-                            Color.Transparent
-                        ),
-                        start = Offset(0f, 0f),
-                        end = Offset(w * 0.55f, h * 0.5f)
-                    )
-                )
+            IpodScreen.NOW_PLAYING -> if (scrubbing) {
+                if (!scrubActive) { scrubActive = true; scrubRatio = liveRatio; controller.beginScrubbing() }
+                scrubRatio = (scrubRatio + step * (0.006f + speed * 0.02f)).coerceIn(0f, 1f)
+                controller.scrubPreview(scrubRatio)
             } else {
-                val stepY = 5.dp.toPx()
-                var y = 0f
-                var idx = 0
-                while (y < h) {
-                    val alpha = if (idx % 2 == 0) 0.018f else 0.010f
-                    drawLine(
-                        color = if (idx % 3 == 0) Color.White.copy(alpha = alpha) else Color.Black.copy(alpha = alpha),
-                        start = Offset(0f, y),
-                        end = Offset(w, y),
-                        strokeWidth = 1f
-                    )
-                    y += stepY
-                    idx++
-                }
+                volume = (volume + step * 0.03f).coerceIn(0f, 1f)
+                volumeTick++
+                controller.updateVolume(volume)
             }
-
-            // Top & bottom machined chamfer contours
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(chamferHi.copy(alpha = chamferHi.alpha * 0.4f), Color.Transparent),
-                    startY = 0f,
-                    endY = 26.dp.toPx()
-                ),
-                size = Size(w, 26.dp.toPx())
-            )
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, chamferLo.copy(alpha = 0.45f)),
-                    startY = h - 34.dp.toPx(),
-                    endY = h
-                ),
-                topLeft = Offset(0f, h - 34.dp.toPx()),
-                size = Size(w, 34.dp.toPx())
-            )
-
-            // Precision outer anodized rim hairline
-            val rimPad = 6.dp.toPx()
-            drawRoundRect(
-                color = chamferHi.copy(alpha = chamferHi.alpha * 0.35f),
-                topLeft = Offset(rimPad, rimPad),
-                size = Size(w - rimPad * 2, h - rimPad * 2),
-                cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
-                style = Stroke(width = 1.dp.toPx())
-            )
-        }
-
-        // Main Cover Screen layout (clean full-frame fit with zero floating gear or bottom button clutter)
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(top = 18.dp, bottom = 20.dp, start = 18.dp, end = 18.dp)
-        ) {
-            val wheelDiameter: Dp = min(262.dp, min(maxWidth - 28.dp, maxHeight * 0.46f))
-                .coerceIn(180.dp, 266.dp)
-
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                // 1. Classic Recessed LCD Screen
-                IpodLcdBezel(
-                    finish = finish,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .heightIn(min = 205.dp, max = 335.dp)
-                ) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        IpodLcdHeaderBar(
-                            title = currentScreen.headerTitle,
-                            isPlaying = state.isPlaying,
-                            hasTrack = state.hasActiveTrack,
-                            isScrubMode = currentScreen == IpodScreen.NOW_PLAYING && isScrubMode,
-                            isVolumeMode = currentScreen == IpodScreen.NOW_PLAYING && showVolumeOverlay && !isScrubMode,
-                            batteryStatus = state.batteryStatus
-                        )
-
-                        AnimatedContent(
-                            targetState = currentScreen,
-                            modifier = Modifier.weight(1f),
-                            transitionSpec = {
-                                val movingBack = targetState == IpodScreen.MENU && initialState != IpodScreen.MENU
-                                if (movingBack) {
-                                    (slideInHorizontally(tween(260)) { -it } + fadeIn(tween(220))) togetherWith
-                                        (slideOutHorizontally(tween(260)) { it } + fadeOut(tween(180)))
-                                } else {
-                                    (slideInHorizontally(tween(260)) { it } + fadeIn(tween(220))) togetherWith
-                                        (slideOutHorizontally(tween(260)) { -it / 3 } + fadeOut(tween(180)))
-                                }
-                            },
-                            label = "ipodLcdNavigation"
-                        ) { screen ->
-                            when (screen) {
-                                IpodScreen.MENU -> {
-                                    IpodMenuScreen(
-                                        items = menuItems,
-                                        selectedIndex = menuSelectedIndex,
-                                        finish = finish,
-                                        artworkBitmap = artworkBitmap,
-                                        palette = state.albumPalette,
-                                        currentTrack = state.currentTrack,
-                                        onItemTap = { idx ->
-                                            controller.haptics.mechanicalClick(hapticsOn, view)
-                                            menuSelectedIndex = idx
-                                            onMenuSelect(idx)
-                                        }
-                                    )
-                                }
-                                IpodScreen.NOW_PLAYING -> {
-                                    IpodNowPlayingScreen(
-                                        state = state,
-                                        artworkBitmap = artworkBitmap,
-                                        isScrubMode = isScrubMode,
-                                        scrubRatio = scrubRatio,
-                                        showVolumeOverlay = showVolumeOverlay,
-                                        displayVolume = localVolume
-                                    )
-                                }
-                                IpodScreen.LYRICS -> {
-                                    IpodLyricsScreen(
-                                        lyrics = state.currentLyrics,
-                                        activeIndex = state.activeLyricIndex,
-                                        selectedIndex = lyricsSelectedIndex,
-                                        isFetching = state.isFetchingLyrics,
-                                        onLineTap = { idx, line ->
-                                            controller.haptics.mechanicalClick(hapticsOn, view)
-                                            lyricsSelectedIndex = idx
-                                            lyricsManualScrollUntilMs = 0L
-                                            controller.seekTo(line.timestamp)
-                                        }
-                                    )
-                                }
-                                IpodScreen.UP_NEXT -> {
-                                    IpodUpNextScreen(
-                                        tracks = upcomingTracks,
-                                        selectedIndex = upNextSelectedIndex,
-                                        onTrackTap = { idx, track ->
-                                            controller.haptics.mechanicalClick(hapticsOn, view)
-                                            upNextSelectedIndex = idx
-                                            controller.selectTrack(track.id)
-                                            currentScreen = IpodScreen.NOW_PLAYING
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                // 2. Iconic Circular Click Wheel with 10° Mechanical Ticks & Hold-Center-for-Settings!
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 4.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    IpodClickWheel(
-                        diameter = wheelDiameter,
-                        finish = finish,
-                        hapticsEnabled = hapticsOn,
-                        onPressDownHaptic = { controller.haptics.buttonReleaseTick(hapticsOn, view) },
-                        onTickHaptic = { controller.haptics.clickWheelTick(hapticsOn, view) },
-                        onClickHaptic = { controller.haptics.mechanicalClick(hapticsOn, view) },
-                        onCenterLongPress = {
-                            controller.haptics.settingsLongPress(hapticsOn, view)
-                            controller.openSettings()
-                        },
-                        onWheelTick = onWheelTick,
-                        onSpinEnded = onSpinEnded,
-                        onZoneClick = onZoneClick
-                    )
-                }
+            IpodScreen.COVER_FLOW -> page.index = moved(page.index, step, covers.lastIndex)
+            IpodScreen.BRICK -> game.move(step)
+            IpodScreen.CLOCK -> Unit
+            else -> rows?.let {
+                // Spin faster in a long list and it leaps, showing the letter it has reached
+                val leap = if (it.size > 25 && speed > 0.35f) 1 + (speed * it.size / 14f).toInt().coerceAtMost(18) else 1
+                if (leap > 1 && page.screen in ALPHABETICAL) letterTick++
+                page.index = moved(page.index, step * leap, it.lastIndex)
             }
         }
     }
-}
 
-@Composable
-private fun IpodLcdBezel(
-    finish: IpodFinish,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
-) {
-    val bezelOuterColor = if (finish == IpodFinish.CLASSIC_SILVER) {
-        Color(0xFF8C929D)
-    } else {
-        Color(0xFF07080A)
+    fun turnEnded() {
+        if (scrubActive) { scrubActive = false; controller.endScrubbing(scrubRatio) }
     }
 
-    Box(
-        modifier = modifier
-            .shadow(
-                elevation = 8.dp,
-                shape = RoundedCornerShape(14.dp),
-                ambientColor = Color.Black.copy(alpha = 0.45f),
-                spotColor = Color.Black.copy(alpha = 0.55f)
-            )
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF0A0C0F))
-            .border(1.5.dp, bezelOuterColor.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
-            .padding(5.dp)
-    ) {
-        // Backlit glass LCD surface
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(9.dp))
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color(0xFFFAFBFD), Color(0xFFF0F4F9))
-                    )
-                )
-                .border(0.8.dp, Color(0xFF313844), RoundedCornerShape(9.dp))
-        ) {
-            content()
-
-            // Subtle diagonal recessed LCD glass gloss overlay
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val glossPath = Path().apply {
-                    moveTo(0f, 0f)
-                    lineTo(size.width * 0.62f, 0f)
-                    lineTo(size.width * 0.24f, size.height)
-                    lineTo(0f, size.height)
-                    close()
-                }
-                drawPath(
-                    path = glossPath,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.14f),
-                            Color.White.copy(alpha = 0.03f),
-                            Color.Transparent
-                        ),
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width * 0.5f, size.height * 0.7f)
-                    )
-                )
-                // Inner recessed top bezel shadow
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color.Black.copy(alpha = 0.12f), Color.Transparent),
-                        startY = 0f,
-                        endY = 5.dp.toPx()
-                    ),
-                    size = Size(size.width, 5.dp.toPx())
-                )
+    fun select(index: Int) {
+        when (page.screen) {
+            IpodScreen.LYRICS -> if (browsing) {
+                state.currentLyrics.getOrNull(index)?.let { controller.seekToLyric(it) }
+                browsing = false
+            } else nowPlaying()
+            // Like the real thing, the centre button steps through: playing, scrubbing, lyrics
+            IpodScreen.NOW_PLAYING -> when {
+                !state.hasActiveTrack -> connect()
+                !scrubbing -> { volumeShown = false; scrubbing = true }
+                else -> { scrubbing = false; open(IpodScreen.LYRICS, "Lyrics", index = state.activeLyricIndex ?: 0) }
             }
+            IpodScreen.COVER_FLOW -> if (index == page.index) covers.getOrNull(index)?.open?.invoke() else page.index = index
+            IpodScreen.BRICK -> game.serve()
+            IpodScreen.CLOCK -> Unit
+            IpodScreen.SONGS -> if (rows.isNullOrEmpty()) { page.collection?.let { controller.spotify.play(it.uri) }; nowPlaying() }
+            else rows?.getOrNull(index)?.let { page.index = index; it.run() }
+            else -> rows?.getOrNull(index)?.let { page.index = index; it.run() }
         }
     }
-}
 
-@Composable
-private fun IpodLcdHeaderBar(
-    title: String,
-    isPlaying: Boolean,
-    hasTrack: Boolean,
-    isScrubMode: Boolean,
-    isVolumeMode: Boolean,
-    batteryStatus: BatteryStatus
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(25.dp)
-                .background(LcdHeaderBrush)
-                .padding(horizontal = 8.dp)
-        ) {
-            // Left: Play triangle / Pause bars + active wheel mode pill
-            Row(
-                modifier = Modifier.align(Alignment.CenterStart),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Canvas(modifier = Modifier.size(width = 10.dp, height = 11.dp)) {
-                    if (isPlaying && hasTrack) {
-                        val tri = Path().apply {
-                            moveTo(1.dp.toPx(), 1.dp.toPx())
-                            lineTo(size.width - 1.dp.toPx(), size.height / 2f)
-                            lineTo(1.dp.toPx(), size.height - 1.dp.toPx())
-                            close()
-                        }
-                        drawPath(tri, color = Color(0xFF1D6FE0))
-                    } else {
-                        val barW = 2.6.dp.toPx()
-                        val barColor = if (hasTrack) Color(0xFF425066) else Color(0xFF939FAE)
-                        drawRoundRect(
-                            color = barColor,
-                            topLeft = Offset(1.dp.toPx(), 1.5.dp.toPx()),
-                            size = Size(barW, size.height - 3.dp.toPx()),
-                            cornerRadius = CornerRadius(1.dp.toPx())
-                        )
-                        drawRoundRect(
-                            color = barColor,
-                            topLeft = Offset(size.width - barW - 1.dp.toPx(), 1.5.dp.toPx()),
-                            size = Size(barW, size.height - 3.dp.toPx()),
-                            cornerRadius = CornerRadius(1.dp.toPx())
-                        )
-                    }
-                }
+    fun press(key: Key) {
+        when (key) {
+            Key.PREVIOUS -> controller.previousTrack()
+            Key.NEXT -> controller.nextTrack()
+            Key.PLAY -> if (state.hasActiveTrack) controller.togglePlayPause() else connect()
+            Key.MENU -> {
+                val wasScrubbing = scrubbing
+                scrubbing = false
+                if (stack.size > 1) stack.removeAt(stack.lastIndex) else if (!wasScrubbing) controller.haptics.menuBoundaryBump(haptics, view)
+            }
+            Key.CENTER -> select(page.index)
+        }
+    }
 
-                if (isScrubMode || isVolumeMode) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(if (isScrubMode) Color(0xFF1C73E3) else Color(0xFF4A586B))
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = if (isScrubMode) "SCRUB" else "VOL",
-                            color = Color.White,
-                            fontSize = 7.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.5.sp,
-                            lineHeight = 8.sp
-                        )
+    var wind by remember { mutableStateOf<Job?>(null) }
+    /** Holding a button; true when that does something of its own. */
+    fun hold(key: Key): Boolean {
+        when (key) {
+            Key.CENTER -> { controller.haptics.settingsLongPress(haptics, view); controller.openSettings() }
+            Key.MENU -> { controller.haptics.settingsLongPress(haptics, view); scrubbing = false; while (stack.size > 1) stack.removeAt(stack.lastIndex) }
+            Key.PLAY -> { controller.haptics.settingsLongPress(haptics, view); if (state.isPlaying) controller.togglePlayPause(); asleep = true }
+            Key.NEXT, Key.PREVIOUS -> {
+                if (!state.hasActiveTrack) return false
+                controller.beginScrubbing()
+                scrubRatio = liveRatio
+                scrubActive = true
+                wind = scope.launch {
+                    var step = 0
+                    while (true) {
+                        val seconds = 0.8f + (step++ / 12) * 0.8f
+                        scrubRatio = (scrubRatio + (if (key == Key.NEXT) 1 else -1) * seconds / max(1.0, state.duration).toFloat()).coerceIn(0f, 1f)
+                        controller.scrubPreview(scrubRatio)
+                        controller.haptics.vinylScratchTick(haptics, view)
+                        delay(130)
                     }
                 }
             }
-
-            // Center: Classic bold title
-            Text(
-                text = title,
-                color = Color(0xFF1A2029),
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.2).sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.Center)
-            )
-
-            // Right: Live green segmented classic iPod battery indicator
-            ClassicBatteryIcon(
-                batteryStatus = batteryStatus,
-                modifier = Modifier.align(Alignment.CenterEnd)
-            )
         }
-
-        // Crisp header bottom hairline
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(Color(0xFFA6B1BF))
-        )
-    }
-}
-
-@Composable
-private fun ClassicBatteryIcon(
-    batteryStatus: BatteryStatus,
-    modifier: Modifier = Modifier
-) {
-    val pct = batteryStatus.percentage.coerceIn(0, 100)
-    val isCharging = !batteryStatus.isOnBattery
-
-    Canvas(modifier = modifier.size(width = 25.dp, height = 11.dp)) {
-        val bodyW = size.width - 2.6.dp.toPx()
-        val bodyH = size.height
-        val strokeW = 1.dp.toPx()
-
-        // Outer metallic shell
-        drawRoundRect(
-            color = Color(0xFF5A6573),
-            topLeft = Offset(0f, 0f),
-            size = Size(bodyW, bodyH),
-            cornerRadius = CornerRadius(2.dp.toPx()),
-            style = Stroke(width = strokeW)
-        )
-        // Inner white cavity
-        drawRoundRect(
-            color = Color(0xFFF6F9FC),
-            topLeft = Offset(strokeW, strokeW),
-            size = Size(bodyW - strokeW * 2, bodyH - strokeW * 2),
-            cornerRadius = CornerRadius(1.2.dp.toPx())
-        )
-        // Positive battery terminal nub
-        drawRoundRect(
-            color = Color(0xFF5A6573),
-            topLeft = Offset(bodyW + 0.4.dp.toPx(), bodyH * 0.27f),
-            size = Size(2.dp.toPx(), bodyH * 0.46f),
-            cornerRadius = CornerRadius(1.dp.toPx())
-        )
-
-        // 4 classic segmented green bars
-        val segments = 4
-        val activeSegments = when {
-            pct >= 80 -> 4
-            pct >= 55 -> 3
-            pct >= 28 -> 2
-            pct >= 6 -> 1
-            else -> 0
-        }
-        val innerPad = 2.dp.toPx()
-        val gap = 1.1.dp.toPx()
-        val usableW = bodyW - innerPad * 2
-        val segW = (usableW - gap * (segments - 1)) / segments
-        val segH = bodyH - innerPad * 2
-
-        val fillBrush = when {
-            pct <= 20 && !isCharging -> Brush.verticalGradient(
-                listOf(Color(0xFFFF7A7A), Color(0xFFD92626))
-            )
-            else -> Brush.verticalGradient(
-                listOf(Color(0xFF8BE85E), Color(0xFF39B51F), Color(0xFF288B14))
-            )
-        }
-
-        for (i in 0 until activeSegments) {
-            val left = innerPad + i * (segW + gap)
-            drawRoundRect(
-                brush = fillBrush,
-                topLeft = Offset(left, innerPad),
-                size = Size(segW, segH),
-                cornerRadius = CornerRadius(0.7.dp.toPx())
-            )
-        }
-
-        // Subtle charging bolt overlay if plugged in
-        if (isCharging) {
-            val cx = bodyW * 0.5f
-            val bolt = Path().apply {
-                moveTo(cx + 1.2.dp.toPx(), 1.2.dp.toPx())
-                lineTo(cx - 2.2.dp.toPx(), bodyH * 0.54f)
-                lineTo(cx + 0.3.dp.toPx(), bodyH * 0.54f)
-                lineTo(cx - 1.2.dp.toPx(), bodyH - 1.2.dp.toPx())
-                lineTo(cx + 2.4.dp.toPx(), bodyH * 0.45f)
-                lineTo(cx - 0.2.dp.toPx(), bodyH * 0.45f)
-                close()
-            }
-            drawPath(bolt, color = Color(0xFF142910))
-        }
-    }
-}
-
-@Composable
-private fun IpodMenuScreen(
-    items: List<IpodMenuItem>,
-    selectedIndex: Int,
-    finish: IpodFinish,
-    artworkBitmap: ImageBitmap?,
-    palette: List<RGBColor>,
-    currentTrack: Track?,
-    onItemTap: (Int) -> Unit
-) {
-    // Subtle dynamic tilt shift as the user scrolls menu rows
-    val animatedTiltY by animateFloatAsState(
-        targetValue = -16f + (selectedIndex * 2.5f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "menuCoverTilt"
-    )
-
-    Row(modifier = Modifier.fillMaxSize()) {
-        // Left 54%: Classic iPod menu list with glossy blue selection bar
-        Column(
-            modifier = Modifier
-                .weight(0.54f)
-                .fillMaxHeight()
-                .background(Color(0xFFFDFEFF))
-                .padding(vertical = 4.dp)
-        ) {
-            items.forEachIndexed { idx, item ->
-                val isSelected = idx == selectedIndex
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(34.dp)
-                        .then(
-                            if (isSelected) {
-                                Modifier.background(LcdSelectionBrush)
-                            } else {
-                                Modifier.background(Color.Transparent)
-                            }
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { onItemTap(idx) }
-                        .padding(horizontal = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = item.label,
-                        color = if (isSelected) Color.White else Color(0xFF181E27),
-                        fontSize = 12.5.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    if (item.trailingBadge != null) {
-                        Text(
-                            text = item.trailingBadge,
-                            color = if (isSelected) Color.White.copy(alpha = 0.88f) else Color(0xFF7B8697),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(end = 2.dp)
-                        )
-                    }
-
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = if (isSelected) Color.White else Color(0xFF9AA5B5),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                if (!isSelected && idx < items.lastIndex && idx + 1 != selectedIndex) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 9.dp)
-                            .height(0.5.dp)
-                            .background(Color(0xFFE3E8F0))
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            // Subtle classic footer hint
-            Text(
-                text = "Spin wheel · Click center",
-                color = Color(0xFF8B96A6),
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-            )
-        }
-
-        // Crisp vertical split-screen hairline
-        Box(
-            modifier = Modifier
-                .width(1.dp)
-                .fillMaxHeight()
-                .background(Color(0xFFC8D1DE))
-        )
-
-        // Right 46%: Animated tilted Album Cover preview + floor reflection
-        Box(
-            modifier = Modifier
-                .weight(0.46f)
-                .fillMaxHeight()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFFEDF1F7),
-                            Color(0xFFE1E7F0),
-                            Color(0xFFD5DCE7)
-                        )
-                    )
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 10.dp)
-            ) {
-                TiltedAlbumArtWithReflection(
-                    bitmap = artworkBitmap,
-                    palette = palette,
-                    artSize = 96.dp,
-                    rotationY = animatedTiltY,
-                    floorFadeColor = Color(0xFFD8DFE9)
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                if (selectedIndex == 3) {
-                    // Miniature hardware swatch pill when highlighting Finish
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.78f))
-                            .border(0.7.dp, Color(0xFFBDC7D6), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(finish.swatchPrimary)
-                                .border(1.5.dp, finish.swatchWheel, CircleShape)
-                        )
-                        Text(
-                            text = finish.shortLabel,
-                            color = Color(0xFF1F2733),
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                } else {
-                    Text(
-                        text = currentTrack?.title ?: "Aura iPod Classic",
-                        color = Color(0xFF2B3442),
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun IpodNowPlayingScreen(
-    state: AuraUiState,
-    artworkBitmap: ImageBitmap?,
-    isScrubMode: Boolean,
-    scrubRatio: Float,
-    showVolumeOverlay: Boolean,
-    displayVolume: Float
-) {
-    val track = state.currentTrack
-    val totalTracks = state.tracks.size
-    val trackNumber = if (totalTracks > 0 && state.currentIndex in state.tracks.indices) {
-        state.currentIndex + 1
-    } else 0
-
-    val activeLyricText = remember(state.currentLyrics, state.activeLyricIndex) {
-        state.activeLyricIndex?.let { idx -> state.currentLyrics.getOrNull(idx)?.text }
+        return true
     }
 
-    val effectiveDuration = max(1.0, state.duration)
-    val progressRatio = if (isScrubMode) {
-        scrubRatio
-    } else {
-        (state.currentTime / effectiveDuration).toFloat().coerceIn(0f, 1f)
-    }
-    val elapsedSec = if (isScrubMode) scrubRatio * effectiveDuration else state.currentTime
-    val remainingSec = max(0.0, effectiveDuration - elapsedSec)
+    val art = remember(state.currentArtwork) { state.currentArtwork?.takeIf { !it.isRecycled }?.asImageBitmap() }
+    val palette = state.albumPalette.map { it.composeColor }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFFFCFDFF), Color(0xFFF1F5FA), Color(0xFFE7EDF5))
-                )
-            )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        // Upper split: Tilted 3D Cover Art on Left + Metadata & Lyric Ticker on Right
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Left: Tilted 3D Cover Art (rotationY = 14f) with subtle floor reflection
-            Box(
-                modifier = Modifier.padding(end = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                TiltedAlbumArtWithReflection(
-                    bitmap = artworkBitmap,
-                    palette = state.albumPalette,
-                    artSize = 104.dp,
-                    rotationY = 14f,
-                    floorFadeColor = Color(0xFFEDF2F8)
-                )
-            }
-
-            // Right: Counter, Title, Artist, Album & Live 1-line Synced Lyric Ticker
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = if (totalTracks > 0) "$trackNumber of $totalTracks" else "Ready",
-                    color = Color(0xFF6B7788),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    style = TextStyle(fontFeatureSettings = "tnum")
-                )
-
-                Spacer(modifier = Modifier.height(3.dp))
-
-                Text(
-                    text = track?.title ?: "No Track Playing",
-                    color = Color(0xFF0F151E),
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 17.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(modifier = Modifier.height(2.dp))
-
-                Text(
-                    text = track?.artist ?: state.activeAppDisplayName,
-                    color = Color(0xFF3E4A5C),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                if (!track?.album.isNullOrBlank()) {
-                    Text(
-                        text = track?.album.orEmpty(),
-                        color = Color(0xFF6F7B8C),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                // Subtle 1-line live synced lyric preview ticker
-                if (!activeLyricText.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    AnimatedContent(
-                        targetState = activeLyricText,
-                        transitionSpec = {
-                            fadeIn(tween(240)) togetherWith fadeOut(tween(180))
-                        },
-                        label = "ipodLyricTicker"
-                    ) { line ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0x16257BE8))
-                                .padding(horizontal = 6.dp, vertical = 2.5.dp)
-                        ) {
-                            Text(
-                                text = "♪ $line",
-                                color = Color(0xFF1A5DBB),
-                                fontSize = 10.sp,
-                                fontStyle = FontStyle.Italic,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+    val lcd: @Composable (Modifier) -> Unit = { modifier ->
+        IpodLcd(skin, modifier, lit, asleep) {
+            Column(Modifier.fillMaxSize()) {
+                LcdHeader(theme, if (page.screen == IpodScreen.LYRICS) state.currentTrack?.title ?: "Lyrics" else page.title, state)
+                AnimatedContent(
+                    targetState = page to stack.size,
+                    transitionSpec = {
+                        val back = targetState.second < initialState.second
+                        slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { if (back) -it else it } togetherWith
+                            slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { if (back) it else -it }
+                    },
+                    contentKey = { it.first },
+                    label = "ipod_screen",
+                    modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                ) { (shown, _) ->
+                    val tap: (Int) -> Unit = { i -> controller.haptics.mechanicalClick(haptics, view); if (shown === page) select(i) }
+                    when (shown.screen) {
+                        IpodScreen.NOW_PLAYING -> if (state.hasActiveTrack) {
+                            LcdNowPlaying(theme, state, art, palette, scrubbing || scrubActive, if (scrubActive) scrubRatio else liveRatio, volume.takeIf { volumeShown && !scrubbing })
+                        } else {
+                            val access = state.isNotificationAccessEnabled
+                            LcdMessage(
+                                theme,
+                                if (access) "Ready to play" else "Connect Spotify",
+                                when {
+                                    access -> "Press the center button to start Spotify, or play a song in any music app."
+                                    triedConnect -> "Switch greyed out? Hold the center button for Settings. The Music page there shows the fix."
+                                    else -> "Turn on Aura's switch on the next screen. You don't need to log in again."
+                                },
+                                if (access) "Play Spotify" else "Press the center button"
                             )
                         }
+                        IpodScreen.LYRICS -> LcdLyrics(theme, state, shown.index, browsing) { i ->
+                            controller.haptics.mechanicalClick(haptics, view)
+                            state.currentLyrics.getOrNull(i)?.let { controller.seekToLyric(it) }
+                            browsing = false
+                        }
+                        IpodScreen.COVER_FLOW -> if (covers.isEmpty()) LcdMessage(theme, "No covers yet", "Covers show up here as you play music.", "Press MENU to go back")
+                        else LcdCoverFlow(theme, covers, shown.index.coerceIn(covers.indices), palette, tap)
+                        IpodScreen.CLOCK -> LcdClock(theme)
+                        IpodScreen.BRICK -> LcdBrick(theme, game) { brick ->
+                            if (brick) controller.haptics.faderDetent(haptics, view) else controller.haptics.clickWheelTick(haptics, view)
+                            if (brick) clicker?.press() else clicker?.tick()
+                        }
+                        else -> {
+                            val list = items(shown).orEmpty()
+                            when {
+                                list.isNotEmpty() && shown.screen == IpodScreen.MENU ->
+                                    LcdMenu(theme, list.map { it.row }, shown.index.coerceIn(list.indices), art, palette, skin.era >= IpodEra.CLASSIC, tap)
+                                list.isNotEmpty() -> LcdList(
+                                    theme, list.map { it.row }, shown.index.coerceIn(list.indices), tap, Modifier.background(theme.background),
+                                    rowHeight = if (list.first().row.swatch != null) 32.dp else 27.dp
+                                )
+                                shown.screen == IpodScreen.UP_NEXT -> LcdMessage(theme, "Nothing here yet", "Songs show up here as you play them.", "Press MENU to go back")
+                                library.isLoading || (shown.screen == IpodScreen.SONGS && waiting) ->
+                                    LcdMessage(theme, "Loading…", "Getting this from Spotify.", "Press MENU to go back")
+                                shown.screen == IpodScreen.SONGS -> LcdMessage(theme, shown.title, library.error ?: library.notes[shown.collection?.uri] ?: "This list can't be shown here, but it still plays.", "Press the center to play")
+                                else -> LcdMessage(theme, "Nothing here yet", library.error ?: "What you save in Spotify shows up here.", "Press MENU to go back")
+                            }
+                            if (letterShown && shown === page) list.getOrNull(shown.index)?.row?.label?.firstOrNull()?.let { LcdLetter(it) }
+                        }
                     }
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Bottom: Glossy Blue Progress Bar / Volume Bar / Diamond Scrub Bar
-        val barMode = when {
-            isScrubMode -> 2
-            showVolumeOverlay -> 1
-            else -> 0
-        }
-
-        AnimatedContent(
-            targetState = barMode,
-            transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(140)) },
-            label = "ipodBottomBar"
-        ) { mode ->
-            when (mode) {
-                1 -> ClassicVolumeBar(volume = displayVolume)
-                2 -> ClassicDiamondScrubBar(
-                    ratio = progressRatio,
-                    elapsedText = formatPlaybackTime(elapsedSec),
-                    remainingText = "-${formatPlaybackTime(remainingSec)}"
-                )
-                else -> ClassicProgressBar(
-                    ratio = progressRatio,
-                    elapsedText = formatPlaybackTime(elapsedSec),
-                    remainingText = "-${formatPlaybackTime(remainingSec)}"
-                )
-            }
-        }
     }
-}
 
-@Composable
-private fun ClassicProgressBar(
-    ratio: Float,
-    elapsedText: String,
-    remainingText: String
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = elapsedText,
-                color = Color(0xFF26303E),
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                style = TextStyle(fontFeatureSettings = "tnum")
-            )
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(11.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFFC9D2DF), Color(0xFFE7ECF3), Color(0xFFF5F8FC))
-                        )
-                    )
-                    .border(0.7.dp, Color(0xFFA5B0C0), RoundedCornerShape(3.dp))
-            ) {
-                val fillFraction = ratio.coerceIn(0f, 1f)
-                if (fillFraction > 0.002f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(fillFraction)
-                            .background(LcdProgressFillBrush)
-                    ) {
-                        // Top specular gloss highlight
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .background(Color.White.copy(alpha = 0.28f))
-                        )
-                    }
-                }
-            }
-
-            Text(
-                text = remainingText,
-                color = Color(0xFF26303E),
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                style = TextStyle(fontFeatureSettings = "tnum")
-            )
-        }
-    }
-}
-
-@Composable
-private fun ClassicVolumeBar(volume: Float) {
-    val clamped = volume.coerceIn(0f, 1f)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.VolumeDown,
-            contentDescription = "Volume Down",
-            tint = Color(0xFF394657),
-            modifier = Modifier.size(16.dp)
-        )
-
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(12.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(Color(0xFFC5CFD9), Color(0xFFE6ECF3), Color(0xFFF6F9FC))
-                    )
-                )
-                .border(0.8.dp, Color(0xFF9EAAC0), RoundedCornerShape(3.dp))
-        ) {
-            if (clamped > 0.005f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(clamped)
-                        .background(LcdProgressFillBrush)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.5.dp)
-                            .background(Color.White.copy(alpha = 0.34f))
-                    )
-                }
-            }
-        }
-
-        Icon(
-            imageVector = Icons.Rounded.VolumeUp,
-            contentDescription = "Volume Up",
-            tint = Color(0xFF394657),
-            modifier = Modifier.size(16.dp)
-        )
-
-        Text(
-            text = "${(clamped * 100).toInt()}%",
-            color = Color(0xFF1D6FE0),
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-            modifier = Modifier.width(28.dp),
-            textAlign = TextAlign.End
+    val wheel: @Composable (Dp) -> Unit = { d ->
+        IpodWheel(
+            skin = skin,
+            diameter = d,
+            onPress = { controller.haptics.mechanicalClick(haptics, view); clicker?.press() },
+            onRelease = { controller.haptics.buttonReleaseTick(haptics, view) },
+            onTurn = { step, speed -> controller.haptics.clickWheelTick(haptics, view, speed); clicker?.tick(); turn(step, speed) },
+            onTurnEnd = { turnEnded() },
+            onKey = { press(it) },
+            onHold = { hold(it) },
+            onHoldEnd = { wind?.cancel(); wind = null; turnEnded() }
         )
     }
-}
 
-@Composable
-private fun ClassicDiamondScrubBar(
-    ratio: Float,
-    elapsedText: String,
-    remainingText: String
-) {
-    val clamped = ratio.coerceIn(0f, 1f)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            text = elapsedText,
-            color = Color(0xFF165ECC),
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
-            style = TextStyle(fontFeatureSettings = "tnum")
-        )
-
-        Canvas(
-            modifier = Modifier
-                .weight(1f)
-                .height(16.dp)
-        ) {
-            val trackH = 8.dp.toPx()
-            val trackTop = (size.height - trackH) / 2f
-            val corner = CornerRadius(2.5.dp.toPx())
-
-            // Recessed silver trough
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFFBCC6D4), Color(0xFFE7EDF5), Color(0xFFF6F9FC)),
-                    startY = trackTop,
-                    endY = trackTop + trackH
-                ),
-                topLeft = Offset(0f, trackTop),
-                size = Size(size.width, trackH),
-                cornerRadius = corner
-            )
-            drawRoundRect(
-                color = Color(0xFF99A6B8),
-                topLeft = Offset(0f, trackTop),
-                size = Size(size.width, trackH),
-                cornerRadius = corner,
-                style = Stroke(width = 0.8.dp.toPx())
-            )
-
-            val padX = 7.dp.toPx()
-            val usableW = max(1f, size.width - padX * 2)
-            val diamondX = padX + usableW * clamped
-            val centerY = size.height / 2f
-
-            // Subtle blue trail up to diamond
-            if (diamondX > 2f) {
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color(0xFF81CBFF), Color(0xFF2882EE)),
-                        startY = trackTop,
-                        endY = trackTop + trackH
-                    ),
-                    topLeft = Offset(0f, trackTop),
-                    size = Size(diamondX.coerceAtMost(size.width), trackH),
-                    cornerRadius = corner
-                )
-            }
-
-            // Faceted classic iPod scrub diamond marker
-            val halfW = 6.5.dp.toPx()
-            val halfH = 7.dp.toPx()
-            val diamond = Path().apply {
-                moveTo(diamondX, centerY - halfH)
-                lineTo(diamondX + halfW, centerY)
-                lineTo(diamondX, centerY + halfH)
-                lineTo(diamondX - halfW, centerY)
-                close()
-            }
-            drawPath(
-                path = diamond,
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFF9BD8FF), Color(0xFF1F7CEB), Color(0xFF0D4BB3)),
-                    startY = centerY - halfH,
-                    endY = centerY + halfH
-                )
-            )
-            drawPath(
-                path = diamond,
-                color = Color(0xFF0A3A8C),
-                style = Stroke(width = 1.dp.toPx())
-            )
-        }
-
-        Text(
-            text = remainingText,
-            color = Color(0xFF165ECC),
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
-            style = TextStyle(fontFeatureSettings = "tnum")
-        )
-    }
-}
-
-@Composable
-private fun IpodLyricsScreen(
-    lyrics: List<LyricLine>,
-    activeIndex: Int?,
-    selectedIndex: Int,
-    isFetching: Boolean,
-    onLineTap: (Int, LyricLine) -> Unit
-) {
-    val listState = rememberLazyListState()
-
-    LaunchedEffect(selectedIndex, lyrics.size) {
-        if (lyrics.isNotEmpty() && selectedIndex in lyrics.indices) {
-            val target = (selectedIndex - 1).coerceAtLeast(0)
-            listState.animateScrollToItem(target)
-        }
-    }
-
-    if (lyrics.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFFF9FBFE))
-                .padding(16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
-                    tint = Color(0xFF9AA6B8),
-                    modifier = Modifier.size(28.dp)
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = if (isFetching) "Fetching Synced Lyrics…" else "No Synced Lyrics",
-                    color = Color(0xFF2C3645),
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = if (isFetching) "Checking offline vault & lyrics service" else "Play a song or import an .LRC file",
-                    color = Color(0xFF7B8798),
-                    fontSize = 10.5.sp,
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
-        return
-    }
-
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFFF9FBFE)),
-        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        itemsIndexed(lyrics, key = { idx, line -> "${line.id}_$idx" }) { idx, line ->
-            val isLiveActive = idx == activeIndex
-            val isWheelSelected = idx == selectedIndex
-            val isPast = activeIndex != null && idx < activeIndex
-
-            val rowBg = when {
-                isWheelSelected && isLiveActive -> LcdSelectionBrush
-                isWheelSelected -> Brush.verticalGradient(
-                    listOf(Color(0xFFE3F0FF), Color(0xFFCCE3FF))
-                )
-                isLiveActive -> Brush.verticalGradient(
-                    listOf(Color(0xFFEDF5FF), Color(0xFFDCEBFF))
-                )
-                else -> null
-            }
-
-            val textColor = when {
-                isWheelSelected && isLiveActive -> Color.White
-                isLiveActive -> Color(0xFF1058C4)
-                isWheelSelected -> Color(0xFF144DA8)
-                isPast -> Color(0xFF8C97A7)
-                else -> Color(0xFF293342)
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(5.dp))
-                    .then(if (rowBg != null) Modifier.background(rowBg) else Modifier)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { onLineTap(idx, line) }
-                    .padding(horizontal = 8.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = line.text,
-                    color = textColor,
-                    fontSize = if (isLiveActive) 12.5.sp else 11.5.sp,
-                    fontWeight = if (isLiveActive || isWheelSelected) FontWeight.Bold else FontWeight.Medium,
-                    lineHeight = 15.5.sp
-                )
+    val tilt = rememberTilt()
+    // Any touch lights the screen; while asleep the first touch only wakes it
+    val wake = Modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            touchTick++
+            if (asleep) {
+                down.consume()
+                do { val e = awaitPointerEvent(PointerEventPass.Initial); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed })
+                asleep = false
+                controller.haptics.mechanicalClick(haptics, view)
             }
         }
     }
-}
 
-@Composable
-private fun IpodUpNextScreen(
-    tracks: List<Track>,
-    selectedIndex: Int,
-    onTrackTap: (Int, Track) -> Unit
-) {
-    val listState = rememberLazyListState()
+    BoxWithConstraints(Modifier.fillMaxSize().then(wake).ipodBody(skin).ipodShine(skin, tilt)) {
+        val density = LocalDensity.current
+        val cutout = with(density) { WindowInsets.displayCutout.getTop(density).toDp() }
+        val w = maxWidth
+        val h = maxHeight
+        val top = max(h.value * 0.055f, if (cutout > 0.dp) cutout.value + 8f else 0f).dp
+        val bottom = (h * 0.075f).coerceAtLeast(54.dp) // clear of the deck-switching swipe strip
 
-    LaunchedEffect(selectedIndex, tracks.size) {
-        if (tracks.isNotEmpty() && selectedIndex in tracks.indices) {
-            val target = (selectedIndex - 1).coerceAtLeast(0)
-            listState.animateScrollToItem(target)
-        }
-    }
-
-    if (tracks.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFFF9FBFE))
-                .padding(16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(
-                    imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = null,
-                    tint = Color(0xFF9AA6B8),
-                    modifier = Modifier.size(28.dp)
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Up Next is Empty",
-                    color = Color(0xFF2C3645),
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Tracks played or imported appear here",
-                    color = Color(0xFF7B8798),
-                    fontSize = 10.5.sp,
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
-        return
-    }
-
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFFFDFEFF)),
-        contentPadding = PaddingValues(vertical = 3.dp)
-    ) {
-        itemsIndexed(tracks, key = { idx, track -> "${track.id}_$idx" }) { idx, track ->
-            val isSelected = idx == selectedIndex
+        if (w > h * 1.05f) {
+            // Phone held sideways: screen beside the wheel
+            val lcdW = min(w * 0.52f, (h - top - bottom) * 1.30f)
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (isSelected) Modifier.background(LcdSelectionBrush)
-                        else Modifier.background(Color.Transparent)
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { onTrackTap(idx, track) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                Modifier.fillMaxSize().padding(top = top, bottom = bottom),
+                horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        color = if (isSelected) Color.White else Color(0xFF171E28),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = track.artist,
-                        color = if (isSelected) Color.White.copy(alpha = 0.85f) else Color(0xFF6B7789),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                lcd(Modifier.width(lcdW).height(lcdW * 0.76f))
+                wheel(min(w * 0.36f, h - top - bottom))
+            }
+        } else {
+            val hasRow = skin.era.controls == IpodControls.BUTTON_ROW
+            val gap = w * 0.055f
+            val lcdH = w * skin.era.screenWidth * 0.76f
+            val need = lcdH + w * skin.era.wheelWidth + gap + if (hasRow) w * 0.125f + gap * 0.7f else 0.dp
+            val fit = ((h - top - bottom) / need).coerceAtMost(1f)
+            Column(Modifier.fillMaxSize().padding(top = top, bottom = bottom), horizontalAlignment = Alignment.CenterHorizontally) {
+                lcd(Modifier.width(w * skin.era.screenWidth * fit).height(lcdH * fit))
+                Column(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    if (hasRow) IpodButtonRow(skin, w * 0.125f * fit, lit && !asleep, { controller.haptics.mechanicalClick(haptics, view); clicker?.press() }) { press(it) }
+                    wheel(w * skin.era.wheelWidth * fit)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Body
+// ---------------------------------------------------------------------------------------------------------------------
+
+private fun Modifier.ipodBody(skin: IpodSkin): Modifier = drawWithCache {
+    val w = size.width
+    val h = size.height
+    val base = skin.body
+    val edge = w * 0.035f
+    val fill: Brush = when (skin.era.material) {
+        IpodMaterial.ACRYLIC -> Brush.verticalGradient(listOf(base.lighter(if (skin.isDark) 0.08f else 0.5f), base, base.darker(if (skin.isDark) 0.35f else 0.05f)))
+        IpodMaterial.ANODIZED_FLAT -> Brush.verticalGradient(listOf(base.lighter(0.16f), base, base.darker(0.14f)))
+        IpodMaterial.ANODIZED_TUBE -> Brush.horizontalGradient(
+            0f to base.darker(0.52f), 0.05f to base.darker(0.22f), 0.13f to base.lighter(0.34f), 0.24f to base.lighter(0.10f),
+            0.5f to base, 0.78f to base.darker(0.05f), 0.88f to base.lighter(0.16f), 0.95f to base.darker(0.24f), 1f to base.darker(0.56f)
+        )
+    }
+    val rim = if (skin.isDark) 0.55f else 0.20f
+    val left = Brush.horizontalGradient(listOf(Color.Black.copy(alpha = rim), Color.White.copy(alpha = 0.16f), Color.Transparent), 0f, edge)
+    val right = Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.10f), Color.Black.copy(alpha = rim)), w - edge, w)
+    val topEdge = Brush.verticalGradient(listOf(Color.White.copy(alpha = if (skin.isDark) 0.28f else 0.75f), Color.Transparent), 0f, edge)
+    val bottomEdge = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = rim)), h - edge, h)
+    onDrawBehind {
+        drawRect(fill)
+        if (skin.era.material != IpodMaterial.ACRYLIC) drawRect(DeckTexture.blasted, alpha = 0.55f)
+        drawRect(left, size = Size(edge, h))
+        drawRect(right, Offset(w - edge, 0f), Size(edge, h))
+        drawRect(topEdge, size = Size(w, edge))
+        drawRect(bottomEdge, Offset(0f, h - edge), Size(w, edge))
+    }
+}
+
+/** Reflections that move as the phone tilts: a hard-edged pane on glossy models, a soft sheen on metal ones. */
+private fun Modifier.ipodShine(skin: IpodSkin, tilt: State<Offset>): Modifier = drawWithCache {
+    val w = size.width
+    val h = size.height
+    val strength = if (skin.isDark) 0.12f else 0.34f
+    onDrawBehind {
+        val lean = tilt.value.x * w * 0.45f - tilt.value.y * w * 0.10f
+        if (skin.era.material == IpodMaterial.ACRYLIC) {
+            val top = w * 0.96f + lean
+            val low = w * 0.34f + lean
+            drawPath(
+                Path().apply { moveTo(-w, 0f); lineTo(top, 0f); lineTo(low, h); lineTo(-w, h); close() },
+                Brush.linearGradient(listOf(Color.White.copy(alpha = strength), Color.White.copy(alpha = 0.015f)), Offset.Zero, Offset(w * 0.75f, h * 0.8f))
+            )
+        } else if (skin.era.material == IpodMaterial.ANODIZED_FLAT) {
+            val x = w * 0.5f + lean * 1.4f
+            drawRect(Brush.linearGradient(
+                0f to Color.Transparent, 0.5f to Color.White.copy(alpha = if (skin.isDark) 0.09f else 0.26f), 1f to Color.Transparent,
+                start = Offset(x - w * 0.55f, 0f), end = Offset(x + w * 0.55f, h * 0.35f)
+            ))
+        } else {
+            val x = w * 0.5f + lean * 0.9f
+            drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.13f), Color.Transparent), x - w * 0.22f, x + w * 0.22f))
+        }
+    }
+}
+
+/** The screen window plus a 320-pixel-wide canvas inside it. */
+@Composable
+private fun IpodLcd(skin: IpodSkin, modifier: Modifier, lit: Boolean, asleep: Boolean, content: @Composable () -> Unit) {
+    val dim by animateFloatAsState(if (asleep) 1f else if (lit) 0f else 0.62f, tween(if (lit && !asleep) 180 else 700), label = "backlight")
+    val color = skin.era.colorScreen
+    BoxWithConstraints(modifier) {
+        val frame = maxWidth * if (color) 0.022f else 0.030f
+        val radius = maxWidth * if (color) 0.018f else 0.030f
+        Box(
+            Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val r = CornerRadius(radius.toPx())
+                    val lip = 1.4.dp.toPx()
+                    // Cut-out edge: dark above, light below
+                    drawRoundRect(Color.Black.copy(alpha = 0.42f), Offset(0f, -lip), size, r)
+                    drawRoundRect(Color.White.copy(alpha = if (skin.isDark) 0.20f else 0.85f), Offset(0f, lip), size, r)
+                    drawRoundRect(
+                        if (color) Brush.verticalGradient(listOf(Color(0xFF050506), Color(0xFF17181B)))
+                        else Brush.verticalGradient(listOf(Color(0xFF6F7675), Color(0xFFA5ACAA))),
+                        cornerRadius = r
                     )
                 }
-
-                Spacer(modifier = Modifier.width(6.dp))
-
-                Text(
-                    text = formatPlaybackTime(track.duration),
-                    color = if (isSelected) Color.White.copy(alpha = 0.9f) else Color(0xFF7A8698),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    style = TextStyle(fontFeatureSettings = "tnum")
-                )
-
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = if (isSelected) Color.White else Color(0xFFA2AEBF),
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-
-            if (!isSelected && idx < tracks.lastIndex && idx + 1 != selectedIndex) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp)
-                        .height(0.5.dp)
-                        .background(Color(0xFFE5EAF2))
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TiltedAlbumArtWithReflection(
-    bitmap: ImageBitmap?,
-    palette: List<RGBColor>,
-    artSize: Dp,
-    rotationY: Float,
-    floorFadeColor: Color
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.graphicsLayer {
-            this.rotationY = rotationY
-            cameraDistance = 14f * density
-        }
-    ) {
-        // Primary album artwork square
-        AlbumArtTile(
-            bitmap = bitmap,
-            palette = palette,
-            size = artSize,
-            modifier = Modifier
-                .shadow(6.dp, RoundedCornerShape(4.dp))
-                .clip(RoundedCornerShape(4.dp))
-                .border(0.8.dp, Color.Black.copy(alpha = 0.25f), RoundedCornerShape(4.dp))
-        )
-
-        // Subtle mirrored floor reflection
-        Box(
-            modifier = Modifier
-                .width(artSize)
-                .height(20.dp)
-                .padding(top = 1.dp)
-                .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
+                .padding(frame)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(artSize)
-                    .graphicsLayer {
-                        scaleY = -1f
-                        alpha = 0.32f
+            BoxWithConstraints(Modifier.fillMaxSize().clip(RoundedCornerShape(radius * 0.35f))) {
+                CompositionLocalProvider(LocalDensity provides Density(constraints.maxWidth / 320f, 1f), LocalLcdPixels provides !color) {
+                    Box(Modifier.fillMaxSize()) { content() }
+                }
+                // Without its light a one-colour screen is still readable; a colour one goes nearly black
+                Box(Modifier.fillMaxSize().drawBehind {
+                    if (dim > 0f) {
+                        if (color) drawRect(Color(0xFF060708), alpha = dim * if (asleep) 1f else 1.25f)
+                        else { drawRect(Color(0xFF38433D), alpha = dim * 0.45f); if (asleep) drawRect(skin.era.lcdPaper.darker(0.28f), alpha = dim) }
                     }
-            ) {
-                AlbumArtTile(
-                    bitmap = bitmap,
-                    palette = palette,
-                    size = artSize
-                )
+                })
+                Box(Modifier.fillMaxSize().drawWithCache {
+                    val shade = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.26f), Color.Transparent), 0f, size.height * 0.035f)
+                    val glass = Path().apply { moveTo(size.width * 0.5f, 0f); lineTo(size.width, 0f); lineTo(size.width, size.height * 0.75f); close() }
+                    onDrawBehind {
+                        drawRect(shade, size = Size(size.width, size.height * 0.035f))
+                        if (color) drawPath(glass, Color.White.copy(alpha = 0.045f))
+                    }
+                })
             }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Controls
+// ---------------------------------------------------------------------------------------------------------------------
+
+@Composable
+private fun IpodButtonRow(skin: IpodSkin, diameter: Dp, glow: Boolean, onPress: () -> Unit, onKey: (Key) -> Unit) {
+    val keys = listOf(Key.PREVIOUS, Key.MENU, Key.PLAY, Key.NEXT)
+    val measurer = rememberTextMeasurer()
+    val latest by rememberUpdatedState(onKey)
+    val pressing by rememberUpdatedState(onPress)
+    val light by animateFloatAsState(if (glow) 1f else 0f, tween(500), label = "key_glow")
+    Row(horizontalArrangement = Arrangement.spacedBy(diameter * 0.32f)) {
+        keys.forEach { key ->
+            var down by remember { mutableStateOf(false) }
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                floorFadeColor.copy(alpha = 0.22f),
-                                floorFadeColor.copy(alpha = 0.88f),
-                                floorFadeColor
-                            )
+                Modifier
+                    .size(diameter)
+                    .semantics { contentDescription = key.name.lowercase() }
+                    .pointerInput(key) {
+                        detectTapGestures(onPress = { down = true; pressing(); tryAwaitRelease(); down = false }, onTap = { latest(key) })
+                    }
+                    .drawBehind {
+                        val r = size.minDimension / 2
+                        drawCircle(Color.Black.copy(alpha = 0.20f), r, center.copy(y = center.y - r * 0.03f))
+                        drawCircle(Color.White, r, center.copy(y = center.y + r * 0.04f))
+                        drawCircle(Brush.verticalGradient(listOf(skin.wheel.darker(0.05f), skin.wheel.lighter(0.35f))), r * 0.97f)
+                        drawCircle(
+                            Brush.radialGradient(listOf(skin.legend.copy(alpha = (if (down) 0.55f else 0.24f) * light), Color.Transparent), center, r * 0.95f), r * 0.95f
                         )
-                    )
+                        drawKey(key, center, r * 0.62f, lerp(Color(0xFFB4B7BA), skin.legend, light), measurer)
+                    }
             )
         }
     }
 }
 
 @Composable
-private fun AlbumArtTile(
-    bitmap: ImageBitmap?,
-    palette: List<RGBColor>,
-    size: Dp,
-    modifier: Modifier = Modifier
-) {
-    val c1 = palette.getOrNull(0)?.composeColor ?: Color(0xFF38BDF8)
-    val c2 = palette.getOrNull(1)?.composeColor ?: Color(0xFF6366F1)
-    val c3 = palette.getOrNull(2)?.composeColor ?: Color(0xFF1E293B)
-
-    Box(
-        modifier = modifier
-            .size(size)
-            .aspectRatio(1f)
-            .background(
-                Brush.linearGradient(colors = listOf(c1, c2, c3))
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap,
-                contentDescription = "Album Cover",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Rounded.MusicNote,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.85f),
-                modifier = Modifier.size(size * 0.42f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun IpodClickWheel(
+private fun IpodWheel(
+    skin: IpodSkin,
     diameter: Dp,
-    finish: IpodFinish,
-    hapticsEnabled: Boolean,
-    onPressDownHaptic: () -> Unit,
-    onTickHaptic: () -> Unit,
-    onClickHaptic: () -> Unit,
-    onCenterLongPress: () -> Unit,
-    onWheelTick: (Int) -> Unit,
-    onSpinEnded: () -> Unit,
-    onZoneClick: (WheelZone) -> Unit
+    onPress: () -> Unit,
+    onRelease: () -> Unit,
+    onTurn: (Int, Float) -> Unit,
+    onTurnEnd: () -> Unit,
+    onKey: (Key) -> Unit,
+    onHold: (Key) -> Boolean,
+    onHoldEnd: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var pressedZone by remember { mutableStateOf(WheelZone.NONE) }
-    var isSpinning by remember { mutableStateOf(false) }
+    val measurer = rememberTextMeasurer()
+    var pressed by remember { mutableStateOf<Key?>(null) }
+    val press by rememberUpdatedState(onPress)
+    val release by rememberUpdatedState(onRelease)
+    val turn by rememberUpdatedState(onTurn)
+    val turnEnd by rememberUpdatedState(onTurnEnd)
+    val key by rememberUpdatedState(onKey)
+    val hold by rememberUpdatedState(onHold)
+    val holdEnd by rememberUpdatedState(onHoldEnd)
+    val controls = skin.era.controls
+    val hasLegends by rememberUpdatedState(controls != IpodControls.BUTTON_ROW)
 
-    // Always capture fresh callbacks without restarting pointerInput
-    val latestOnPressDownHaptic by rememberUpdatedState(onPressDownHaptic)
-    val latestOnTickHaptic by rememberUpdatedState(onTickHaptic)
-    val latestOnClickHaptic by rememberUpdatedState(onClickHaptic)
-    val latestOnCenterLongPress by rememberUpdatedState(onCenterLongPress)
-    val latestOnWheelTick by rememberUpdatedState(onWheelTick)
-    val latestOnSpinEnded by rememberUpdatedState(onSpinEnded)
-    val latestOnZoneClick by rememberUpdatedState(onZoneClick)
-    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
-
-    val wheelTop by animateColorAsState(finish.wheelOuterTop, tween(380), label = "wheelTop")
-    val wheelBottom by animateColorAsState(finish.wheelOuterBottom, tween(380), label = "wheelBottom")
-    val wheelGroove by animateColorAsState(finish.wheelGroove, tween(380), label = "wheelGroove")
-    val centerTop by animateColorAsState(finish.centerTop, tween(380), label = "centerTop")
-    val centerBottom by animateColorAsState(finish.centerBottom, tween(380), label = "centerBottom")
-    val centerRim by animateColorAsState(finish.centerRim, tween(380), label = "centerRim")
-    val legendColor by animateColorAsState(finish.legendColor, tween(380), label = "legendColor")
-
-    val centerButtonScale by animateFloatAsState(
-        targetValue = if (pressedZone == WheelZone.CENTER) 0.945f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessHigh),
-        label = "centerBtnScale"
-    )
-
-    val ringTiltX by animateFloatAsState(
-        targetValue = when (pressedZone) {
-            WheelZone.TOP -> 4f
-            WheelZone.BOTTOM -> -4f
-            else -> 0f
-        },
-        animationSpec = spring(stiffness = Spring.StiffnessHigh),
-        label = "ringTiltX"
-    )
-    val ringTiltY by animateFloatAsState(
-        targetValue = when (pressedZone) {
-            WheelZone.LEFT -> -4f
-            WheelZone.RIGHT -> 4f
-            else -> 0f
-        },
-        animationSpec = spring(stiffness = Spring.StiffnessHigh),
-        label = "ringTiltY"
-    )
+    // The wheel is one plate on a hinge: pressing an edge rocks it that way
+    val rock = spring<Float>(dampingRatio = 0.62f, stiffness = 1500f)
+    val rocks = controls == IpodControls.CLICK_WHEEL
+    val rockX by animateFloatAsState(if (!rocks) 0f else when (pressed) { Key.MENU -> 3.4f; Key.PLAY -> -3.4f; else -> 0f }, rock, label = "rock_x")
+    val rockY by animateFloatAsState(if (!rocks) 0f else when (pressed) { Key.NEXT -> 3.4f; Key.PREVIOUS -> -3.4f; else -> 0f }, rock, label = "rock_y")
+    val sink by animateFloatAsState(if (pressed == Key.CENTER) 1f else 0f, rock, label = "center_sink")
 
     Box(
-        modifier = Modifier
+        Modifier
             .size(diameter)
-            .graphicsLayer {
-                rotationX = ringTiltX
-                rotationY = ringTiltY
-                cameraDistance = 16f * density
-            }
+            .semantics { contentDescription = "Click wheel" }
             .pointerInput(Unit) {
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
-                    val outerR = minOf(cx, cy)
-                    val centerR = outerR * 0.355f
+                    val first = awaitFirstDown(requireUnconsumed = false)
+                    val c = Offset(size.width / 2f, size.height / 2f)
+                    val outer = size.width / 2f
+                    val inner = outer * CENTER_RADIUS
+                    val from = first.position - c
+                    val dist = hypot(from.x, from.y)
+                    if (dist > outer) return@awaitEachGesture
+                    first.consume()
 
-                    val startDx = down.position.x - cx
-                    val startDy = down.position.y - cy
-                    val startDist = hypot(startDx, startDy)
-                    if (startDist > outerR) return@awaitEachGesture
-
-                    val startedInCenter = startDist <= centerR
-                    val startZone = if (startedInCenter) {
-                        WheelZone.CENTER
-                    } else {
-                        angleToCardinalZone(atan2(startDy, startDx) * (180f / PI.toFloat()))
+                    val inCenter = dist <= inner
+                    var candidate: Key? = when {
+                        inCenter -> Key.CENTER
+                        hasLegends -> keyAt(from)
+                        else -> null
                     }
-
-                    down.consume()
-                    pressedZone = startZone
-                    if (latestHapticsEnabled) {
-                        latestOnPressDownHaptic()
-                    }
-
-                    var lastAngleDeg = atan2(startDy, startDx) * (180f / PI.toFloat())
-                    var accumulatedDeg = 0f
-                    var totalMovePx = 0f
-                    var hasSpun = false
-                    var centerLongPressFired = false
-                    var lastPos = down.position
-                    val pointerId = down.id
-
-                    // Hold down the Center Select Button (~460ms) to open Aura Settings!
-                    var longPressJob: Job? = if (startedInCenter) {
+                    var clicked = false
+                    fun click() { if (!clicked) { clicked = true; pressed = candidate; press() } }
+                    var held = false
+                    val job = candidate?.let { k ->
+                        // Resting a finger to spin must not click, so the ring waits a moment to be sure
+                        if (inCenter) click()
                         scope.launch {
-                            delay(460L)
-                            if (pressedZone == WheelZone.CENTER) {
-                                centerLongPressFired = true
-                                pressedZone = WheelZone.NONE
-                                latestOnCenterLongPress()
-                            }
+                            if (!inCenter) { delay(75); click() }
+                            delay(420)
+                            held = true
+                            if (!hold(k)) held = false
+                            if (k == Key.CENTER) pressed = null
                         }
-                    } else null
+                    }
 
+                    var angle = degrees(from)
+                    var carry = 0f
+                    var spinning = false
+                    var speed = 0f
+                    var last = first.uptimeMillis
                     while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
-
-                        if (!change.pressed) {
-                            break
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == first.id } ?: break
+                        if (!change.pressed) break
+                        change.consume()
+                        if (held) continue
+                        val p = change.position - c
+                        val r = hypot(p.x, p.y)
+                        if (inCenter) {
+                            if (r > inner * 1.5f) { job?.cancel(); candidate = null; pressed = null }
+                            continue
                         }
-
-                        if (change.positionChanged()) {
-                            change.consume()
-                            val pos = change.position
-                            val stepDist = hypot(pos.x - lastPos.x, pos.y - lastPos.y)
-                            totalMovePx += stepDist
-                            lastPos = pos
-
-                            if (startedInCenter) {
-                                if (!centerLongPressFired) {
-                                    val distNow = hypot(pos.x - cx, pos.y - cy)
-                                    val stillInCenter = distNow <= centerR * 1.45f
-                                    pressedZone = if (stillInCenter) WheelZone.CENTER else WheelZone.NONE
-                                    if (!stillInCenter) {
-                                        longPressJob?.cancel()
-                                    }
-                                }
-                            } else {
-                                val dx = pos.x - cx
-                                val dy = pos.y - cy
-                                val curDist = hypot(dx, dy)
-                                val curAngleDeg = atan2(dy, dx) * (180f / PI.toFloat())
-
-                                if (totalMovePx > 10f && curDist > centerR * 0.52f) {
-                                    if (!hasSpun) {
-                                        hasSpun = true
-                                        isSpinning = true
-                                        pressedZone = WheelZone.NONE
-                                        lastAngleDeg = curAngleDeg
-                                    } else {
-                                        var delta = curAngleDeg - lastAngleDeg
-                                        while (delta > 180f) delta -= 360f
-                                        while (delta <= -180f) delta += 360f
-
-                                        // Guard against wild angle jumps near dead center; crisp 10° tick steps!
-                                        if (abs(delta) < 85f) {
-                                            accumulatedDeg += delta
-                                            while (abs(accumulatedDeg) >= 10f) {
-                                                val dir = if (accumulatedDeg > 0f) 1 else -1
-                                                accumulatedDeg -= dir * 10f
-                                                if (latestHapticsEnabled) {
-                                                    latestOnTickHaptic()
-                                                }
-                                                latestOnWheelTick(dir)
-                                            }
-                                        }
-                                        lastAngleDeg = curAngleDeg
-                                    }
-                                }
+                        val now = degrees(p)
+                        if (!spinning) {
+                            // A turn starts once the finger has clearly moved around the wheel
+                            if ((change.position - first.position).getDistance() > viewConfiguration.touchSlop) {
+                                job?.cancel()
+                                spinning = true; candidate = null; pressed = null; angle = now
+                            }
+                        } else if (r > inner * 0.45f) {
+                            var d = now - angle
+                            if (d > 180f) d -= 360f
+                            if (d < -180f) d += 360f
+                            angle = now
+                            val ms = (change.uptimeMillis - last).coerceAtLeast(1)
+                            // 0 is a careful turn, 1 is about two turns a second
+                            speed += ((abs(d) / ms * 1000f / 720f).coerceAtMost(1f) - speed) * (ms / 90f).coerceAtMost(1f)
+                            if (abs(d) < 90f) carry += d
+                            while (abs(carry) >= DEGREES_PER_STEP) {
+                                val step = if (carry > 0) 1 else -1
+                                carry -= step * DEGREES_PER_STEP
+                                turn(step, speed)
                             }
                         }
+                        last = change.uptimeMillis
                     }
+                    job?.cancel()
+                    if (spinning) turnEnd() else {
+                        if (candidate != null) { click(); release() }
+                        if (held) holdEnd() else candidate?.let { key(it) }
+                    }
+                    if (clicked && !held && !spinning) scope.launch { delay(45); pressed = null } else pressed = null
+                }
+            }
+            .drawBehind {
+                // Seam between wheel and body stays put while the wheel rocks
+                val r = size.minDimension / 2
+                drawCircle(Color.Black.copy(alpha = if (skin.isDark) 0.65f else 0.26f), r, center - Offset(0f, r * 0.006f))
+                drawCircle(Color.White.copy(alpha = if (skin.isDark) 0.12f else 0.75f), r * 0.995f, center + Offset(0f, r * 0.010f))
+                drawCircle(Color.Black.copy(alpha = 0.10f), r * 0.985f)
+            }
+            .graphicsLayer { rotationX = rockX; rotationY = rockY; cameraDistance = 14f * density }
+            .drawWithCache {
+                val r = size.minDimension / 2
+                val c = Offset(r, r)
+                val dark = skin.wheel.red * 0.3f + skin.wheel.green * 0.59f + skin.wheel.blue * 0.11f < 0.4f
+                val ring = Brush.verticalGradient(listOf(skin.wheel.darker(0.05f), skin.wheel.lighter(if (dark) 0.07f else 0.4f)))
+                val metalCenter = skin.era.material != IpodMaterial.ACRYLIC
+                val dish = Brush.verticalGradient(
+                    if (metalCenter) listOf(skin.center.darker(0.20f), skin.center, skin.center.lighter(0.26f))
+                    else listOf(skin.center.darker(0.04f), skin.center.lighter(if (skin.isDark) 0.10f else 0.5f))
+                )
+                onDrawBehind {
+                    drawCircle(ring, r * 0.985f, c)
 
-                    longPressJob?.cancel()
-                    val finalZone = pressedZone
-                    pressedZone = WheelZone.NONE
-
-                    if (centerLongPressFired) {
-                        // Already opened Aura Settings on hold — suppress short click!
-                    } else if (hasSpun) {
-                        isSpinning = false
-                        latestOnSpinEnded()
-                    } else if (finalZone != WheelZone.NONE) {
-                        if (latestHapticsEnabled) {
-                            latestOnClickHaptic()
+                    if (controls == IpodControls.RING_BUTTONS) {
+                        // Four curved buttons around a separate turning wheel
+                        drawCircle(Color.Black.copy(alpha = 0.24f), r * 0.775f, c)
+                        drawCircle(Brush.verticalGradient(listOf(Color.White, skin.wheel.darker(0.05f))), r * 0.762f, c)
+                        for (a in listOf(45, 135, 225, 315)) {
+                            val u = Offset(cos(a * PI / 180).toFloat(), sin(a * PI / 180).toFloat())
+                            drawLine(Color.Black.copy(alpha = 0.26f), c + u * (r * 0.775f), c + u * (r * 0.985f), r * 0.012f)
                         }
-                        latestOnZoneClick(finalZone)
+                    }
+
+                    pressed?.takeIf { it != Key.CENTER }?.let { k ->
+                        val inset = if (controls == IpodControls.RING_BUTTONS) 0.775f else CENTER_RADIUS
+                        val mid = r * (0.985f + inset) / 2
+                        val start = when (k) { Key.NEXT -> -45f; Key.PLAY -> 45f; Key.PREVIOUS -> 135f; else -> 225f }
+                        drawArc(
+                            Color.Black.copy(alpha = if (dark) 0.30f else 0.07f), start, 90f, false,
+                            c - Offset(mid, mid), Size(mid * 2, mid * 2), style = Stroke(r * (0.985f - inset))
+                        )
+                    }
+
+                    if (controls != IpodControls.BUTTON_ROW) {
+                        val at = r * if (controls == IpodControls.RING_BUTTONS) 0.88f else 0.79f
+                        val s = r * if (controls == IpodControls.RING_BUTTONS) 0.115f else 0.17f
+                        drawKey(Key.MENU, c - Offset(0f, at), s, skin.legend, measurer)
+                        drawKey(Key.PLAY, c + Offset(0f, at), s, skin.legend, measurer)
+                        drawKey(Key.PREVIOUS, c - Offset(at, 0f), s, skin.legend, measurer)
+                        drawKey(Key.NEXT, c + Offset(at, 0f), s, skin.legend, measurer)
+                    }
+
+                    val cr = r * CENTER_RADIUS
+                    drawCircle(Color.Black.copy(alpha = if (skin.isDark) 0.6f else 0.28f), cr * 1.02f, c - Offset(0f, cr * 0.015f))
+                    drawCircle(Color.White.copy(alpha = if (skin.isDark) 0.18f else 0.7f), cr * 1.01f, c + Offset(0f, cr * 0.025f))
+                    drawCircle(dish, cr * (1f - sink * 0.018f), c)
+                    if (metalCenter) drawCircle(DeckTexture.blasted, cr, c, alpha = 0.5f)
+                    if (sink > 0f) {
+                        drawCircle(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.22f * sink), Color.Black.copy(alpha = 0.05f * sink)), c.y - cr, c.y + cr), cr, c)
                     }
                 }
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        // Outer Click Wheel ring surface + recessed seam + cardinal press depression arcs
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val radius = size.minDimension / 2f
-            val center = Offset(size.width / 2f, size.height / 2f)
-
-            // Outer recessed groove shadow
-            drawCircle(
-                color = wheelGroove,
-                radius = radius,
-                center = center
-            )
-
-            // Main tactile matte Click Wheel ring
-            drawCircle(
-                brush = Brush.verticalGradient(
-                    colors = listOf(wheelTop, wheelBottom),
-                    startY = 0f,
-                    endY = size.height
-                ),
-                radius = radius - 1.5.dp.toPx(),
-                center = center
-            )
-
-            // Subtle concentric radial touch-surface shading
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0.35f to Color.Black.copy(alpha = 0.08f),
-                    0.55f to Color.Transparent,
-                    0.92f to Color.White.copy(alpha = if (finish == IpodFinish.CLASSIC_SILVER) 0.14f else 0.05f),
-                    1.0f to Color.Black.copy(alpha = 0.18f),
-                    center = center,
-                    radius = radius
-                ),
-                radius = radius - 1.5.dp.toPx(),
-                center = center
-            )
-
-            // Subtle ring glow while actively spinning
-            if (isSpinning) {
-                drawCircle(
-                    color = finish.pressTint.copy(alpha = finish.pressTint.alpha * 0.55f),
-                    radius = radius - 12.dp.toPx(),
-                    center = center,
-                    style = Stroke(width = 22.dp.toPx())
-                )
             }
+    )
+}
 
-            // Visual press depression wedge for the 4 outer click zones
-            val activeArcStart = when (pressedZone) {
-                WheelZone.TOP -> -135f
-                WheelZone.RIGHT -> -45f
-                WheelZone.BOTTOM -> 45f
-                WheelZone.LEFT -> 135f
-                else -> null
-            }
-            if (activeArcStart != null) {
-                val strokeW = radius * 0.62f
-                val arcInset = strokeW / 2f + 2.dp.toPx()
-                drawArc(
-                    color = finish.pressTint,
-                    startAngle = activeArcStart,
-                    sweepAngle = 90f,
-                    useCenter = false,
-                    topLeft = Offset(arcInset, arcInset),
-                    size = Size(size.width - arcInset * 2, size.height - arcInset * 2),
-                    style = Stroke(width = strokeW, cap = StrokeCap.Butt)
-                )
-            }
+private const val CENTER_RADIUS = 0.37f
+private const val DEGREES_PER_STEP = 15f
 
-            // Inner groove around concave center button
-            drawCircle(
-                color = wheelGroove.copy(alpha = 0.72f),
-                radius = radius * 0.365f,
-                center = center
-            )
-        }
+/** Screens you may be looking at rather than passing through, so they don't return to the song by themselves. */
+private val STAY = setOf(IpodScreen.NOW_PLAYING, IpodScreen.LYRICS, IpodScreen.CLOCK, IpodScreen.BRICK)
+private val LibraryCollection?.isArtist get() = this?.uri?.startsWith("spotify:artist:") == true
 
-        // Top Legend: MENU
-        Text(
-            text = "MENU",
-            color = legendColor.copy(alpha = if (pressedZone == WheelZone.TOP) 1f else 0.90f),
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.4.sp,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = diameter * 0.095f)
-        )
+private val ALPHABETICAL = setOf(IpodScreen.ARTISTS, IpodScreen.ALBUMS)
 
-        // Left Legend: Previous
-        Icon(
-            imageVector = Icons.Rounded.SkipPrevious,
-            contentDescription = "Previous Track",
-            tint = legendColor.copy(alpha = if (pressedZone == WheelZone.LEFT) 1f else 0.90f),
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = diameter * 0.088f)
-                .size(23.dp)
-        )
+private fun degrees(p: Offset) = (atan2(p.y, p.x) * 180f / PI).toFloat()
 
-        // Right Legend: Next
-        Icon(
-            imageVector = Icons.Rounded.SkipNext,
-            contentDescription = "Next Track",
-            tint = legendColor.copy(alpha = if (pressedZone == WheelZone.RIGHT) 1f else 0.90f),
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = diameter * 0.088f)
-                .size(23.dp)
-        )
-
-        // Bottom Legend: Classic iPod Play/Pause (▶ ❚❚)
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = diameter * 0.090f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(1.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = "Play",
-                tint = legendColor.copy(alpha = if (pressedZone == WheelZone.BOTTOM) 1f else 0.90f),
-                modifier = Modifier.size(18.dp)
-            )
-            Icon(
-                imageVector = Icons.Rounded.Pause,
-                contentDescription = "Pause",
-                tint = legendColor.copy(alpha = if (pressedZone == WheelZone.BOTTOM) 1f else 0.90f),
-                modifier = Modifier.size(16.dp)
-            )
-        }
-
-        // Recessed Concave Center Select Button
-        Box(
-            modifier = Modifier
-                .size(diameter * 0.352f)
-                .graphicsLayer {
-                    scaleX = centerButtonScale
-                    scaleY = centerButtonScale
-                }
-                .clip(CircleShape)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(centerTop, centerBottom)
-                    )
-                )
-                .border(1.dp, centerRim.copy(alpha = 0.8f), CircleShape)
-        ) {
-            // Subtle concave dish inner shadow & bottom lip highlight
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val r = size.minDimension / 2f
-                val c = Offset(size.width / 2f, size.height / 2f)
-                drawCircle(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = if (pressedZone == WheelZone.CENTER) 0.28f else 0.14f),
-                            Color.Transparent,
-                            Color.White.copy(alpha = 0.10f)
-                        )
-                    ),
-                    radius = r,
-                    center = c
-                )
-            }
-        }
+private fun keyAt(p: Offset): Key {
+    val a = degrees(p)
+    return when {
+        a >= -45f && a < 45f -> Key.NEXT
+        a >= 45f && a < 135f -> Key.PLAY
+        a >= -135f && a < -45f -> Key.MENU
+        else -> Key.PREVIOUS
     }
 }
 
-private fun angleToCardinalZone(angleDeg: Float): WheelZone {
-    return when {
-        angleDeg in -135f..-45f -> WheelZone.TOP
-        angleDeg in 45f..135f -> WheelZone.BOTTOM
-        angleDeg in -45f..45f -> WheelZone.RIGHT
-        else -> WheelZone.LEFT
+/** The printed legends, drawn rather than taken from an icon font so they match the originals. */
+private fun DrawScope.drawKey(key: Key, at: Offset, s: Float, color: Color, measurer: TextMeasurer) {
+    fun triangle(x: Float, dir: Float) = drawPath(Path().apply {
+        moveTo(x, at.y - s * 0.42f); lineTo(x + dir * s * 0.62f, at.y); lineTo(x, at.y + s * 0.42f); close()
+    }, color)
+
+    fun bar(x: Float, w: Float) = drawRect(color, Offset(x, at.y - s * 0.42f), Size(w, s * 0.84f))
+    when (key) {
+        Key.NEXT -> { triangle(at.x - s * 0.70f, 1f); triangle(at.x - s * 0.08f, 1f); bar(at.x + s * 0.56f, s * 0.13f) }
+        Key.PREVIOUS -> { triangle(at.x + s * 0.70f, -1f); triangle(at.x + s * 0.08f, -1f); bar(at.x - s * 0.69f, s * 0.13f) }
+        Key.PLAY -> { triangle(at.x - s * 0.72f, 1f); bar(at.x + s * 0.12f, s * 0.19f); bar(at.x + s * 0.45f, s * 0.19f) }
+        Key.MENU -> {
+            val t = measurer.measure("MENU", TextStyle(color = color, fontSize = (s * 0.95f).toSp(), fontWeight = FontWeight.Bold))
+            drawText(t, topLeft = at - Offset(t.size.width / 2f, t.size.height / 2f))
+        }
+        Key.CENTER -> Unit
     }
 }

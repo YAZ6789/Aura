@@ -1,25 +1,50 @@
 package com.aura.foldmusic.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -56,13 +81,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aura.foldmusic.models.ColorLab
+import com.aura.foldmusic.models.RGBColor
 import com.aura.foldmusic.models.StageBackgroundMode
 import com.aura.foldmusic.models.StageClockStyle
 import com.aura.foldmusic.models.StageRightPanel
@@ -72,14 +102,15 @@ import com.aura.foldmusic.rendering.AgslMotionBackdrop
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.AudioSpectrumView
+import com.aura.foldmusic.ui.components.AuraIcons
 import com.aura.foldmusic.ui.components.GlassCircleButton
 import com.aura.foldmusic.ui.components.LiquidScrubber
 import com.aura.foldmusic.ui.components.MotionArtworkView
-import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 /**
  * Unfolded Samsung Galaxy Z Fold 8 Full-Screen Immersive Stage!
@@ -107,8 +138,13 @@ fun FullScreenStageView(
         }
     }
 
-    val accent = state.activeGlowColors.firstOrNull()?.composeColor ?: Color(0xFF38BDF8)
+    val accent by animateColorAsState(
+        ColorLab.onDark(state.activeGlowColors.firstOrNull() ?: RGBColor.defaultPalette.first()).composeColor, tween(900), label = "accent"
+    )
     val showingRightPanel = isRightPanelVisible && !(state.stageRightPanel == StageRightPanel.LYRICS && !state.glowSettings.showLyrics)
+
+    val windowSize = LocalWindowInfo.current.containerSize
+    val isPortrait = windowSize.height > windowSize.width
 
     val shiftX = if (state.glowSettings.oledBurnInShift) (sin(clockTickMs / 60_000.0) * 2.5).dp else 0.dp
     val shiftY = if (state.glowSettings.oledBurnInShift) (sin(clockTickMs / 90_000.0) * 2.0).dp else 0.dp
@@ -118,14 +154,57 @@ fun FullScreenStageView(
         StageBackdropLayer(state = state, accent = accent)
 
         // Layer 2: Unfolded Split / Cinema OR Flex Tabletop Stage
-        if (foldInfo.posture == FoldPosture.FLEX_TABLETOP && state.glowSettings.flexModeEnabled) {
+        val layout = when {
+            foldInfo.posture == FoldPosture.FLEX_TABLETOP && state.glowSettings.flexModeEnabled -> StageLayout.TABLETOP
+            showingRightPanel && isPortrait -> StageLayout.STACKED
+            showingRightPanel -> StageLayout.SPLIT
+            else -> StageLayout.COVER
+        }
+        AnimatedContent(
+            targetState = layout,
+            transitionSpec = {
+                (fadeIn(tween(380, delayMillis = 70)) + scaleIn(spring(0.86f, 260f), initialScale = 0.94f)) togetherWith
+                    (fadeOut(tween(200)) + scaleOut(tween(260), targetScale = 1.03f))
+            },
+            label = "stage_layout",
+            modifier = Modifier.fillMaxSize()
+        ) { shown ->
+        if (shown == StageLayout.TABLETOP) {
             FlexTabletopStage(
                 state = state,
                 controller = controller,
                 accent = accent,
-                modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                hingeTopPx = foldInfo.hingeBoundsTopPx,
+                hingeBottomPx = foldInfo.hingeBoundsBottomPx,
+                modifier = Modifier.fillMaxSize()
             )
-        } else if (showingRightPanel) {
+        } else if (shown == StageLayout.STACKED) {
+            // Phone turned sideways: art and controls on top, lyrics / queue / artist below
+            Column(modifier = Modifier.fillMaxSize()) {
+                LeftSplitPlayerStage(
+                    state = state,
+                    controller = controller,
+                    accent = accent,
+                    fadeDown = true,
+                    onOpenArtist = {
+                        isRightPanelVisible = true
+                        controller.setStageRightPanel(StageRightPanel.ARTIST)
+                    },
+                    modifier = Modifier.weight(0.52f).fillMaxWidth()
+                )
+                RightContentStage(
+                    state = state,
+                    controller = controller,
+                    onImportLocalAudio = onImportLocalAudio,
+                    modifier = Modifier
+                        .weight(0.48f)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(start = 32.dp, end = 32.dp, top = 8.dp, bottom = 76.dp)
+                )
+            }
+        } else if (shown == StageLayout.SPLIT) {
+            // Split exactly at the hinge so nothing sits across the crease
             Row(modifier = Modifier.fillMaxSize()) {
                 LeftSplitPlayerStage(
                     state = state,
@@ -135,17 +214,17 @@ fun FullScreenStageView(
                         isRightPanelVisible = true
                         controller.setStageRightPanel(StageRightPanel.ARTIST)
                     },
-                    modifier = Modifier.weight(0.49f).fillMaxHeight()
+                    modifier = Modifier.weight(0.5f).fillMaxHeight()
                 )
                 RightContentStage(
                     state = state,
                     controller = controller,
                     onImportLocalAudio = onImportLocalAudio,
                     modifier = Modifier
-                        .weight(0.51f)
+                        .weight(0.5f)
                         .fillMaxHeight()
                         .statusBarsPadding()
-                        .padding(top = 64.dp, bottom = 84.dp, end = 24.dp)
+                        .padding(top = 64.dp, bottom = 84.dp, start = 16.dp, end = 24.dp)
                 )
             }
         } else {
@@ -155,6 +234,7 @@ fun FullScreenStageView(
                 accent = accent,
                 modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
             )
+        }
         }
 
         // Layer 3: Ultra-Clean Top Bar — ONE Single Settings Gear Button (top-left) + Stage Clock (top-right)
@@ -177,6 +257,35 @@ fun FullScreenStageView(
                     controller.openSettings()
                 }
             )
+            Spacer(Modifier.width(10.dp))
+            GlassCircleButton(
+                icon = AuraIcons.Playlist.vector,
+                contentDescription = "Your library",
+                size = 38.dp,
+                iconSize = 18.dp,
+                onClick = {
+                    controller.triggerControlHaptic()
+                    controller.openLibrary()
+                }
+            )
+
+            if (!state.isNotificationAccessEnabled || (!state.hasActiveTrack && !state.isSpotifyConnected)) {
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "Connect Spotify",
+                    color = Color.Black,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xFF1ED760))
+                        .clickable {
+                            controller.triggerControlHaptic()
+                            controller.connectSpotify()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
 
             Spacer(Modifier.weight(1f))
 
@@ -232,12 +341,15 @@ fun FullScreenStageView(
     }
 }
 
+private enum class StageLayout { SPLIT, STACKED, COVER, TABLETOP }
+
 @Composable
 private fun StageBackdropLayer(state: AuraUiState, accent: Color) {
     val gs = state.glowSettings
     val eco = gs.ecoModeOnBattery && state.batteryStatus.isOnBattery
 
-    when (gs.backgroundMode) {
+    Crossfade(gs.backgroundMode, animationSpec = tween(600), label = "backdrop") { mode ->
+    when (mode) {
         StageBackgroundMode.ALBUM_ART_MOTION -> {
             Box(modifier = Modifier.fillMaxSize()) {
                 AgslMotionBackdrop(
@@ -247,7 +359,7 @@ private fun StageBackdropLayer(state: AuraUiState, accent: Color) {
                     bassEnergy = state.bassEnergy,
                     ecoMode = eco
                 )
-                val bmp = state.currentArtwork
+                Crossfade(state.currentArtwork, animationSpec = tween(900), label = "backdrop_art") { bmp ->
                 if (bmp != null && !bmp.isRecycled) {
                     Image(
                         bitmap = remember(bmp) { bmp.asImageBitmap() },
@@ -256,6 +368,7 @@ private fun StageBackdropLayer(state: AuraUiState, accent: Color) {
                         alpha = 0.45f,
                         modifier = Modifier.fillMaxSize().blur(42.dp)
                     )
+                }
                 }
                 Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
             }
@@ -283,6 +396,7 @@ private fun StageBackdropLayer(state: AuraUiState, accent: Color) {
         StageBackgroundMode.CUSTOM_IMAGE -> {
             WallpaperBackdrop(url = gs.customWallpaperUri, state = state, accent = accent)
         }
+    }
     }
 }
 
@@ -334,7 +448,8 @@ private fun LeftSplitPlayerStage(
     controller: AuraController,
     accent: Color,
     onOpenArtist: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fadeDown: Boolean = false
 ) {
     var swipeAccum by remember { mutableFloatStateOf(0f) }
 
@@ -359,7 +474,11 @@ private fun LeftSplitPlayerStage(
                     .drawWithContent {
                         drawContent()
                         drawRect(
-                            brush = Brush.horizontalGradient(
+                            brush = if (fadeDown) Brush.verticalGradient(
+                                0.0f to Color.Black,
+                                0.78f to Color.Black,
+                                1.0f to Color.Transparent
+                            ) else Brush.horizontalGradient(
                                 0.0f to Color.Black,
                                 0.68f to Color.Black,
                                 1.0f to Color.Transparent
@@ -392,7 +511,7 @@ private fun LeftSplitPlayerStage(
         } else {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize().padding(bottom = 175.dp, top = 64.dp, start = 28.dp, end = 28.dp)
+                modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 264.dp, top = if (fadeDown) 40.dp else 72.dp, start = 28.dp, end = 28.dp)
             ) {
                 MotionArtworkView(
                     bitmap = state.currentArtwork,
@@ -402,7 +521,8 @@ private fun LeftSplitPlayerStage(
                     enableMotion = true,
                     cornerRadius = 28.dp,
                     modifier = Modifier
-                        .size(310.dp)
+                        .sizeIn(maxWidth = 380.dp, maxHeight = 380.dp)
+                        .aspectRatio(1f)
                         .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(28.dp))
                 )
             }
@@ -432,7 +552,7 @@ private fun CenteredCinemaAlbumStage(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
-        modifier = modifier.padding(horizontal = 40.dp, vertical = 68.dp)
+        modifier = modifier.padding(start = 40.dp, end = 40.dp, top = 60.dp, bottom = 76.dp)
     ) {
         MotionArtworkView(
             bitmap = state.currentArtwork,
@@ -442,7 +562,9 @@ private fun CenteredCinemaAlbumStage(
             enableMotion = true,
             cornerRadius = 30.dp,
             modifier = Modifier
-                .size(340.dp)
+                .weight(1f, fill = false)
+                .sizeIn(maxWidth = 460.dp, maxHeight = 460.dp)
+                .aspectRatio(1f)
                 .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(30.dp))
         )
         Spacer(Modifier.height(24.dp))
@@ -452,7 +574,7 @@ private fun CenteredCinemaAlbumStage(
             accent = accent,
             centered = true,
             onArtistClick = {},
-            modifier = Modifier.width(480.dp)
+            modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth()
         )
     }
 }
@@ -462,13 +584,21 @@ private fun FlexTabletopStage(
     state: AuraUiState,
     controller: AuraController,
     accent: Color,
+    hingeTopPx: Int,
+    hingeBottomPx: Int,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier.padding(top = 56.dp, bottom = 18.dp, start = 24.dp, end = 24.dp)) {
+    BoxWithConstraints(modifier = modifier) {
+    // Upper half ends exactly at the hinge; controls sit flat on the lower half
+    val density = LocalDensity.current
+    val hingeTop = with(density) { hingeTopPx.toDp() }
+    val hingeGap = with(density) { (hingeBottomPx - hingeTopPx).coerceAtLeast(0).toDp() }
+    val upperHeight = if (hingeTop > maxHeight * 0.25f && hingeTop < maxHeight * 0.75f) hingeTop else maxHeight / 2
+    Column(modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 18.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            modifier = Modifier.weight(1f).fillMaxWidth()
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            modifier = Modifier.height(upperHeight).fillMaxWidth().statusBarsPadding().padding(top = 60.dp, bottom = 16.dp)
         ) {
             MotionArtworkView(
                 bitmap = state.currentArtwork,
@@ -478,7 +608,8 @@ private fun FlexTabletopStage(
                 enableMotion = true,
                 cornerRadius = 24.dp,
                 modifier = Modifier
-                    .size(210.dp)
+                    .weight(0.8f)
+                    .aspectRatio(1f)
                     .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
             )
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -486,10 +617,10 @@ private fun FlexTabletopStage(
             }
         }
 
-        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp).height(1.dp).background(Color.White.copy(alpha = 0.14f)))
+        Spacer(Modifier.height(hingeGap + 16.dp))
 
         Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterVertically),
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -500,13 +631,14 @@ private fun FlexTabletopStage(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(state.currentTrack?.title ?: "Flex Mode Ready", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(state.currentTrack?.artist ?: "Galaxy Z Fold Tabletop Deck", color = Color.White.copy(alpha = 0.70f), fontSize = 14.sp, maxLines = 1)
+                    Text(state.currentTrack?.title ?: "Nothing playing", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(state.currentTrack?.artist ?: "Start a song in Spotify or any music app", color = Color.White.copy(alpha = 0.70f), fontSize = 14.sp, maxLines = 1)
                 }
                 AudioSpectrumView(bands = state.spectrumBands, colors = state.activeGlowColors, isPlaying = state.isPlaying, barCount = 10, maxHeight = 24.dp)
             }
             StageControlsBlock(state = state, controller = controller, accent = accent, showHeader = false, onArtistClick = {})
         }
+    }
     }
 }
 
@@ -517,8 +649,17 @@ private fun RightContentStage(
     onImportLocalAudio: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(modifier = modifier) {
-        when (state.stageRightPanel) {
+    AnimatedContent(
+        targetState = state.stageRightPanel,
+        transitionSpec = {
+            val side = if (targetState.ordinal > initialState.ordinal) 1 else -1
+            (fadeIn(tween(260, delayMillis = 60)) + slideInHorizontally(spring(0.9f, 380f)) { it / 9 * side }) togetherWith
+                (fadeOut(tween(160)) + slideOutHorizontally(tween(220)) { -it / 12 * side })
+        },
+        label = "right_panel",
+        modifier = modifier
+    ) { panel ->
+        when (panel) {
             StageRightPanel.LYRICS -> SyncedLyricsView(state = state, controller = controller, compactMode = false)
             StageRightPanel.QUEUE -> QueueView(state = state, controller = controller, onImportLocalAudio = onImportLocalAudio)
             StageRightPanel.ARTIST -> ArtistDrawerView(state = state, controller = controller, onImportLocalAudio = onImportLocalAudio)
@@ -542,24 +683,31 @@ private fun StageControlsBlock(
         modifier = modifier
     ) {
         if (showHeader) {
+            AnimatedContent(
+                targetState = state.currentTrack?.title to state.currentTrack?.artist,
+                transitionSpec = { (fadeIn(tween(320, 90)) + slideInVertically(spring(0.85f, 300f)) { it / 3 }) togetherWith (fadeOut(tween(160)) + slideOutVertically(tween(220)) { -it / 4 }) },
+                contentAlignment = if (centered) Alignment.Center else Alignment.CenterStart,
+                label = "song", modifier = Modifier.fillMaxWidth()
+            ) { (title, artist) ->
             Column(horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
                 Text(
-                    text = state.currentTrack?.title ?: "Waiting for Music",
+                    text = title ?: "Nothing playing",
                     color = Color.White,
-                    fontSize = 24.sp,
+                    fontSize = 26.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = state.currentTrack?.artist ?: "",
+                    text = artist ?: "Start a song in Spotify or any music app",
                     color = Color.White.copy(alpha = 0.80f),
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable(onClick = onArtistClick)
+                    modifier = Modifier.clickable(remember { MutableInteractionSource() }, null, onClick = onArtistClick)
                 )
+            }
             }
         }
 
@@ -579,24 +727,21 @@ private fun StageControlsBlock(
             }
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Icon(
-                Icons.Rounded.Shuffle, "Shuffle",
-                tint = if (state.isShuffleEnabled) accent else Color.White.copy(alpha = 0.68f),
-                modifier = Modifier.size(20.dp).clickable { controller.toggleShuffle() }
-            )
-            Spacer(Modifier.weight(1f))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(36.dp)) {
-                Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(34.dp).clickable { controller.triggerControlHaptic(); controller.previousTrack() })
-                Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pause", tint = Color.White, modifier = Modifier.size(48.dp).clickable { controller.triggerControlHaptic(); controller.togglePlayPause() })
-                Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(34.dp).clickable { controller.triggerControlHaptic(); controller.nextTrack() })
+        val haptics = state.glowSettings.hapticControls
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            if (state.canShuffle) StageKey(Icons.Rounded.Shuffle, "Shuffle", 21, tint = if (state.isShuffleEnabled) accent else Color.White.copy(alpha = 0.68f)) {
+                controller.haptics.toggle(!state.isShuffleEnabled, haptics); controller.toggleShuffle()
+            } else Spacer(Modifier.size(52.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                StageKey(Icons.Rounded.SkipPrevious, "Previous", 36, lean = -1) { controller.haptics.skip(haptics); controller.previousTrack() }
+                StageKey(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (state.isPlaying) "Pause" else "Play", 52) {
+                    controller.haptics.mechanicalClick(haptics); controller.togglePlayPause()
+                }
+                StageKey(Icons.Rounded.SkipNext, "Next", 36, lean = 1) { controller.haptics.skip(haptics); controller.nextTrack() }
             }
-            Spacer(Modifier.weight(1f))
-            Icon(
-                Icons.Rounded.Repeat, "Repeat",
-                tint = if (state.isRepeatEnabled) accent else Color.White.copy(alpha = 0.68f),
-                modifier = Modifier.size(20.dp).clickable { controller.toggleRepeat() }
-            )
+            if (state.canShuffle) StageKey(Icons.Rounded.Repeat, "Repeat", 21, tint = if (state.isRepeatEnabled) accent else Color.White.copy(alpha = 0.68f)) {
+                controller.haptics.toggle(!state.isRepeatEnabled, haptics); controller.toggleRepeat()
+            } else Spacer(Modifier.size(52.dp))
         }
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -611,6 +756,26 @@ private fun StageControlsBlock(
             )
             Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = Color.White.copy(alpha = 0.60f), modifier = Modifier.size(16.dp))
         }
+    }
+}
+
+/** A control that gives under the finger; skip buttons also lean the way they go. */
+@Composable
+private fun StageKey(icon: ImageVector, name: String, size: Int, tint: Color = Color.White, lean: Int = 0, onClick: () -> Unit) {
+    val touch = remember { MutableInteractionSource() }
+    val down by touch.collectIsPressedAsState()
+    val press by animateFloatAsState(if (down) 1f else 0f, spring(dampingRatio = if (down) 0.9f else 0.42f, stiffness = if (down) 1800f else 520f), label = "press")
+    val color by animateColorAsState(tint, tween(260), label = "tint")
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(maxOf(52, size + 18).dp)
+            .clickable(touch, null, onClickLabel = name, onClick = onClick)
+            .graphicsLayer { val s = 1f - 0.16f * press; scaleX = s; scaleY = s; translationX = lean * press * 5.dp.toPx() }
+    ) {
+        AnimatedContent(
+            icon, transitionSpec = { (fadeIn(tween(140)) + scaleIn(spring(0.55f, 600f), 0.55f)) togetherWith (fadeOut(tween(90)) + scaleOut(tween(120), 0.6f)) }, label = "icon"
+        ) { Icon(it, name, tint = color, modifier = Modifier.size(size.dp)) }
     }
 }
 
@@ -636,18 +801,24 @@ private fun BottomRightPanelDock(
                 StageRightPanel.QUEUE -> Icons.AutoMirrored.Rounded.QueueMusic
                 StageRightPanel.ARTIST -> Icons.Rounded.Mic
             }
+            val fill by animateColorAsState(if (selected) Color.White else Color.White.copy(alpha = 0.10f), tween(240), label = "dock_fill")
+            val ink by animateColorAsState(if (selected) Color.Black else Color.White.copy(alpha = 0.86f), tween(240), label = "dock_ink")
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(if (selected) Color.White else Color.White.copy(alpha = 0.14f))
+                    .background(fill)
                     .clickable { onSelectPanel(panel) }
-                    .padding(horizontal = if (selected) 14.dp else 11.dp, vertical = 9.dp)
+                    .heightIn(min = 44.dp)
+                    .padding(horizontal = 14.dp)
             ) {
-                Icon(icon, panel.label, tint = if (selected) Color.Black else Color.White.copy(alpha = 0.86f), modifier = Modifier.size(16.dp))
-                if (selected) {
-                    Text(panel.label, color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Icon(icon, panel.label, tint = ink, modifier = Modifier.size(18.dp))
+                AnimatedVisibility(
+                    selected,
+                    enter = expandHorizontally(spring(0.8f, 420f), Alignment.Start) + fadeIn(tween(200, 60)),
+                    exit = shrinkHorizontally(spring(0.95f, 520f), Alignment.Start) + fadeOut(tween(90))
+                ) {
+                    Text(panel.label, color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
                 }
             }
         }

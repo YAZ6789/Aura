@@ -1,256 +1,243 @@
 package com.aura.foldmusic.services
 
 import android.content.Context
+import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
+import android.os.VibrationEffect.Composition.PRIMITIVE_CLICK
+import android.os.VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+import android.os.VibrationEffect.Composition.PRIMITIVE_QUICK_FALL
+import android.os.VibrationEffect.Composition.PRIMITIVE_QUICK_RISE
+import android.os.VibrationEffect.Composition.PRIMITIVE_THUD
+import android.os.VibrationEffect.Composition.PRIMITIVE_TICK
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.view.HapticFeedbackConstants
 import android.view.View
 
 /**
- * High-definition, unmistakable tactile haptics engine tuned for the Samsung Galaxy Z Fold 8
- * X-axis linear motor. Combines full-strength VibrationEffect.Composition primitives with
- * VibrationAttributes.USAGE_TOUCH + native View.performHapticFeedback(FLAG_IGNORE_VIEW_SETTING)
- * so every click wheel tick, vinyl groove, cassette key, and slide transition feels genuinely physical.
+ * Everything you feel in Aura.
+ *
+ * Each effect is one short, exact pulse or a tiny sequence of them, and only one thing drives the motor
+ * at a time. (Before, a system buzz and a custom buzz played on top of each other, which felt mushy.)
+ *
+ * Three ways to play each effect, best first, because phones differ in what their motor driver accepts:
+ * shaped primitives, the phone maker's own tuned click, then a plain timed pulse.
  */
 class AuraHaptics(context: Context) {
 
+    /** 0..1, from the Haptic strength setting. */
+    @Volatile var strength: Float = 1f
+
     private val vibrator: Vibrator? = runCatching {
-        val mgr = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-        mgr?.defaultVibrator
-    }.getOrNull()
+        (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+    }.getOrNull()?.takeIf { it.hasVibrator() }
 
-    private val touchAttributes: VibrationAttributes = VibrationAttributes.Builder()
-        .setUsage(VibrationAttributes.USAGE_TOUCH)
-        .build()
+    private val touch = VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_TOUCH).build()
+    private val media = VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_MEDIA).build()
 
-    @Suppress("DEPRECATION")
-    private fun performViewHaptic(view: View?, constant: Int) {
-        view?.performHapticFeedback(constant, HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING)
+    /** One pulse: which primitive, how hard, how long after the previous one, and the same thing as a plain pulse. */
+    private class Beat(val primitive: Int, val scale: Float, val gapMs: Int = 0, val ms: Int, val amp: Int)
+
+    private val supported = HashMap<Int, Boolean>()
+    private fun supports(p: Int) = supported.getOrPut(p) { vibrator?.areAllPrimitivesSupported(p) == true }
+
+    private var lastTick = 0L
+
+    // ---- Wheel, knobs and sliders -----------------------------------------------------------------------------------
+
+    /**
+     * One notch of the iPod wheel. [speed] is 0 (slow, deliberate) to 1 (spinning fast): slow notches are
+     * crisp and separate, fast ones get lighter so they blur into a purr instead of a rattle.
+     */
+    fun clickWheelTick(enabled: Boolean = true, view: View? = null, speed: Float = 0f) {
+        if (!enabled || !spaced(18)) return
+        val s = 1f - 0.45f * speed.coerceIn(0f, 1f)
+        play(VibrationEffect.EFFECT_TICK, Beat(PRIMITIVE_TICK, 0.95f * s, ms = 8, amp = (170 * s).toInt()))
     }
 
-    /** Crisp unmistakable iPod Click Wheel notch tick */
-    fun clickWheelTick(enabled: Boolean = true, view: View? = null) {
-        if (!enabled) return
-        performViewHaptic(view, HapticFeedbackConstants.CLOCK_TICK)
-        vibrateCompositionOrOneShot(
-            primitiveId = VibrationEffect.Composition.PRIMITIVE_TICK,
-            scale = 1.0f,
-            fallbackMs = 12L,
-            fallbackAmp = 210
-        )
-    }
-
-    /** Tactile groove tick while scratching/spinning the vinyl platter or winding cassette reels */
+    /** A groove or a reel tooth passing under your finger. */
     fun vinylScratchTick(enabled: Boolean = true, view: View? = null) {
-        if (!enabled) return
-        performViewHaptic(view, HapticFeedbackConstants.CLOCK_TICK)
-        vibrateCompositionOrOneShot(
-            primitiveId = VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
-            scale = 0.92f,
-            fallbackMs = 11L,
-            fallbackAmp = 185
-        )
+        if (!enabled || !spaced(16)) return
+        play(VibrationEffect.EFFECT_TICK, Beat(PRIMITIVE_LOW_TICK, 0.75f, ms = 9, amp = 110))
     }
 
-    /** Subtle soft click when releasing a physical button */
-    fun buttonReleaseTick(enabled: Boolean = true, view: View? = null) {
-        if (!enabled) return
-        performViewHaptic(view, HapticFeedbackConstants.CLOCK_TICK)
-        vibrateCompositionOrOneShot(
-            primitiveId = VibrationEffect.Composition.PRIMITIVE_TICK,
-            scale = 0.65f,
-            fallbackMs = 8L,
-            fallbackAmp = 130
-        )
-    }
-
-    /** Tactile bump when hitting the top or bottom end-stop of an iPod menu list */
-    fun menuBoundaryBump(enabled: Boolean = true, view: View? = null) {
-        if (!enabled) return
-        performViewHaptic(view, HapticFeedbackConstants.REJECT)
-        vibrateCompositionOrOneShot(
-            primitiveId = VibrationEffect.Composition.PRIMITIVE_THUD,
-            scale = 0.85f,
-            fallbackMs = 16L,
-            fallbackAmp = 200
-        )
-    }
-
-    /** Weighted mechanical needle drop / tonearm lift onto the vinyl record */
-    fun needleDrop(enabled: Boolean = true, view: View? = null) {
-        if (!enabled) return
-        performViewHaptic(view, HapticFeedbackConstants.CONFIRM)
-        val v = vibrator ?: return
-        runCatching {
-            if (v.areAllPrimitivesSupported(
-                    VibrationEffect.Composition.PRIMITIVE_THUD,
-                    VibrationEffect.Composition.PRIMITIVE_CLICK
-                )
-            ) {
-                val fx = VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 1.0f, 0)
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.85f, 28)
-                    .compose()
-                v.vibrate(fx, touchAttributes)
-            } else {
-                v.vibrate(
-                    VibrationEffect.createWaveform(longArrayOf(0, 22, 24, 14), intArrayOf(0, 230, 0, 180), -1),
-                    touchAttributes
-                )
-            }
-        }
-    }
-
-    /** Crisp mechanical click for iPod buttons, color switches, RPM toggles & transport controls */
-    fun mechanicalClick(enabled: Boolean = true, view: View? = null) {
-        if (!enabled) return
-        performViewHaptic(view, HapticFeedbackConstants.KEYBOARD_TAP)
-        vibrateCompositionOrOneShot(
-            primitiveId = VibrationEffect.Composition.PRIMITIVE_CLICK,
-            scale = 1.0f,
-            fallbackMs = 18L,
-            fallbackAmp = 235
-        )
-    }
-
-    /** Rising tactile confirmation pulse when holding down Center Button to open Settings */
-    fun settingsLongPress(enabled: Boolean = true, view: View? = null) {
-        if (!enabled) return
-        performViewHaptic(view, HapticFeedbackConstants.LONG_PRESS)
-        val v = vibrator ?: return
-        runCatching {
-            if (v.areAllPrimitivesSupported(
-                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
-                    VibrationEffect.Composition.PRIMITIVE_CLICK
-                )
-            ) {
-                val fx = VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.90f, 0)
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f, 12)
-                    .compose()
-                v.vibrate(fx, touchAttributes)
-            } else {
-                v.vibrate(
-                    VibrationEffect.createWaveform(longArrayOf(0, 18, 22, 24), intArrayOf(0, 180, 0, 255), -1),
-                    touchAttributes
-                )
-            }
-        }
-    }
-
-    /** Two-stage chunky spring-latch clunk for physical Cassette deck piano keys & Technics START/STOP */
-    fun heavyDeckKey(enabled: Boolean = true, view: View? = null) {
-        if (!enabled) return
-        performViewHaptic(view, HapticFeedbackConstants.LONG_PRESS)
-        val v = vibrator ?: return
-        runCatching {
-            if (v.areAllPrimitivesSupported(
-                    VibrationEffect.Composition.PRIMITIVE_THUD,
-                    VibrationEffect.Composition.PRIMITIVE_CLICK
-                )
-            ) {
-                val fx = VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 1.0f, 0)
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f, 20)
-                    .compose()
-                v.vibrate(fx, touchAttributes)
-            } else {
-                v.vibrate(
-                    VibrationEffect.createWaveform(longArrayOf(0, 24, 16, 18), intArrayOf(0, 240, 0, 255), -1),
-                    touchAttributes
-                )
-            }
-        }
-    }
-
-    /** Mechanical cassette eject & Side A <-> Side B 3D flip latch */
-    fun tapeFlipLatch(enabled: Boolean = true, view: View? = null) {
-        if (!enabled) return
-        performViewHaptic(view, HapticFeedbackConstants.CONFIRM)
-        val v = vibrator ?: return
-        runCatching {
-            if (v.areAllPrimitivesSupported(
-                    VibrationEffect.Composition.PRIMITIVE_CLICK,
-                    VibrationEffect.Composition.PRIMITIVE_THUD
-                )
-            ) {
-                val fx = VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.95f, 0)
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 1.0f, 52)
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f, 44)
-                    .compose()
-                v.vibrate(fx, touchAttributes)
-            } else {
-                v.vibrate(
-                    VibrationEffect.createWaveform(longArrayOf(0, 16, 46, 26, 36, 18), intArrayOf(0, 210, 0, 240, 0, 255), -1),
-                    touchAttributes
-                )
-            }
-        }
-    }
-
-    /** Tactile detent when sliding a pitch fader or dragging the bottom device switcher */
+    /** A slider or knob crossing a mark. */
     fun faderDetent(enabled: Boolean = true, view: View? = null) {
+        if (!enabled || !spaced(22)) return
+        play(VibrationEffect.EFFECT_TICK, Beat(PRIMITIVE_TICK, 0.70f, ms = 8, amp = 130))
+    }
+
+    /** The end of a list or a slider: soft, no snap. */
+    fun menuBoundaryBump(enabled: Boolean = true, view: View? = null) {
+        if (!enabled || !spaced(140)) return
+        play(VibrationEffect.EFFECT_CLICK, Beat(PRIMITIVE_THUD, 0.55f, ms = 22, amp = 150))
+    }
+
+    // ---- Buttons: a press and a release, like a real switch ----------------------------------------------------------
+
+    /** Finger goes down on a physical button. Pair with [buttonReleaseTick] when it lifts. */
+    fun mechanicalClick(enabled: Boolean = true, view: View? = null) {
+        if (enabled) play(VibrationEffect.EFFECT_CLICK, Beat(PRIMITIVE_CLICK, 0.90f, ms = 14, amp = 225))
+    }
+
+    /** The lighter click as a button springs back up. */
+    fun buttonReleaseTick(enabled: Boolean = true, view: View? = null) {
+        if (enabled) play(VibrationEffect.EFFECT_TICK, Beat(PRIMITIVE_TICK, 0.50f, ms = 7, amp = 95))
+    }
+
+    /** Light tap for on-screen buttons, rows and chips. */
+    fun tap(enabled: Boolean = true) {
+        if (enabled) play(VibrationEffect.EFFECT_TICK, Beat(PRIMITIVE_CLICK, 0.45f, ms = 9, amp = 130))
+    }
+
+    /** A switch turning on (tick then click) or off (click then tick). */
+    fun toggle(on: Boolean, enabled: Boolean = true) {
         if (!enabled) return
-        performViewHaptic(view, HapticFeedbackConstants.CLOCK_TICK)
-        vibrateCompositionOrOneShot(
-            primitiveId = VibrationEffect.Composition.PRIMITIVE_TICK,
-            scale = 0.95f,
-            fallbackMs = 13L,
-            fallbackAmp = 200
+        val soft = Beat(PRIMITIVE_TICK, 0.45f, gapMs = if (on) 0 else 38, ms = 7, amp = 90)
+        val firm = Beat(PRIMITIVE_CLICK, 0.80f, gapMs = if (on) 38 else 0, ms = 13, amp = 205)
+        if (on) play(VibrationEffect.EFFECT_CLICK, soft, firm) else play(VibrationEffect.EFFECT_TICK, firm, soft)
+    }
+
+    /** Holding something until it gives way. */
+    fun settingsLongPress(enabled: Boolean = true, view: View? = null) {
+        if (enabled) play(
+            VibrationEffect.EFFECT_HEAVY_CLICK,
+            Beat(PRIMITIVE_QUICK_RISE, 0.55f, ms = 40, amp = 80), Beat(PRIMITIVE_CLICK, 1f, 8, ms = 16, amp = 255)
         )
     }
 
-    /** Magnetic lock-in thump when snapping to Vinyl / iPod / Cassette during bottom slide */
+    /** Something was saved or connected: two rising notes. */
+    fun success(enabled: Boolean = true) {
+        if (enabled) play(
+            VibrationEffect.EFFECT_DOUBLE_CLICK,
+            Beat(PRIMITIVE_TICK, 0.7f, ms = 10, amp = 140), Beat(PRIMITIVE_CLICK, 1f, 90, ms = 15, amp = 240)
+        )
+    }
+
+    /** That did not work: two dull knocks. */
+    fun refuse(enabled: Boolean = true) {
+        if (enabled) play(
+            VibrationEffect.EFFECT_DOUBLE_CLICK,
+            Beat(PRIMITIVE_THUD, 0.6f, ms = 24, amp = 170), Beat(PRIMITIVE_THUD, 0.6f, 70, ms = 24, amp = 170)
+        )
+    }
+
+    // ---- Record player ----------------------------------------------------------------------------------------------
+
+    /** Stylus touches vinyl: a small click, then the weight of the arm settling. */
+    fun needleDrop(enabled: Boolean = true, view: View? = null) {
+        if (enabled) play(
+            VibrationEffect.EFFECT_CLICK,
+            Beat(PRIMITIVE_CLICK, 0.65f, ms = 10, amp = 180), Beat(PRIMITIVE_THUD, 0.45f, 26, ms = 26, amp = 95),
+            Beat(PRIMITIVE_LOW_TICK, 0.35f, 60, ms = 8, amp = 55)
+        )
+    }
+
+    // ---- Cassette ---------------------------------------------------------------------------------------------------
+
+    /** A piano key pushed down until it latches: travel, then the latch. */
+    fun heavyDeckKey(enabled: Boolean = true, view: View? = null) {
+        if (enabled) play(
+            VibrationEffect.EFFECT_HEAVY_CLICK,
+            Beat(PRIMITIVE_LOW_TICK, 0.6f, ms = 10, amp = 90), Beat(PRIMITIVE_CLICK, 1f, 22, ms = 17, amp = 255),
+            Beat(PRIMITIVE_THUD, 0.50f, 6, ms = 26, amp = 120)
+        )
+    }
+
+    /** The other key popping up when a new one is pressed. */
+    fun keyPop(enabled: Boolean = true) {
+        if (enabled) play(
+            VibrationEffect.EFFECT_CLICK,
+            Beat(PRIMITIVE_CLICK, 0.75f, ms = 11, amp = 190), Beat(PRIMITIVE_TICK, 0.4f, 28, ms = 7, amp = 80)
+        )
+    }
+
+    /** Door opens, tape turns over, door shuts. About 0.4 seconds; start it with the flip animation. */
+    fun tapeFlipLatch(enabled: Boolean = true, view: View? = null) {
+        if (enabled) play(
+            VibrationEffect.EFFECT_DOUBLE_CLICK,
+            Beat(PRIMITIVE_CLICK, 0.7f, ms = 11, amp = 180), Beat(PRIMITIVE_LOW_TICK, 0.4f, 90, ms = 8, amp = 60),
+            Beat(PRIMITIVE_LOW_TICK, 0.5f, 80, ms = 8, amp = 75), Beat(PRIMITIVE_CLICK, 1f, 110, ms = 16, amp = 250),
+            Beat(PRIMITIVE_THUD, 0.55f, 4, ms = 26, amp = 120)
+        )
+    }
+
+    // ---- Moving between things --------------------------------------------------------------------------------------
+
+    /** A new device slides into place and stops. */
     fun deckSwitchThump(enabled: Boolean = true, view: View? = null) {
-        if (!enabled) return
-        performViewHaptic(view, HapticFeedbackConstants.CONFIRM)
-        val v = vibrator ?: return
-        runCatching {
-            if (v.areAllPrimitivesSupported(
-                    VibrationEffect.Composition.PRIMITIVE_THUD,
-                    VibrationEffect.Composition.PRIMITIVE_CLICK
-                )
-            ) {
-                val fx = VibrationEffect.startComposition()
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 0.95f, 0)
-                    .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.90f, 16)
-                    .compose()
-                v.vibrate(fx, touchAttributes)
-            } else {
-                v.vibrate(VibrationEffect.createOneShot(24L, 230), touchAttributes)
-            }
-        }
-    }
-
-    fun beatKickTick(enabled: Boolean = true) {
-        if (!enabled) return
-        vibrateCompositionOrOneShot(
-            primitiveId = VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
-            scale = 0.65f,
-            fallbackMs = 10L,
-            fallbackAmp = 120
+        if (enabled) play(
+            VibrationEffect.EFFECT_CLICK,
+            Beat(PRIMITIVE_CLICK, 0.60f, ms = 11, amp = 170), Beat(PRIMITIVE_THUD, 0.60f, 10, ms = 28, amp = 130)
         )
     }
 
-    private fun vibrateCompositionOrOneShot(
-        primitiveId: Int,
-        scale: Float,
-        fallbackMs: Long,
-        fallbackAmp: Int
-    ) {
+    /** Next or previous song from a swipe. */
+    fun skip(enabled: Boolean = true) {
+        if (enabled) play(
+            VibrationEffect.EFFECT_CLICK,
+            Beat(PRIMITIVE_QUICK_FALL, 0.45f, ms = 24, amp = 70), Beat(PRIMITIVE_CLICK, 0.75f, 10, ms = 12, amp = 200)
+        )
+    }
+
+    /** A kick drum, when "Feel the beat" is on. Uses the media channel, so it follows media vibration. */
+    fun beatKickTick(enabled: Boolean = true, energy: Float = 0.6f) {
+        if (!enabled) return
+        val e = energy.coerceIn(0.25f, 1f)
+        play(VibrationEffect.EFFECT_TICK, Beat(PRIMITIVE_THUD, 0.45f * e, ms = 20, amp = (130 * e).toInt()), attributes = media)
+    }
+
+    // ---- Opening animation ------------------------------------------------------------------------------------------
+
+    /**
+     * Plays under the opening animation: the record lands, a swell builds as the waves open, and a last
+     * click lands as the logo locks. Lands at 0 ms, waves at 250, 370, 490 ms, lock at 760 ms.
+     */
+    fun opening(enabled: Boolean = true) {
+        if (enabled) play(
+            VibrationEffect.EFFECT_HEAVY_CLICK,
+            Beat(PRIMITIVE_THUD, 0.75f, ms = 34, amp = 190),
+            Beat(PRIMITIVE_TICK, 0.45f, 200, ms = 9, amp = 95),
+            Beat(PRIMITIVE_TICK, 0.65f, 105, ms = 9, amp = 135),
+            Beat(PRIMITIVE_TICK, 0.90f, 105, ms = 10, amp = 180),
+            Beat(PRIMITIVE_QUICK_RISE, 0.60f, 60, ms = 60, amp = 90),
+            Beat(PRIMITIVE_CLICK, 1f, 20, ms = 18, amp = 255)
+        )
+    }
+
+    // ---- Player -----------------------------------------------------------------------------------------------------
+
+    private fun spaced(ms: Long): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastTick < ms) return false
+        lastTick = now
+        return true
+    }
+
+    private fun play(predefined: Int, vararg beats: Beat, attributes: VibrationAttributes = touch) {
         val v = vibrator ?: return
+        val k = strength.coerceIn(0.1f, 1f)
         runCatching {
-            if (v.areAllPrimitivesSupported(primitiveId)) {
-                val fx = VibrationEffect.startComposition()
-                    .addPrimitive(primitiveId, scale)
-                    .compose()
-                v.vibrate(fx, touchAttributes)
-            } else {
-                v.vibrate(VibrationEffect.createOneShot(fallbackMs, fallbackAmp), touchAttributes)
+            val effect = when {
+                beats.all { supports(it.primitive) } -> VibrationEffect.startComposition().apply {
+                    beats.forEach { addPrimitive(it.primitive, (it.scale * k).coerceIn(0.05f, 1f), it.gapMs) }
+                }.compose()
+                // One clean pulse: the maker's own click is better tuned than anything we can time by hand
+                beats.size == 1 && k > 0.7f && v.areAllEffectsSupported(predefined) == Vibrator.VIBRATION_EFFECT_SUPPORT_YES ->
+                    VibrationEffect.createPredefined(predefined)
+                v.hasAmplitudeControl() -> {
+                    val times = LongArray(beats.size * 2)
+                    val amps = IntArray(beats.size * 2)
+                    beats.forEachIndexed { i, b ->
+                        times[i * 2] = b.gapMs.toLong()
+                        times[i * 2 + 1] = b.ms.toLong()
+                        amps[i * 2 + 1] = (b.amp * (0.35f + 0.65f * k)).toInt().coerceIn(1, 255)
+                    }
+                    VibrationEffect.createWaveform(times, amps, -1)
+                }
+                else -> VibrationEffect.createPredefined(predefined)
             }
+            v.vibrate(effect, attributes)
         }
     }
 }

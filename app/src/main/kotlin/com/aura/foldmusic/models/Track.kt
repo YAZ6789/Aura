@@ -47,7 +47,9 @@ data class LyricLine(
         fun generateWords(text: String, start: Double, end: Double): List<LyricWord> {
             val tokens = text.split(" ").filter { it.isNotEmpty() }
             if (tokens.isEmpty()) return emptyList()
-            val totalDuration = max(0.4, end - start)
+            // A long pause after a line is silence, not slow singing, so don't stretch the words over it
+            val sungIn = 0.9 + text.length * 0.16
+            val totalDuration = min(max(0.4, end - start), sungIn)
             val totalChars = max(1, tokens.sumOf { it.length })
             var cursor = start
             return tokens.map { token ->
@@ -58,6 +60,15 @@ data class LyricLine(
                 word
             }
         }
+    }
+}
+
+/** Lyrics for one song. [timed] is false when we only know the words, not when they are sung. */
+data class SongLyrics(val lines: List<LyricLine>, val timed: Boolean, val wordTimed: Boolean = false) {
+    val isEmpty: Boolean get() = lines.isEmpty()
+
+    companion object {
+        val none = SongLyrics(emptyList(), timed = false)
     }
 }
 

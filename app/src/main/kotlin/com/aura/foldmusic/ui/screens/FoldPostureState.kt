@@ -10,11 +10,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
+import androidx.window.layout.WindowMetricsCalculator
 
 /**
  * Hardware posture classifier specifically designed for Samsung Galaxy Z Fold 8:
- * - COVER_FOLDED: Narrow outer cover screen (< 600dp wide)
- * - UNFOLDED_MAIN: Wide ~8.0–8.2" inner OLED display (>= 600dp wide, flat)
+ * - COVER_FOLDED: 5.5" outer screen, 1248 x 1972 (10:16) — also used for narrow split-screen windows
+ * - UNFOLDED_MAIN: 7.6" inner screen, 2448 x 1848 (4:3, landscape-first)
  * - FLEX_TABLETOP: Half-opened horizontal hinge posture (laptop/music-deck mode!)
  */
 enum class FoldPosture {
@@ -33,7 +34,7 @@ data class FoldDisplayInfo(
 @Composable
 fun rememberFoldDisplayInfo(activity: Activity): FoldDisplayInfo {
     val config = LocalConfiguration.current
-    val screenWidthDp = config.screenWidthDp
+    val windowWidthDp = config.screenWidthDp
     var foldingFeature by remember { mutableStateOf<FoldingFeature?>(null) }
 
     LaunchedEffect(activity) {
@@ -46,12 +47,22 @@ fun rememberFoldDisplayInfo(activity: Activity): FoldDisplayInfo {
             }
     }
 
+    // Tell the two panels apart by shape, not by dp width: dp changes with the "Screen zoom" setting,
+    // while the shapes never do (inner 1.32, Ultra inner 1.11, cover 1.58, Ultra cover 2.33).
+    val onInnerPanel = remember(config) {
+        val b = WindowMetricsCalculator.getOrCreate().computeMaximumWindowMetrics(activity).bounds
+        val long = maxOf(b.width(), b.height()).toFloat()
+        val short = minOf(b.width(), b.height()).coerceAtLeast(1)
+        long / short < 1.45f
+    }
+
     val ff = foldingFeature
     val posture = when {
-        ff != null &&
+        onInnerPanel &&
+            ff != null &&
             ff.state == FoldingFeature.State.HALF_OPENED &&
             ff.orientation == FoldingFeature.Orientation.HORIZONTAL -> FoldPosture.FLEX_TABLETOP
-        screenWidthDp >= 580 -> FoldPosture.UNFOLDED_MAIN
+        onInnerPanel && windowWidthDp >= 500 -> FoldPosture.UNFOLDED_MAIN
         else -> FoldPosture.COVER_FOLDED
     }
 

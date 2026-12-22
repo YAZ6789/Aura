@@ -3,7 +3,7 @@ package com.aura.foldmusic.rendering
 /**
  * Hardware-accelerated Android Graphics Shading Language (AGSL / RuntimeShader) port of Aura's Metal shaders.
  * 1) All 10 tempo & beat-reactive screen-edge lighting designs (driven by 24 live FFT bands, kick beatPulse, beatPhase).
- * 2) All 8 full-screen GPU motion wallpaper & album mesh backdrop presets.
+ * The moving wallpapers are in MotionWallpaperShaders.
  */
 object AuraAgslShaders {
 
@@ -328,122 +328,6 @@ object AuraAgslShaders {
             finalRGB = max(finalRGB + dither, 0.0) * insideMask;
 
             return half4(half3(finalRGB * alpha), half(alpha));
-        }
-    """.trimIndent()
-
-    val MOTION_BACKDROP_AGSL: String = """
-        uniform float2 uResolution;
-        uniform float uTime;
-        uniform float uAudioEnergy;
-        uniform float uBassEnergy;
-        uniform float uPreset;
-        uniform float4 uColor0;
-        uniform float4 uColor1;
-        uniform float4 uColor2;
-        uniform float4 uColor3;
-
-        float hash21(float2 p) {
-            p = fract(p * float2(123.34, 456.21));
-            p += dot(p, p + 45.32);
-            return fract(p.x * p.y);
-        }
-
-        float valueNoise(float2 p) {
-            float2 i = floor(p);
-            float2 f = fract(p);
-            f = f * f * (3.0 - 2.0 * f);
-            float a = hash21(i);
-            float b = hash21(i + float2(1.0, 0.0));
-            float c = hash21(i + float2(0.0, 1.0));
-            float d = hash21(i + float2(1.0, 1.0));
-            return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-        }
-
-        float fbm(float2 p) {
-            float v = 0.0;
-            float a = 0.5;
-            float2x2 rot = float2x2(0.8, 0.6, -0.6, 0.8);
-            for (int i = 0; i < 4; i++) {
-                v += a * valueNoise(p);
-                p = rot * p * 2.02 + float2(13.7, 9.2);
-                a *= 0.5;
-            }
-            return v;
-        }
-
-        half4 main(float2 fragCoord) {
-            float2 res = max(uResolution, float2(1.0));
-            float2 uv = fragCoord / res;
-            float2 aspect = float2(res.x / res.y, 1.0);
-            float2 p = (uv - 0.5) * aspect;
-
-            float t = uTime * 0.22;
-            float beat = uBassEnergy * 0.18 + uAudioEnergy * 0.12;
-
-            float3 c0 = uColor0.rgb;
-            float3 c1 = uColor1.rgb;
-            float3 c2 = uColor2.rgb;
-            float3 c3 = uColor3.rgb;
-
-            float2 q = float2(
-                fbm(p * 1.4 + float2(t * 0.45, -t * 0.30)),
-                fbm(p * 1.4 + float2(-t * 0.35 + 4.2, t * 0.40 + 1.8))
-            );
-            float2 r = float2(
-                fbm(p * 1.8 + 2.2 * q + float2(1.7, 9.2) + t * 0.25),
-                fbm(p * 1.8 + 2.2 * q + float2(8.3, 2.8) - t * 0.20)
-            );
-            float f = fbm(p * 1.6 + 1.9 * r);
-
-            float2 orb1 = float2(sin(t * 0.9) * 0.55, cos(t * 0.7) * 0.38);
-            float2 orb2 = float2(cos(t * 0.65 + 2.1) * 0.62, sin(t * 0.85 + 1.3) * 0.42);
-            float2 orb3 = float2(sin(t * 0.55 + 4.0) * 0.48, cos(t * 0.95 + 3.2) * 0.35);
-
-            float g1 = exp(-length(p - orb1) * (1.55 - beat * 0.4));
-            float g2 = exp(-length(p - orb2) * (1.70 - beat * 0.3));
-            float g3 = exp(-length(p - orb3) * (1.85 - beat * 0.3));
-
-            float3 baseDark = mix(c3 * 0.18, float3(0.03, 0.04, 0.06), 0.68);
-            float3 col = baseDark;
-
-            int mode = int(mod(floor(uPreset + 0.5), 5.0));
-            if (mode == 0) {
-                float ribbon = smoothstep(0.18, 0.88, sin(p.x * 2.6 + q.x * 4.2 + t * 1.1) * 0.5 + 0.5);
-                float verticalFade = smoothstep(-0.55, 0.55, -p.y + q.y * 0.45);
-                col += c0 * (g1 * 0.58 + ribbon * verticalFade * 0.42);
-                col += c1 * (g2 * 0.52 + f * 0.36);
-                col += c2 * (g3 * 0.48 + (1.0 - ribbon) * f * 0.26);
-            } else if (mode == 1) {
-                float caustic = pow(clamp(1.0 - abs(sin((p.x + r.x) * 4.0 + t) * cos((p.y + r.y) * 4.0 - t)), 0.0, 1.0), 3.0);
-                col += c0 * (g1 * 0.62 + caustic * 0.32);
-                col += c1 * (g2 * 0.55 + f * 0.30);
-                col += c2 * (g3 * 0.45);
-            } else if (mode == 2) {
-                float silk = sin(p.x * 3.5 + r.x * 5.0 - t * 1.4) * 0.5 + 0.5;
-                col = mix(c3 * 0.25, c0 * 0.72, smoothstep(0.15, 0.85, silk));
-                col = mix(col, c1 * 0.78, g2 * 0.65);
-                col += c2 * (g3 * 0.55 + pow(f, 2.0) * 0.35);
-            } else if (mode == 3) {
-                float horizon = exp(-abs(p.y + 0.12 + q.x * 0.22) * 3.2);
-                col += c0 * (horizon * 0.75 + g1 * 0.45);
-                col += c1 * (g2 * 0.55 + f * 0.28);
-                col += c2 * (g3 * 0.42 * horizon);
-            } else {
-                col += c0 * (g1 * 0.65 + f * 0.25);
-                col += c1 * (g2 * 0.62 + q.x * 0.22);
-                col += c2 * (g3 * 0.58 + r.y * 0.24);
-            }
-
-            float vig = 1.0 - dot(uv - 0.5, uv - 0.5) * 0.65;
-            col *= clamp(vig, 0.42, 1.05);
-            col *= (0.86 + beat * 0.45);
-
-            col = col / (col + float3(0.72));
-            col = pow(max(col, 0.0), float3(0.95));
-            float grain = (hash21(uv * res + fract(uTime * 17.3)) - 0.5) * 0.018;
-            col = clamp(col + grain, 0.0, 1.0);
-
-            return half4(half3(col), 1.0);
         }
     """.trimIndent()
 }

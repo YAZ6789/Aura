@@ -1,0 +1,129 @@
+package com.aura.foldmusic.ui.screens.settings
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.unit.dp
+import com.aura.foldmusic.models.BeatReactivityMode
+import com.aura.foldmusic.models.GlowEdgeMask
+import com.aura.foldmusic.models.GlowMotionStyle
+import com.aura.foldmusic.models.SettingsCategory
+import com.aura.foldmusic.services.AuraController
+import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.ui.components.AuraIcon
+import com.aura.foldmusic.ui.components.AuraIcons
+import kotlin.math.roundToInt
+
+/** Stays above the scrolling part, so you see the lights while you move the sliders. */
+@Composable
+internal fun LightsHeader(state: AuraUiState) {
+    GlowPreview(state, state.activeGlowColors, Modifier.padding(horizontal = Edge).padding(top = 4.dp, bottom = 10.dp).fillMaxWidth().height(168.dp))
+}
+
+@Composable
+internal fun LightsPage(
+    state: AuraUiState,
+    controller: AuraController,
+    onOpen: (SettingsCategory) -> Unit,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestAudioPermission: () -> Unit
+) {
+    val gs = state.glowSettings
+    val kit = LocalKit.current
+
+    SwitchRow("lights", "Edge lights", "A glow around the big screen when the phone is open", gs.isEnabled) { v -> controller.updateGlowSettings { it.copy(isEnabled = v) } }
+    Line()
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxWidth().clickable { kit.tap(); onOpen(SettingsCategory.COLORS) }.heightIn(min = 60.dp).padding(horizontal = Edge)
+    ) {
+        Label("Colors", Modifier.weight(1f))
+        Dots(state.activeGlowColors.map { it.composeColor })
+        AuraIcon(AuraIcons.Chevron, null, tint = Paper.Soft, size = 18.dp)
+    }
+
+    Group("Style") {
+        Box(Modifier.findable("lightStyle")) {
+            Chips(GlowMotionStyle.entries.map { it to it.title }, gs.motionStyle) { s -> controller.updateGlowSettings { it.copy(motionStyle = s) } }
+        }
+    }
+    Group("Sides") {
+        Box(Modifier.findable("sides")) {
+            Segments(
+                listOf(GlowEdgeMask.ALL_FOUR to "All", GlowEdgeMask.TOP_BOTTOM to "Top, bottom", GlowEdgeMask.LEFT_RIGHT to "Left, right", GlowEdgeMask.BOTTOM_ONLY to "Bottom"),
+                gs.edgeMask
+            ) { m -> controller.updateGlowSettings { it.copy(edgeMask = m) } }
+        }
+    }
+    Group {
+        SliderRow("brightness", "Brightness", gs.intensity.toFloat(), 0.15f..1.25f) { v -> controller.updateGlowSettings { it.copy(intensity = v.toDouble()) } }
+        SliderRow("size", "Size", gs.thickness.toFloat(), 0.10f..1f) { v -> controller.updateGlowSettings { it.copy(thickness = v.toDouble()) } }
+        SliderRow("softness", "Softness", gs.softness.toFloat()) { v -> controller.updateGlowSettings { it.copy(softness = v.toDouble()) } }
+        SliderRow("speed", "Speed", gs.speed.toFloat(), 0.05f..1.6f) { v -> controller.updateGlowSettings { it.copy(speed = v.toDouble()) } }
+    }
+
+    Group("Music") {
+        SwitchRow("beat", "Move with the beat", on = gs.audioReactive) { v -> controller.updateGlowSettings { it.copy(audioReactive = v) } }
+        if (gs.audioReactive) {
+            if (!state.hasAudioPermission) AccessRow("Let Aura hear the music", "Without it, the lights guess the beat", false, onRequestAudioPermission)
+            Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Segments(
+                    listOf(BeatReactivityMode.DRUM_KICKS to "Drums", BeatReactivityMode.SMOOTH_BASS to "Smooth bass", BeatReactivityMode.FULL_SPECTRUM to "Everything"),
+                    gs.beatReactivityMode
+                ) { m -> controller.updateGlowSettings { it.copy(beatReactivityMode = m) } }
+                SliderRow("sensitivity", "Sensitivity", gs.kickSensitivity.toFloat()) { v -> controller.updateGlowSettings { it.copy(kickSensitivity = v.toDouble()) } }
+                BeatLights(state)
+            }
+        }
+    }
+
+    More(setOf("everyApp", "whilePlaying", "reverse", "corners", "screenOff")) {
+        SwitchRow("everyApp", "Show over other apps", "Keeps the glow on when you leave Aura", gs.showAcrossAllApps) { v ->
+            controller.updateGlowSettings { it.copy(showAcrossAllApps = v) }
+            if (v && !state.canDrawOverlays) onRequestOverlayPermission()
+        }
+        if (gs.showAcrossAllApps && !state.canDrawOverlays) AccessRow("Allow Aura on top", "Your phone needs you to turn this on", false, onRequestOverlayPermission)
+        Line()
+        SwitchRow("whilePlaying", "Only while music plays", on = gs.onlyGlowWhilePlaying) { v -> controller.updateGlowSettings { it.copy(onlyGlowWhilePlaying = v) } }
+        Line()
+        SwitchRow("reverse", "Turn the other way", on = gs.reverseDirection) { v -> controller.updateGlowSettings { it.copy(reverseDirection = v) } }
+        Line()
+        SwitchRow("screenOff", "Rest when the screen is off", on = gs.pauseLightsWhenScreenOff) { v -> controller.updateGlowSettings { it.copy(pauseLightsWhenScreenOff = v) } }
+        Line()
+        SliderRow("corners", "Corner roundness", gs.unfoldedCornerRadius.toFloat(), 0f..48f) { v -> controller.updateGlowSettings { it.copy(unfoldedCornerRadius = v.roundToInt().toDouble()) } }
+    }
+}
+
+/** Three dots that jump with what Aura hears: the beat, the bass and the snare. */
+@Composable
+private fun BeatLights(state: AuraUiState) {
+    val kit = LocalKit.current
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp), modifier = Modifier.padding(horizontal = Edge, vertical = 6.dp)) {
+        listOf("Beat" to state.beatPulse, "Bass" to state.bassEnergy, "Snare" to state.snareHit).forEach { (name, level) ->
+            val v by animateFloatAsState(level.coerceIn(0f, 1f), spring(0.6f, 1200f), label = name)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(16.dp).scale(0.6f + v * 0.7f).clip(CircleShape).background(androidx.compose.ui.graphics.lerp(Paper.Track, kit.accent, v)))
+                Note(name)
+            }
+        }
+        if (state.isPlaying && state.isLiveBeatTapActive) Note("${state.estimatedBPM.roundToInt()} beats a minute", maxLines = 1)
+    }
+}

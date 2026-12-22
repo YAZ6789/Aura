@@ -1,0 +1,327 @@
+package com.aura.foldmusic.ui.screens.settings
+
+import android.graphics.Bitmap
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.aura.foldmusic.models.ColorLab
+import com.aura.foldmusic.models.GlowSettings
+import com.aura.foldmusic.models.RGBColor
+import com.aura.foldmusic.rendering.EdgeLightStateBox
+import com.aura.foldmusic.rendering.InAppEdgeLightOverlay
+import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.ui.components.AuraIcon
+import com.aura.foldmusic.ui.components.AuraIcons
+import com.aura.foldmusic.ui.screens.decks.CassetteDesign
+import com.aura.foldmusic.ui.screens.decks.IpodControls
+import com.aura.foldmusic.ui.screens.decks.IpodSkin
+import com.aura.foldmusic.ui.screens.decks.RecordStyle
+import com.aura.foldmusic.ui.screens.decks.TurntableDesign
+import kotlin.math.max
+import kotlin.math.min
+
+@Composable
+internal fun rememberArt(art: Bitmap?): ImageBitmap? = remember(art) { art?.takeIf { !it.isRecycled }?.asImageBitmap() }
+
+@Composable
+internal fun ArtThumb(art: Bitmap?, size: Dp, radius: Dp = 12.dp) {
+    val image = rememberArt(art)
+    Box(Modifier.size(size).clip(RoundedCornerShape(radius)).background(Paper.Raised), contentAlignment = Alignment.Center) {
+        if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else AuraIcon(AuraIcons.Music, null, tint = Paper.Soft, size = size * 0.45f)
+    }
+}
+
+/** Four colors melting into each other: how a set of colors feels, not just what it contains. */
+@Composable
+internal fun ColorField(colors: List<RGBColor>, modifier: Modifier = Modifier) {
+    val base by animateColorAsState(ColorLab.backdrop(colors.first()).composeColor, tween(500), label = "field")
+    val spots = List(4) { i -> animateColorAsState(colors[i % colors.size].composeColor, tween(500), label = "field$i").value }
+    val drift by rememberInfiniteTransition(label = "field").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Reverse), label = "drift"
+    )
+    Canvas(modifier) {
+        drawRect(base)
+        val reach = size.width * 0.52f
+        val at = listOf(
+            Offset(0.06f + drift * 0.10f, 0.18f), Offset(0.40f - drift * 0.08f, 0.92f),
+            Offset(0.66f + drift * 0.06f, 0.08f), Offset(0.96f - drift * 0.08f, 0.80f)
+        )
+        spots.forEachIndexed { i, c ->
+            val p = Offset(at[i].x * size.width, at[i].y * size.height)
+            drawRect(Brush.radialGradient(0f to c, 0.45f to c.copy(alpha = 0.62f), 1f to c.copy(alpha = 0f), center = p, radius = reach))
+        }
+    }
+}
+
+/** The real edge lights, running in a small window, so every change shows even while the phone is closed. */
+@Composable
+internal fun GlowPreview(state: AuraUiState, colors: List<RGBColor>, modifier: Modifier = Modifier, gs: GlowSettings = state.glowSettings, alwaysOn: Boolean = false) {
+    val box = remember { EdgeLightStateBox() }
+    box.isEnabled = gs.isEnabled || alwaysOn
+    box.targetColors = Array(4) { colors.getOrElse(it) { colors.first() }.floatArray }
+    box.intensity = gs.intensity.toFloat()
+    box.thickness = gs.thickness.toFloat()
+    box.softness = gs.softness.toFloat()
+    box.speed = gs.speed.toFloat()
+    box.direction = if (gs.reverseDirection) -1f else 1f
+    box.style = gs.motionStyle.shaderIndex
+    box.edgeMask = gs.edgeMask.maskIndex
+    box.cornerRadiusDp = max(24f, gs.unfoldedCornerRadius.toFloat())
+    box.audioReactive = gs.audioReactive
+    box.isPlaying = state.isPlaying
+    box.audioEnergy = state.audioEnergy
+    box.bassEnergy = state.bassEnergy
+    box.beatPulse = state.beatPulse
+    box.spectrumBands = state.spectrumBands.toFloatArray()
+    Box(modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xFF0B0B0C)), contentAlignment = Alignment.Center) {
+        InAppEdgeLightOverlay(box, Triple(gs, state.isPlaying, colors))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Small drawings of the cover screen
+// ---------------------------------------------------------------------------------------------------------------------
+
+private fun DrawScope.art(image: ImageBitmap?, at: Offset, size: Size, fallback: List<Color>) {
+    if (image != null) {
+        val side = min(image.width, image.height)
+        drawImage(
+            image, IntOffset((image.width - side) / 2, (image.height - side) / 2), IntSize(side, side),
+            IntOffset(at.x.toInt(), at.y.toInt()), IntSize(size.width.toInt(), size.height.toInt())
+        )
+    } else drawRect(Brush.linearGradient(fallback, at, Offset(at.x + size.width, at.y + size.height)), at, size)
+}
+
+@Composable
+internal fun IpodDrawing(skin: IpodSkin, art: Bitmap?, palette: List<Color>, modifier: Modifier) {
+    val body by animateColorAsState(skin.body, tween(320), label = "body")
+    val wheel by animateColorAsState(skin.wheel, tween(320), label = "wheel")
+    val center by animateColorAsState(skin.center, tween(320), label = "center")
+    val screenW by animateFloatAsState(skin.era.screenWidth, tween(320), label = "screen")
+    val wheelW by animateFloatAsState(skin.era.wheelWidth, tween(320), label = "wheelw")
+    val image = rememberArt(art)
+    val era = skin.era
+    Canvas(modifier) {
+        val h = size.height
+        val w = h * 0.597f
+        val x0 = (size.width - w) / 2
+        val r = CornerRadius(w * 0.09f)
+        drawRoundRect(Brush.verticalGradient(listOf(lerp(body, Color.White, 0.14f), body, lerp(body, Color.Black, 0.10f))), Offset(x0, 0f), Size(w, h), r)
+        drawRoundRect(Color.White.copy(alpha = 0.28f), Offset(x0, 0f), Size(w, h), r, style = Stroke(1.dp.toPx()))
+        // Screen
+        val sw = w * screenW
+        val sh = sw * 0.75f
+        val sx = x0 + (w - sw) / 2
+        val sy = w * 0.09f
+        val glass = Path().apply { addRoundRect(RoundRect(Rect(Offset(sx, sy), Size(sw, sh)), CornerRadius(w * 0.02f))) }
+        drawPath(glass, Color(0xFF0C0C0D))
+        clipPath(glass) {
+            val inset = w * 0.02f
+            drawRect(era.lcdPaper, Offset(sx + inset, sy + inset), Size(sw - inset * 2, sh - inset * 2))
+            val ink = if (era.colorScreen) Color(0xFF23262B) else Color(0xFF39423E)
+            val side = sh * 0.46f
+            val ax = sx + sw * 0.08f
+            val ay = sy + sh * 0.25f
+            if (era.colorScreen) art(image, Offset(ax, ay), Size(side, side), palette)
+            else drawRect(ink.copy(alpha = 0.75f), Offset(ax, ay), Size(side, side))
+            val tx = ax + side + sw * 0.07f
+            listOf(0.38f to 1f, 0.30f to 0.6f, 0.24f to 0.6f).forEachIndexed { i, (len, a) ->
+                drawLine(ink.copy(alpha = a), Offset(tx, ay + side * (0.16f + i * 0.3f)), Offset(tx + sw * len, ay + side * (0.16f + i * 0.3f)), sh * 0.045f, StrokeCap.Round)
+            }
+            drawLine(ink.copy(alpha = 0.25f), Offset(sx + sw * 0.1f, sy + sh * 0.85f), Offset(sx + sw * 0.9f, sy + sh * 0.85f), sh * 0.05f, StrokeCap.Round)
+            drawLine(ink, Offset(sx + sw * 0.1f, sy + sh * 0.85f), Offset(sx + sw * 0.4f, sy + sh * 0.85f), sh * 0.05f, StrokeCap.Round)
+        }
+        // Wheel
+        val rw = w * wheelW / 2
+        val c = Offset(x0 + w / 2, h - rw - w * 0.12f)
+        if (era.controls == IpodControls.BUTTON_ROW) {
+            val by = (sy + sh + c.y - rw) / 2
+            repeat(4) { i -> drawCircle(wheel, w * 0.052f, Offset(x0 + w * (0.23f + i * 0.18f), by)); drawCircle(skin.legend, w * 0.02f, Offset(x0 + w * (0.23f + i * 0.18f), by)) }
+        }
+        drawCircle(Color.Black.copy(alpha = 0.10f), rw + 1.dp.toPx(), c)
+        drawCircle(wheel, rw, c)
+        drawCircle(Color.Black.copy(alpha = 0.10f), rw * 0.37f + 1.dp.toPx(), c)
+        drawCircle(center, rw * 0.37f, c)
+        if (era.controls != IpodControls.BUTTON_ROW) {
+            val t = 1.6.dp.toPx()
+            val d = rw * 0.70f
+            val k = rw * 0.09f
+            drawLine(skin.legend, Offset(c.x - k * 1.6f, c.y - d), Offset(c.x + k * 1.6f, c.y - d), t * 1.6f, StrokeCap.Round)
+            listOf(-1f, 1f).forEach { s ->
+                val p = Path().apply { moveTo(c.x + s * (d + k), c.y); lineTo(c.x + s * (d - k * 0.6f), c.y - k); lineTo(c.x + s * (d - k * 0.6f), c.y + k); close() }
+                drawPath(p, skin.legend)
+            }
+            drawLine(skin.legend, Offset(c.x - k * 0.5f, c.y + d - k), Offset(c.x - k * 0.5f, c.y + d + k), t, StrokeCap.Round)
+            drawLine(skin.legend, Offset(c.x + k * 0.7f, c.y + d - k), Offset(c.x + k * 0.7f, c.y + d + k), t, StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+internal fun TurntableDrawing(design: TurntableDesign, record: RecordStyle, art: Bitmap?, palette: List<Color>, playing: Boolean, modifier: Modifier) {
+    val plinth by animateColorAsState(design.plinth, tween(320), label = "plinth")
+    val accent by animateColorAsState(design.accent, tween(320), label = "accent")
+    val platter by animateColorAsState(design.platter, tween(320), label = "platter")
+    val spin by rememberInfiniteTransition(label = "spin").animateFloat(0f, 360f, infiniteRepeatable(tween(3600, easing = LinearEasing)), label = "spin")
+    val image = rememberArt(art)
+    val shades = record.swatches(palette)
+    Canvas(modifier) {
+        val h = size.height
+        val w = min(size.width, h * 1.28f)
+        val x0 = (size.width - w) / 2
+        val round = CornerRadius(h * 0.09f)
+        drawRoundRect(Brush.verticalGradient(listOf(lerp(plinth, Color.White, 0.10f), plinth, lerp(plinth, Color.Black, 0.14f))), Offset(x0, 0f), Size(w, h), round)
+        drawRoundRect(Color.White.copy(alpha = 0.20f), Offset(x0, 0f), Size(w, h), round, style = Stroke(1.dp.toPx()))
+        val c = Offset(x0 + w * 0.41f, h / 2)
+        val r = h * 0.42f
+        drawCircle(Color.Black.copy(alpha = 0.22f), r + 3.dp.toPx(), c + Offset(0f, 2.dp.toPx()))
+        drawCircle(platter, r + 1.5.dp.toPx(), c)
+        rotate(if (playing) spin else 0f, c) {
+            val disc = Path().apply { addOval(Rect(c, r * 0.96f)) }
+            when (record) {
+                RecordStyle.PICTURE -> clipPath(disc) { art(image, c - Offset(r, r), Size(r * 2, r * 2), palette) }
+                RecordStyle.SPLATTER -> clipPath(disc) {
+                    drawRect(shades[0], c - Offset(r, r), Size(r * 2, r * 2))
+                    repeat(26) { i ->
+                        val a = i * 2.399f
+                        val d = r * (0.32f + 0.62f * ((i * 37) % 26) / 26f)
+                        drawCircle(shades[1 + i % 2], r * (0.05f + 0.09f * ((i * 17) % 7) / 7f), c + Offset(kotlin.math.cos(a) * d, kotlin.math.sin(a) * d))
+                    }
+                }
+                else -> drawPath(disc, shades[0])
+            }
+            val groove = if (record == RecordStyle.BLACK) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.10f)
+            repeat(9) { drawCircle(groove, r * (0.44f + it * 0.058f), c, style = Stroke(1f)) }
+            val label = Path().apply { addOval(Rect(c, r * 0.33f)) }
+            clipPath(label) { art(image, c - Offset(r * 0.33f, r * 0.33f), Size(r * 0.66f, r * 0.66f), palette) }
+        }
+        drawArc(
+            Brush.sweepGradient(0f to Color.Transparent, 0.10f to Color.White.copy(alpha = 0.16f), 0.2f to Color.Transparent, 0.6f to Color.White.copy(alpha = 0.10f), 0.7f to Color.Transparent, center = c),
+            0f, 360f, true, c - Offset(r * 0.96f, r * 0.96f), Size(r * 1.92f, r * 1.92f)
+        )
+        drawCircle(Color(0xFFE8E8E8), r * 0.03f, c)
+        // Arm
+        val pivot = Offset(x0 + w * 0.87f, h * 0.20f)
+        val elbow = Offset(x0 + w * 0.85f, h * 0.62f)
+        val needle = c + Offset(r * 0.60f, r * 0.48f)
+        drawCircle(Color.Black.copy(alpha = 0.25f), h * 0.085f, pivot + Offset(0f, 2.dp.toPx()))
+        drawCircle(lerp(platter, Color.White, 0.2f), h * 0.08f, pivot)
+        val arm = Path().apply { moveTo(pivot.x, pivot.y); lineTo(elbow.x, elbow.y); lineTo(needle.x, needle.y) }
+        drawPath(arm, Color(0xFFE4E6E9), style = Stroke(h * 0.022f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawCircle(accent, h * 0.03f, needle)
+        drawCircle(accent, h * 0.035f, pivot)
+    }
+}
+
+@Composable
+internal fun TapeDrawing(design: CassetteDesign, art: Bitmap?, palette: List<Color>, playing: Boolean, modifier: Modifier) {
+    val body by animateColorAsState(design.body, tween(320), label = "body")
+    val lower by animateColorAsState(design.lower, tween(320), label = "lower")
+    val shell by animateColorAsState(design.shell, tween(320), label = "shell")
+    val accent by animateColorAsState(design.accent, tween(320), label = "accent")
+    val key by animateColorAsState(design.key, tween(320), label = "key")
+    val spin by rememberInfiniteTransition(label = "reels").animateFloat(0f, 360f, infiniteRepeatable(tween(4200, easing = LinearEasing)), label = "reels")
+    val image = rememberArt(art)
+    Canvas(modifier) {
+        // The player
+        val ph = size.height
+        val pw = min(size.width, ph * 1.12f)
+        val po = Offset((size.width - pw) / 2, 0f)
+        val round = CornerRadius(ph * 0.07f)
+        val outline = Path().apply { addRoundRect(RoundRect(Rect(po, Size(pw, ph)), round)) }
+        clipPath(outline) {
+            drawRect(Brush.verticalGradient(listOf(lerp(body, Color.White, 0.14f), body, lerp(body, Color.Black, 0.08f))), po, Size(pw, ph))
+            drawRect(Brush.verticalGradient(listOf(lower, lerp(lower, Color.Black, 0.10f)), ph * 0.74f, ph), po + Offset(0f, ph * 0.74f), Size(pw, ph * 0.26f))
+            drawRect(Color.Black.copy(alpha = 0.18f), po + Offset(0f, ph * 0.74f), Size(pw, 1.dp.toPx()))
+        }
+        drawPath(outline, Color.White.copy(alpha = 0.24f), style = Stroke(1.dp.toPx()))
+        val gap = pw * 0.018f
+        val kw = (pw * 0.86f - gap * 4) / 5
+        repeat(5) { i ->
+            val at = po + Offset(pw * 0.07f + i * (kw + gap), ph * 0.80f)
+            drawRoundRect(Color.Black.copy(alpha = 0.28f), at + Offset(0f, 2.dp.toPx()), Size(kw, ph * 0.13f), CornerRadius(ph * 0.02f))
+            drawRoundRect(Brush.verticalGradient(listOf(lerp(key, Color.White, 0.22f), key), at.y, at.y + ph * 0.13f), at, Size(kw, ph * 0.13f), CornerRadius(ph * 0.02f))
+            if (i == 0) drawCircle(accent, ph * 0.020f, at + Offset(kw / 2, ph * 0.065f))
+        }
+
+        // The door and the tape behind it
+        val door = po + Offset(pw * 0.07f, ph * 0.07f)
+        val doorSize = Size(pw * 0.86f, ph * 0.61f)
+        drawRoundRect(Color(0xFF111214), door, doorSize, CornerRadius(ph * 0.04f))
+        val h = min(doorSize.height * 0.86f, doorSize.width * 0.92f / 1.58f)
+        val w = h * 1.58f
+        val o = door + Offset((doorSize.width - w) / 2, (doorSize.height - h) / 2)
+        drawRoundRect(Brush.verticalGradient(listOf(lerp(shell, Color.White, 0.16f), shell)), o, Size(w, h), CornerRadius(h * 0.07f))
+        drawRoundRect(Color.White.copy(alpha = 0.20f), o, Size(w, h), CornerRadius(h * 0.07f), style = Stroke(1.dp.toPx()))
+        val lo = o + Offset(w * 0.06f, h * 0.09f)
+        val ls = Size(w * 0.88f, h * 0.64f)
+        drawRoundRect(Color(0xFFF2EDE1), lo, ls, CornerRadius(h * 0.04f))
+        drawRect(accent, lo + Offset(0f, ls.height * 0.36f), Size(ls.width, ls.height * 0.54f))
+        art(image, lo + Offset(w * 0.02f, h * 0.035f), Size(h * 0.16f, h * 0.16f), palette)
+        listOf(0.42f, 0.28f).forEachIndexed { i, len ->
+            val from = lo + Offset(w * 0.02f + h * 0.21f, h * (0.08f + i * 0.075f))
+            drawLine(Color(0xFF3A3732).copy(alpha = if (i == 0) 0.9f else 0.45f), from, from + Offset(w * len, 0f), h * 0.024f, StrokeCap.Round)
+        }
+        val win = o + Offset(w * 0.21f, h * 0.37f)
+        val ws = Size(w * 0.58f, h * 0.26f)
+        drawRoundRect(Color(0xFF17161A), win, ws, CornerRadius(ws.height / 2))
+        listOf(0.17f to 0.36f, 0.83f to 0.24f).forEach { (x, pack) ->
+            val c = win + Offset(ws.width * x, ws.height / 2)
+            drawCircle(Color(0xFF4B3A30), ws.height * (0.42f + pack * 0.1f), c)
+            drawCircle(Color(0xFFF2EDE1), ws.height * 0.34f, c)
+            rotate(if (playing) spin else 0f, c) {
+                repeat(6) { i -> rotate(i * 60f, c) { drawLine(Color(0xFF17161A), c + Offset(0f, -ws.height * 0.30f), c + Offset(0f, -ws.height * 0.19f), h * 0.022f, StrokeCap.Round) } }
+            }
+        }
+        val foot = Path().apply {
+            moveTo(o.x + w * 0.20f, o.y + h); lineTo(o.x + w * 0.24f, o.y + h * 0.81f); lineTo(o.x + w * 0.76f, o.y + h * 0.81f); lineTo(o.x + w * 0.80f, o.y + h); close()
+        }
+        drawPath(foot, Color.Black.copy(alpha = 0.18f))
+        // Glass
+        drawRoundRect(
+            Brush.linearGradient(0f to Color.White.copy(alpha = 0.16f), 0.35f to Color.White.copy(alpha = 0.03f), 0.36f to Color.Transparent, start = door, end = door + Offset(doorSize.width, doorSize.height)),
+            door, doorSize, CornerRadius(ph * 0.04f)
+        )
+    }
+}

@@ -8,6 +8,8 @@ import com.aura.foldmusic.models.ArtistProfile
 import com.aura.foldmusic.models.ArtistRelease
 import com.aura.foldmusic.models.ArtistSongItem
 import com.aura.foldmusic.models.LyricLine
+import com.aura.foldmusic.models.LyricWord
+import com.aura.foldmusic.models.SongLyrics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -35,6 +37,7 @@ class OfflineAuraVault(private val context: Context) {
 
     private val rootDir = File(context.filesDir, "aura_offline_vault").apply { mkdirs() }
     private val lyricsDir = File(rootDir, "lyrics").apply { mkdirs() }
+    private val timedDir = File(rootDir, "lyrics_timed").apply { mkdirs() }
     private val artworkDir = File(rootDir, "artwork").apply { mkdirs() }
     private val artistDir = File(rootDir, "artists").apply { mkdirs() }
 
@@ -88,35 +91,68 @@ class OfflineAuraVault(private val context: Context) {
 
     // MARK: - Offline Synced Lyrics
 
-    suspend fun loadLyrics(title: String, artist: String): List<LyricLine>? = withContext(Dispatchers.IO) {
-        val file = File(lyricsDir, "${trackKey(title, artist)}.json")
-        if (!file.exists()) return@withContext null
+    @Serializable
+    private data class SavedWord(val text: String, val start: Double, val end: Double)
+
+    @Serializable
+    private data class SavedLine(val start: Double, val end: Double, val text: String, val words: List<SavedWord> = emptyList())
+
+    @Serializable
+    private data class SavedLyrics(
+        val lines: List<SavedLine>,
+        val timed: Boolean,
+        val wordTimed: Boolean = false,
+        val imported: Boolean = false,
+        val savedAt: Long = 0
+    )
+
+    /** [keep] is false when a better version is worth looking for: old saves, or words without timing. */
+    class Saved(val lyrics: SongLyrics, val keep: Boolean)
+
+    suspend fun loadLyrics(title: String, artist: String, duration: Double): Saved? = withContext(Dispatchers.IO) {
+        val name = "${trackKey(title, artist)}.json"
+        File(timedDir, name).takeIf { it.exists() }?.let { file ->
+            runCatching {
+                val s = json.decodeFromString<SavedLyrics>(file.readText())
+                val lines = s.lines.map { l ->
+                    if (l.words.isEmpty()) LyricLine(timestamp = l.start, endTime = l.end, text = l.text)
+                    else LyricLine(timestamp = l.start, endTime = l.end, text = l.text, words = l.words.map { LyricWord(text = it.text, startTime = it.start, endTime = it.end) })
+                }
+                val fresh = System.currentTimeMillis() - s.savedAt < 3L * 24 * 3600 * 1000
+                Saved(SongLyrics(lines, s.timed, s.wordTimed), keep = s.imported || s.timed || fresh)
+            }.getOrNull()?.let { return@withContext it }
+        }
+        // Saved by an earlier version of Aura. Those could hold guessed times, which always began at 7% of the song.
+        val old = File(lyricsDir, name).takeIf { it.exists() } ?: return@withContext null
         runCatching {
-            val cached = json.decodeFromString<List<CachedLyricLine>>(file.readText())
-            cached.map { LyricLine(timestamp = it.timestamp, endTime = it.endTime, text = it.text) }
+            val lines = json.decodeFromString<List<CachedLyricLine>>(old.readText())
+            val guessed = duration > 5 && lines.isNotEmpty() && kotlin.math.abs(lines.first().timestamp - minOf(14.0, duration * 0.07)) < 0.15
+            Saved(SongLyrics(lines.map { LyricLine(timestamp = it.timestamp, endTime = it.endTime, text = it.text) }, timed = !guessed), keep = false)
         }.getOrNull()
     }
 
-    suspend fun saveLyrics(title: String, artist: String, lines: List<LyricLine>) = withContext(Dispatchers.IO) {
-        if (lines.isEmpty()) return@withContext
-        val file = File(lyricsDir, "${trackKey(title, artist)}.json")
+    suspend fun saveLyrics(title: String, artist: String, lyrics: SongLyrics, imported: Boolean = false) = withContext(Dispatchers.IO) {
+        if (lyrics.isEmpty) return@withContext
         runCatching {
-            val payload = lines.map { CachedLyricLine(it.timestamp, it.endTime, it.text) }
-            file.writeText(json.encodeToString(payload))
+            val payload = SavedLyrics(
+                lyrics.lines.map { l ->
+                    SavedLine(l.timestamp, l.endTime, l.text, if (lyrics.wordTimed) l.words.map { SavedWord(it.text, it.startTime, it.endTime) } else emptyList())
+                },
+                lyrics.timed, lyrics.wordTimed, imported, System.currentTimeMillis()
+            )
+            File(timedDir, "${trackKey(title, artist)}.json").writeText(json.encodeToString(payload))
         }
     }
 
-    suspend fun importLocalLrcUri(uri: Uri, title: String, artist: String, duration: Double): List<LyricLine> =
+    suspend fun importLocalLrcUri(uri: Uri, title: String, artist: String, duration: Double): SongLyrics =
         withContext(Dispatchers.IO) {
             val raw = runCatching {
                 context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
             }.getOrNull().orEmpty()
-            if (raw.isBlank()) return@withContext emptyList()
-            val parsed = LyricsService.parseLRC(raw, duration)
-            if (parsed.isNotEmpty()) {
-                saveLyrics(title, artist, parsed)
-            }
-            parsed
+            val lines = LyricsService.parseLRC(raw, duration)
+            val lyrics = SongLyrics(lines, timed = lines.isNotEmpty(), wordTimed = raw.contains(Regex("""<\d{1,3}:\d{2}""")))
+            saveLyrics(title, artist, lyrics, imported = true)
+            lyrics
         }
 
     // MARK: - Offline Album Cover Art
@@ -189,13 +225,14 @@ class OfflineAuraVault(private val context: Context) {
     }
 
     fun getStats(): VaultStats = VaultStats(
-        cachedLyricsCount = lyricsDir.listFiles()?.size ?: 0,
+        cachedLyricsCount = (lyricsDir.list().orEmpty().toSet() + timedDir.list().orEmpty()).size,
         cachedArtworkCount = artworkDir.listFiles()?.size ?: 0,
         cachedArtistsCount = artistDir.listFiles()?.size ?: 0
     )
 
     fun clearAll() {
         lyricsDir.listFiles()?.forEach { it.delete() }
+        timedDir.listFiles()?.forEach { it.delete() }
         artworkDir.listFiles()?.forEach { it.delete() }
         artistDir.listFiles()?.forEach { it.delete() }
     }

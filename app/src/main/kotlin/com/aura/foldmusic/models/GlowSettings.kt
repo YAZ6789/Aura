@@ -49,7 +49,23 @@ enum class MotionWallpaperPreset(val presetIndex: Int, val title: String) {
     VELVET_PRISM(4, "Velvet Prism"),
     MONOCHROME_SILK(5, "Noir Silver"),
     SAKURA_BLOOM(6, "Sakura Bloom"),
-    ARCTIC_STARLIGHT(7, "Arctic Frost");
+    ARCTIC_STARLIGHT(7, "Arctic Frost"),
+    LAVA_GLASS(8, "Lava Glass"),
+    DEEP_RIPPLES(9, "Ripples"),
+    PAPER_LIGHT(10, "Paper Light"),
+    CITY_BOKEH(11, "City Bokeh"),
+    GALAXY(12, "Galaxy"),
+    NEON_GRID(13, "Neon Grid"),
+    INK_DROP(14, "Ink Drop"),
+    SOAP_BUBBLES(15, "Soap Bubbles"),
+    LIGHT_TUNNEL(16, "Light Tunnel"),
+    CONTOUR_MAP(17, "Contour Map"),
+    FIREFLIES(18, "Firefly Field"),
+    SOUND_RIDGES(19, "Sound Ridges"),
+    KALEIDOSCOPE(20, "Kaleidoscope"),
+    SNOWY_PINES(21, "Snowy Pines"),
+    AGATE(22, "Agate"),
+    DOT_WAVE(23, "Dot Wave");
 
     val previewColors: List<RGBColor>
         get() = when (this) {
@@ -61,6 +77,22 @@ enum class MotionWallpaperPreset(val presetIndex: Int, val title: String) {
             MONOCHROME_SILK -> listOf(RGBColor.fromHex(0xE5E7EB), RGBColor.fromHex(0x9CA3AF), RGBColor.fromHex(0x4B5563), RGBColor.fromHex(0x111827))
             SAKURA_BLOOM -> listOf(RGBColor.fromHex(0xFBCFE8), RGBColor.fromHex(0xF472B6), RGBColor.fromHex(0xC084FC), RGBColor.fromHex(0x3B0764))
             ARCTIC_STARLIGHT -> listOf(RGBColor.fromHex(0xF0F9FF), RGBColor.fromHex(0x7DD3FC), RGBColor.fromHex(0xA5B4FC), RGBColor.fromHex(0x0F172A))
+            LAVA_GLASS -> listOf(RGBColor.fromHex(0xFF5A36), RGBColor.fromHex(0xFFB23E), RGBColor.fromHex(0xC21E56), RGBColor.fromHex(0x1A0708))
+            DEEP_RIPPLES -> listOf(RGBColor.fromHex(0x1FB6A6), RGBColor.fromHex(0x7FE3C4), RGBColor.fromHex(0x0F6E8C), RGBColor.fromHex(0x03161C))
+            PAPER_LIGHT -> listOf(RGBColor.fromHex(0xF2C9A1), RGBColor.fromHex(0xE88F6B), RGBColor.fromHex(0x8FB3B0), RGBColor.fromHex(0x2A2320))
+            CITY_BOKEH -> listOf(RGBColor.fromHex(0xFFC45C), RGBColor.fromHex(0xFF6F59), RGBColor.fromHex(0x5CC8FF), RGBColor.fromHex(0x0B0E1A))
+            GALAXY -> listOf(RGBColor.fromHex(0xA78BFA), RGBColor.fromHex(0xFFB86B), RGBColor.fromHex(0x3B82F6), RGBColor.fromHex(0x0A0820))
+            NEON_GRID -> listOf(RGBColor.fromHex(0xFF3D9A), RGBColor.fromHex(0x2DE2FF), RGBColor.fromHex(0x7A3CFF), RGBColor.fromHex(0x0D0524))
+            INK_DROP -> listOf(RGBColor.fromHex(0x3A6BFF), RGBColor.fromHex(0xFF7AB8), RGBColor.fromHex(0x14C8C0), RGBColor.fromHex(0x070B1F))
+            SOAP_BUBBLES -> listOf(RGBColor.fromHex(0x7CE7FF), RGBColor.fromHex(0xFF9BD6), RGBColor.fromHex(0xFFE08A), RGBColor.fromHex(0x14203F))
+            LIGHT_TUNNEL -> listOf(RGBColor.fromHex(0xFF7A3D), RGBColor.fromHex(0xFFD166), RGBColor.fromHex(0xE0347A), RGBColor.fromHex(0x14060F))
+            CONTOUR_MAP -> listOf(RGBColor.fromHex(0x4ADE80), RGBColor.fromHex(0xFDE68A), RGBColor.fromHex(0x0EA5A4), RGBColor.fromHex(0x04161A))
+            FIREFLIES -> listOf(RGBColor.fromHex(0xFFE066), RGBColor.fromHex(0xFF9F5A), RGBColor.fromHex(0x2F6F8F), RGBColor.fromHex(0x07131F))
+            SOUND_RIDGES -> listOf(RGBColor.fromHex(0xFFFFFF), RGBColor.fromHex(0x7DD3FC), RGBColor.fromHex(0xF472B6), RGBColor.fromHex(0x08080C))
+            KALEIDOSCOPE -> listOf(RGBColor.fromHex(0xFF5C8A), RGBColor.fromHex(0xFFC24B), RGBColor.fromHex(0x3FA7FF), RGBColor.fromHex(0x160A2B))
+            SNOWY_PINES -> listOf(RGBColor.fromHex(0xDCEBFF), RGBColor.fromHex(0x9DB8E8), RGBColor.fromHex(0x5B7DB8), RGBColor.fromHex(0x0F1B38))
+            AGATE -> listOf(RGBColor.fromHex(0x1F9E8F), RGBColor.fromHex(0xF3D9A4), RGBColor.fromHex(0x14606E), RGBColor.fromHex(0x08222B))
+            DOT_WAVE -> listOf(RGBColor.fromHex(0xFF6B4A), RGBColor.fromHex(0xFFD23F), RGBColor.fromHex(0x5B5BFF), RGBColor.fromHex(0x0C0A1E))
         }
 }
 
@@ -123,11 +155,14 @@ enum class CoverDeckStyle(val title: String) {
 }
 
 enum class SettingsCategory(val title: String, val subtitle: String) {
-    EDGE_LIGHTING("Edge Lighting", "10 GPU effects, colors, wheel & beat sync"),
-    WALLPAPERS("Wallpapers & Stage", "Album art, 8 motion GPU & 56 HD wallpapers"),
-    COVER_DECKS("Cover Screen Decks", "Record player, Classic iPod, Cassette & haptics"),
-    LYRICS_VAULT("Lyrics & Offline Vault", "Cached art & lyrics, import .LRC, local files"),
-    FOLD_POWER("Fold, Sync & Power", "Music sync, Flex mode, battery guard & apps")
+    MUSIC("Music & Spotify", "Connect, playlists, local files"),
+    COVER_DECKS("Cover screen", "iPod, record player, tape"),
+    COLORS("Colors", "Album colors and your own mixes"),
+    WALLPAPERS("Wallpapers", "Motion, photos and your own"),
+    EDGE_LIGHTING("Edge lights", "Glow around the open screen"),
+    LYRICS_VAULT("Lyrics", "Timing, saved lyrics, .lrc files"),
+    HAPTICS("Touch & sound", "Vibration strength, wheel click"),
+    FOLD_POWER("Fold & battery", "Flex mode, opening, power")
 }
 
 data class GlowColorPreset(
@@ -177,6 +212,33 @@ data class GlowColorPreset(
     }
 }
 
+/** How album covers are turned into colors. */
+@Serializable
+enum class AlbumColorMood(val title: String, val detail: String) {
+    TRUE("True", "The colors you see on the cover"),
+    VIVID("Vivid", "Brighter and richer"),
+    SOFT("Soft", "Gentle pastels"),
+    DEEP("Deep", "Dark and moody")
+}
+
+@Serializable
+enum class HapticStrength(val title: String, val scale: Float) {
+    LIGHT("Light", 0.55f),
+    MEDIUM("Medium", 0.80f),
+    STRONG("Strong", 1.0f)
+}
+
+@Serializable
+enum class OpeningAnimation(val title: String) {
+    EVERY_TIME("Every time"),
+    FRESH_START("Fresh start only"),
+    OFF("Off")
+}
+
+/** A set of four colors the user made and saved. */
+@Serializable
+data class ColorMix(val id: String, val name: String, val colors: List<RGBColor>)
+
 @Serializable
 data class GlowSettings(
     // Screen-Edge Lights (10 AGSL GPU styles + deep customization)
@@ -203,6 +265,7 @@ data class GlowSettings(
 
     // Experience: Stage, Wallpapers & Lyrics
     val showLyrics: Boolean = true,
+    val lyricDelay: Double = 0.0, // seconds added for every song, e.g. to make up for Bluetooth lag
     val backgroundMode: StageBackgroundMode = StageBackgroundMode.ALBUM_ART_MOTION,
     val selectedCuratedWallpaperId: String = "dark_obsidian",
     val motionWallpaper: MotionWallpaperPreset = MotionWallpaperPreset.MIDNIGHT_AURORA,
@@ -219,8 +282,21 @@ data class GlowSettings(
 
     // Cover Screen Hardware Deck & Haptics (Zero edge lighting on cover screen!)
     val coverDeckStyle: CoverDeckStyle = CoverDeckStyle.VINYL,
+    val ipodSkinId: String = "classic_silver",
+    val turntableDesignId: String = "midnight",
+    val recordStyleId: String = "black",
     val cassetteThemeIndex: Int = 0, // 0=Crystal Cyan, 1=Walkman Cobalt, 2=TE Tangerine, 3=Sakura Neon, 4=Album Sync
     val hapticControls: Boolean = true,
+    val hapticStrength: HapticStrength = HapticStrength.STRONG,
+    val cassetteDesignId: String = "chrome",
+    val wheelClickSound: Boolean = true, // the little click a real iPod makes as the wheel turns
+    val ipodBacklightSeconds: Int = 0,   // 0 = always on
+
+    // Colors, wallpapers and opening
+    val albumColorMood: AlbumColorMood = AlbumColorMood.TRUE,
+    val savedMixes: List<ColorMix> = emptyList(),
+    val favoriteWallpapers: List<String> = emptyList(), // CuratedWallpaper ids and MotionWallpaperPreset names
+    val openingAnimation: OpeningAnimation = OpeningAnimation.EVERY_TIME,
     val hapticBeatFeedback: Boolean = false,
 
     // System Overlays (Unfolded Edge Lights + optional Floating Synced Lyrics Bar — no Dynamic Island!)
@@ -237,15 +313,6 @@ data class GlowSettings(
     val pauseLightsWhenScreenOff: Boolean = true
 ) {
     companion object {
-        fun generateHarmoniousRandomPalette(): List<RGBColor> {
-            val baseHue = Random.nextFloat() * 360f
-            val offsets = floatArrayOf(0f, 50.4f, 151.2f, 244.8f)
-            return offsets.mapIndexed { idx, offset ->
-                val hue = (baseHue + offset) % 360f
-                val sat = 0.72f + Random.nextFloat() * 0.24f
-                val bri = if (idx == 2) 0.85f + Random.nextFloat() * 0.15f else 0.75f + Random.nextFloat() * 0.23f
-                RGBColor.fromHsv(hue, sat, bri)
-            }
-        }
+        fun generateHarmoniousRandomPalette(): List<RGBColor> = ColorLab.harmony(Random.nextFloat() * 360f)
     }
 }

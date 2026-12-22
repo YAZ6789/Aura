@@ -5,12 +5,14 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import com.aura.foldmusic.AuraApplication
 import com.aura.foldmusic.models.MusicSourceKind
+import com.aura.foldmusic.models.Track
 
 data class ExternalNowPlaying(
     val source: MusicSourceKind,
@@ -23,7 +25,9 @@ data class ExternalNowPlaying(
     val elapsed: Double,
     val isPlaying: Boolean,
     val artworkBitmap: Bitmap?,
-    val artworkUri: String?
+    val artworkUri: String?,
+    /** How fast the position is moving: 0 while buffering or paused. */
+    val speed: Float = 1f
 )
 
 /**
@@ -41,6 +45,10 @@ class AuraMediaListenerService : NotificationListenerService() {
         }
 
         override fun onPlaybackStateChanged(state: PlaybackState?) {
+            pushActiveState()
+        }
+
+        override fun onQueueChanged(queue: MutableList<MediaSession.QueueItem>?) {
             pushActiveState()
         }
 
@@ -132,6 +140,7 @@ class AuraMediaListenerService : NotificationListenerService() {
         val musicOnly = controllers.filter { isAllowedMusicController(it) }
         // Prefer currently playing MUSIC controller, else first music controller with metadata
         val best = musicOnly.firstOrNull { isPlayingState(it.playbackState) }
+            ?: musicOnly.firstOrNull { it.packageName == SPOTIFY_PACKAGE && it.metadata != null }
             ?: musicOnly.firstOrNull { it.metadata != null }
             ?: musicOnly.firstOrNull()
 
@@ -179,13 +188,30 @@ class AuraMediaListenerService : NotificationListenerService() {
         val pb = ctrl.playbackState
         val playing = isPlayingState(pb)
         var elapsedMs = pb?.position ?: 0L
-        if (pb != null && playing && pb.lastPositionUpdateTime > 0) {
+        if (pb?.state == PlaybackState.STATE_PLAYING && pb.lastPositionUpdateTime > 0) {
             val delta = SystemClock.elapsedRealtime() - pb.lastPositionUpdateTime
             elapsedMs += (delta * pb.playbackSpeed).toLong()
         }
 
         val pkg = ctrl.packageName.orEmpty()
         val (sourceKind, displayName) = classifyPackage(pkg)
+
+        // Songs the player says are coming up (empty when the app doesn't share its queue)
+        val queue = ctrl.queue.orEmpty()
+        val activeId = pb?.activeQueueItemId ?: -1L
+        val activeAt = queue.indexOfFirst { it.queueId == activeId }
+        val upcoming = (if (activeAt >= 0) queue.drop(activeAt + 1) else emptyList()).take(40).mapNotNull { q ->
+            val t = q.description.title?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            Track(
+                id = "$QUEUE_ID_PREFIX${q.queueId}",
+                title = t,
+                artist = q.description.subtitle?.toString().orEmpty(),
+                album = "",
+                duration = 0.0,
+                source = sourceKind
+            )
+        }
+        app.controller.setExternalQueue(upcoming)
 
         app.controller.applyExternalNowPlaying(
             ExternalNowPlaying(
@@ -199,7 +225,8 @@ class AuraMediaListenerService : NotificationListenerService() {
                 elapsed = (elapsedMs / 1000.0).coerceIn(0.0, durationMs / 1000.0),
                 isPlaying = playing,
                 artworkBitmap = artBmp,
-                artworkUri = artUri
+                artworkUri = artUri,
+                speed = if (pb?.state == PlaybackState.STATE_PLAYING) pb.playbackSpeed.takeIf { it > 0f } ?: 1f else 0f
             )
         )
     }
@@ -225,6 +252,31 @@ class AuraMediaListenerService : NotificationListenerService() {
         activeController?.transportControls?.seekTo((seconds * 1000.0).toLong().coerceAtLeast(0L))
     }
 
+    fun playQueueItem(queueId: Long) {
+        activeController?.transportControls?.skipToQueueItem(queueId)
+    }
+
+    fun playFromSearch(query: String) {
+        activeController?.transportControls?.playFromSearch(query, null)
+    }
+
+    /** Asks the running Spotify app to play a spotify: address; false when Spotify has no session to ask. */
+    fun playUri(uri: String): Boolean = runCatching {
+        val spotify = mediaSessionManager
+            ?.getActiveSessions(ComponentName(this, AuraMediaListenerService::class.java))
+            .orEmpty()
+            .firstOrNull { it.packageName == SPOTIFY_PACKAGE } ?: return false
+        spotify.transportControls.playFromUri(android.net.Uri.parse(uri), null)
+        true
+    }.getOrDefault(false)
+
+    fun hasSessionFor(pkg: String): Boolean = runCatching {
+        mediaSessionManager
+            ?.getActiveSessions(ComponentName(this, AuraMediaListenerService::class.java))
+            .orEmpty()
+            .any { it.packageName == pkg }
+    }.getOrDefault(false)
+
     private fun classifyPackage(pkg: String): Pair<MusicSourceKind, String> = when {
         pkg.contains("spotify", ignoreCase = true) -> MusicSourceKind.SPOTIFY to "Spotify"
         pkg.contains("apple.android.music", ignoreCase = true) -> MusicSourceKind.APPLE_MUSIC to "Apple Music"
@@ -234,6 +286,9 @@ class AuraMediaListenerService : NotificationListenerService() {
     }
 
     companion object {
+        const val SPOTIFY_PACKAGE = "com.spotify.music"
+        const val QUEUE_ID_PREFIX = "queue:"
+
         @Volatile
         var instance: AuraMediaListenerService? = null
             private set

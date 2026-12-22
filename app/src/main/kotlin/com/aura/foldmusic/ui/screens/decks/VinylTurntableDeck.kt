@@ -1,16 +1,9 @@
 package com.aura.foldmusic.ui.screens.decks
 
-import android.view.View
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -22,29 +15,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -53,13 +39,16 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -67,1037 +56,691 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import com.aura.foldmusic.models.formatPlaybackTime
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
-import com.aura.foldmusic.ui.components.AuraLogoBadge
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.sin
+import kotlin.random.Random
 
-// -----------------------------------------------------------------------------
-// Minimalist Sculptural Turntable Palette (Dieter Rams Braun / Bang & Olufsen)
-// -----------------------------------------------------------------------------
-private val PlinthTop = Color(0xFF1A1B1F)
-private val PlinthMid = Color(0xFF121317)
-private val PlinthBottom = Color(0xFF0A0B0E)
-private val DeckSurfaceTop = Color(0xFF23252C)
-private val DeckSurfaceBottom = Color(0xFF15171C)
-private val WarmAmber = Color(0xFFFFA84C)
-private val StylusGlow = Color(0xFFFF7A26)
-private val InkPrimary = Color(0xFFF3F4F6)
-private val InkMuted = Color(0xFF8B92A0)
+enum class TurntableDesign(
+    val id: String,
+    val title: String,
+    val plinth: Color,
+    val accent: Color,
+    val ink: Color,
+    val inkSoft: Color,
+    val platter: Color
+) {
+    MIDNIGHT("midnight", "Midnight", Color(0xFF1B1D22), Color(0xFFFFA84C), Color(0xFFF3F4F6), Color(0xFFA0A7B4), Color(0xFF6E747F)),
+    WALNUT("walnut", "Walnut 1974", Color(0xFF7A4A2A), Color(0xFFE7B566), Color(0xFFFFF3E0), Color(0xFFE6CBAA), Color(0xFFC9CCD0)),
+    CLUB("club", "Club silver", Color(0xFFB4B8BE), Color(0xFFE5321F), Color(0xFF14161A), Color(0xFF41464E), Color(0xFFAEB3BA)),
+    STUDIO("studio", "Studio white", Color(0xFFEFEEEA), Color(0xFFEE6A1F), Color(0xFF1D1E20), Color(0xFF66696E), Color(0xFFD3D4D4)),
+    SUITCASE("suitcase", "Suitcase teal", Color(0xFF2B7F80), Color(0xFFE2B45C), Color(0xFFFFF6E4), Color(0xFFCDE5E0), Color(0xFF26282B));
 
-// Normalized geometry inside the 4:3 sculptural turntable plinth board (width : height = 3 : 4 or 4 : 3)
-// Platter centered cleanly to the left-center, articulated tonearm stick on the right
-private const val PLATTER_CX = 0.435f
-private const val PLATTER_CY = 0.515f
-private const val PLATTER_RADIUS_FRAC = 0.405f
-private const val VINYL_RATIO = 0.945f
-private const val LABEL_RATIO = 0.39f
+    companion object {
+        fun byId(id: String) = entries.firstOrNull { it.id == id } ?: MIDNIGHT
+    }
+}
 
-private const val PIVOT_X = 0.855f
-private const val PIVOT_Y = 0.205f
-private const val TONEARM_REST_DEG = -5.5f
-private const val TONEARM_OUTER_GROOVE_DEG = 13.5f
-private const val TONEARM_INNER_GROOVE_DEG = 30.5f
+enum class RecordStyle(val id: String, val title: String) {
+    BLACK("black", "Black vinyl"),
+    TINTED("tinted", "Album color"),
+    SPLATTER("splatter", "Splatter"),
+    PICTURE("picture", "Picture disc");
+
+    fun swatches(palette: List<Color>): List<Color> {
+        val a = palette.getOrElse(0) { Color(0xFF38BDF8) }
+        val b = palette.getOrElse(1) { Color(0xFFF472B6) }
+        return when (this) {
+            BLACK -> listOf(Color(0xFF111215))
+            TINTED -> listOf(a)
+            SPLATTER -> listOf(Color(0xFFF1EEE6), a, b)
+            PICTURE -> listOf(a, b)
+        }
+    }
+
+    companion object {
+        fun byId(id: String) = entries.firstOrNull { it.id == id } ?: BLACK
+    }
+}
 
 /**
- * Minimalist Sculptural Vinyl Record Player for the Galaxy Z Fold 8 Cover Screen:
- * - Clean, calm Bang & Olufsen / Dieter Rams industrial design (zero busy bottom buttons!)
- * - Crisp 4:3 proportioned turntable board centered seamlessly on the satin anodized plinth
- * - Physical tonearm ("the stick") interaction:
- *     * Swing the stick onto the record -> starts playing with a crisp needle-drop haptic
- *     * Lift/swing the stick off the record -> immediately stops playing with tactile click
- *     * Tap the stick or vinyl -> smoothly drops/lifts the needle
- *     * Circular drag on the vinyl -> live groove-by-groove tactile scrubbing
- * - Whisper-clean minimal track title, thin hairline progress, and subtle prev/next controls
+ * Real tonearm geometry, in units of the deck width. The needle sits exactly on the groove for the current
+ * position in the song, and dropping it somewhere else on the record plays from there.
  */
+internal object ArmGeometry {
+    const val HEIGHT = 0.97f
+    val spindle = Offset(0.45f, 0.50f)
+    val pivot = Offset(0.885f, 0.13f)
+    const val PLATTER = 0.412f
+    const val VINYL = 0.393f
+    const val LABEL = 0.143f
+    const val OUTER_GROOVE = 0.374f
+    const val INNER_GROOVE = 0.170f
+    const val ARM = 0.61f
+    const val REST = -2f
+
+    private val base = spindle - pivot
+    private val d = hypot(base.x, base.y)
+    private val baseAngle = atan2(base.y, base.x)
+
+    /** Arm rotation in degrees (0 = straight down) that puts the needle [radius] from the spindle. */
+    fun angleFor(radius: Float): Float {
+        val c = ((d * d + ARM * ARM - radius * radius) / (2 * d * ARM)).coerceIn(-1f, 1f)
+        return ((baseAngle - acos(c)) * 180f / PI).toFloat() - 90f
+    }
+
+    fun angleForProgress(p: Float) = angleFor(OUTER_GROOVE + (INNER_GROOVE - OUTER_GROOVE) * p.coerceIn(0f, 1f))
+
+    fun needle(angle: Float): Offset {
+        val a = (angle + 90f) * PI / 180
+        return pivot + Offset((cos(a) * ARM).toFloat(), (sin(a) * ARM).toFloat())
+    }
+
+    /** Song position under the needle, or null when it is not over the record. */
+    fun progressAt(angle: Float): Float? {
+        val r = (needle(angle) - spindle).let { hypot(it.x, it.y) }
+        if (r > VINYL + 0.012f) return null
+        return ((OUTER_GROOVE - r) / (OUTER_GROOVE - INNER_GROOVE)).coerceIn(0f, 0.985f)
+    }
+}
+
+/** The closed Fold 8 as a turntable that fills the whole cover screen. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun VinylTurntableDeck(
-    state: AuraUiState,
-    controller: AuraController
-) {
+fun VinylTurntableDeck(state: AuraUiState, controller: AuraController) {
     val view = LocalView.current
-    val hapticsOn = state.glowSettings.hapticControls
-    val accent = state.activeGlowColors.firstOrNull()?.composeColor ?: WarmAmber
+    val haptics = state.glowSettings.hapticControls
+    val design = TurntableDesign.byId(state.glowSettings.turntableDesignId)
+    val record = RecordStyle.byId(state.glowSettings.recordStyleId)
+    val glow = state.activeGlowColors.firstOrNull()?.composeColor ?: design.accent
+    val palette = state.albumPalette.map { it.composeColor }
+    val art = remember(state.currentArtwork) { state.currentArtwork?.takeIf { !it.isRecycled }?.asImageBitmap() }
 
-    // Smooth direct-drive platter rotation physics
-    var platterAngleDeg by remember { mutableFloatStateOf(0f) }
-    var angularVelDegPerSec by remember { mutableFloatStateOf(0f) }
-    var isScratching by remember { mutableStateOf(false) }
+    val progress = (state.currentTime / max(1.0, state.duration)).toFloat().coerceIn(0f, 1f)
+    val spin = remember { mutableFloatStateOf(0f) }
+    var scratching by remember { mutableStateOf(false) }
+    var draggedArm by remember { mutableStateOf<Float?>(null) }
 
-    // Interactive tonearm ("stick") drag state
-    var tonearmDragOffsetDeg by remember { mutableFloatStateOf(0f) }
-    var isDraggingTonearm by remember { mutableStateOf(false) }
-
-    val latestIsPlaying by rememberUpdatedState(state.isPlaying)
-    val latestIsScratching by rememberUpdatedState(isScratching)
-
+    val playing by rememberUpdatedState(state.isPlaying && state.hasActiveTrack)
+    val held by rememberUpdatedState(scratching)
     LaunchedEffect(Unit) {
-        var lastNanos = 0L
-        while (true) {
-            withFrameNanos { frameNanos ->
-                if (lastNanos != 0L) {
-                    val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    if (!latestIsScratching) {
-                        val targetVel = if (latestIsPlaying) 44f else 0f
-                        val accel = if (targetVel > angularVelDegPerSec) 6.0f else 4.2f
-                        angularVelDegPerSec += (targetVel - angularVelDegPerSec) * (accel * dt).coerceIn(0f, 1f)
-                        if (abs(angularVelDegPerSec) < 0.08f && targetVel == 0f) angularVelDegPerSec = 0f
-                        platterAngleDeg = (platterAngleDeg + angularVelDegPerSec * dt) % 360f
-                    } else {
-                        angularVelDegPerSec = 0f
+        var last = 0L
+        var speed = 0f
+        while (true) withFrameNanos { now ->
+            val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
+            last = now
+            if (held) speed = 0f else {
+                speed += ((if (playing) 200f else 0f) - speed) * (dt * if (playing) 3.2f else 1.9f).coerceAtMost(1f) // 33⅓ rpm
+                if (speed > 0.3f) spin.floatValue = (spin.floatValue + speed * dt) % 360f
+            }
+        }
+    }
+
+    val settledArm by animateFloatAsState(
+        if (playing) ArmGeometry.angleForProgress(progress) else ArmGeometry.REST,
+        spring(dampingRatio = 0.9f, stiffness = 60f), label = "arm"
+    )
+    val arm = draggedArm ?: settledArm
+
+    var notice by remember { mutableStateOf<String?>(null) }
+    var noticeTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(noticeTick) { if (noticeTick > 0) { delay(1600); notice = null } }
+
+    val stage: @Composable (Dp) -> Unit = { w ->
+        Box(
+            Modifier
+                .size(w, w * ArmGeometry.HEIGHT)
+                .turntableGestures(
+                    arm = arm,
+                    tick = { controller.haptics.vinylScratchTick(haptics, view) },
+                    onArm = { draggedArm = it },
+                    onArmDropped = { angle ->
+                        draggedArm = null
+                        val at = ArmGeometry.progressAt(angle)
+                        controller.haptics.needleDrop(haptics, view)
+                        if (at != null && state.hasActiveTrack) {
+                            controller.seekTo(at * controller.uiState.value.duration)
+                            if (!controller.uiState.value.isPlaying) controller.togglePlayPause()
+                        } else if (controller.uiState.value.isPlaying) controller.togglePlayPause()
+                    },
+                    onTap = {
+                        controller.haptics.needleDrop(haptics, view)
+                        if (state.hasActiveTrack) controller.togglePlayPause() else controller.connectSpotify()
+                    },
+                    onScratch = { deg ->
+                        if (!scratching) { scratching = true; controller.beginScrubbing() }
+                        spin.floatValue = (spin.floatValue + deg) % 360f
+                        val s = controller.uiState.value
+                        if (s.duration > 1.0) controller.scrubPreview(((s.currentTime + deg / 360.0 * 18.0) / s.duration).toFloat())
+                    },
+                    onScratchEnd = {
+                        scratching = false
+                        val s = controller.uiState.value
+                        controller.endScrubbing((s.currentTime / max(1.0, s.duration)).toFloat())
                     }
-                }
-                lastNanos = frameNanos
-            }
-        }
-    }
-
-    val trackProgress = if (state.duration > 0.0) {
-        (state.currentTime / state.duration).toFloat().coerceIn(0f, 1f)
-    } else 0f
-
-    val targetTonearmAngle = if (state.isPlaying) {
-        TONEARM_OUTER_GROOVE_DEG + (TONEARM_INNER_GROOVE_DEG - TONEARM_OUTER_GROOVE_DEG) * trackProgress
-    } else {
-        TONEARM_REST_DEG
-    }
-
-    val animatedTonearmBase by animateFloatAsState(
-        targetValue = targetTonearmAngle,
-        animationSpec = spring(dampingRatio = 0.76f, stiffness = 195f),
-        label = "minimal_tonearm_swing"
-    )
-    val renderedTonearmAngle = (animatedTonearmBase + tonearmDragOffsetDeg)
-        .coerceIn(TONEARM_REST_DEG - 5f, TONEARM_INNER_GROOVE_DEG + 5f)
-
-    val statusDotColor by animateColorAsState(
-        targetValue = if (state.isPlaying) WarmAmber else Color(0xFF3E424D),
-        animationSpec = tween(260),
-        label = "turntable_power_dot"
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(listOf(PlinthTop, PlinthMid, PlinthBottom))
-            )
-    ) {
-        // Ultra-subtle satin anodized metallic micro-grain (calm, clean, zero clutter)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.045f), Color.Transparent),
-                    center = Offset(size.width * 0.42f, size.height * 0.30f),
-                    radius = size.width * 0.95f
                 )
-            )
-            if (state.isPlaying) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(accent.copy(alpha = 0.10f), Color.Transparent),
-                        center = Offset(size.width * 0.45f, size.height * 0.42f),
-                        radius = size.width * 0.72f
-                    ),
-                    radius = size.width * 0.72f,
-                    center = Offset(size.width * 0.45f, size.height * 0.42f)
-                )
-            }
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(top = 18.dp, bottom = 22.dp, start = 18.dp, end = 18.dp)
         ) {
-            // 1. Minimalist Engraved Top Wordmark (hold down to open Aura Settings!)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .combinedClickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                        onLongClick = {
-                            controller.haptics.settingsLongPress(hapticsOn, view)
-                            controller.openSettings()
-                        }
-                    )
-                    .padding(vertical = 4.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(statusDotColor)
-                        .then(
-                            if (state.isPlaying) {
-                                Modifier.shadow(8.dp, CircleShape, ambientColor = WarmAmber, spotColor = WarmAmber)
-                            } else Modifier
-                        )
-                )
-                Text(
-                    text = if (state.isPlaying) "TURNTABLE · PLAYING" else "TURNTABLE · STANDBY",
-                    color = InkMuted.copy(alpha = 0.80f),
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Monospace,
-                    letterSpacing = 2.0.sp
-                )
-            }
+            Platter(design, w, spin::floatValue)
+            Record(design, record, art, palette, w, spin::floatValue)
+            Box(Modifier.fillMaxSize().drawBehind { drawArm(design, arm, playing, draggedArm != null) })
+        }
+    }
 
-            // 2. HERO SCULPTURAL 4:3 TURNTABLE PLINTH DECK (Vinyl Record + Interactive Tonearm Stick)
-            BoxWithConstraints(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            ) {
-                // Clean 4:3 sculptural turntable board proportion that fits both narrow cover & 4:3 fold displays!
-                val boardShape = RoundedCornerShape(28.dp)
-                val maxBoardW = maxWidth
-                val maxBoardH = maxHeight
-                // Prefer a sleek 3:4 portrait board on tall cover screen or 4:3 landscape board when wider
-                val targetRatio = if (maxBoardW > maxBoardH * 1.05f) 4f / 3f else 3f / 3.75f
-                val boardW = min(maxBoardW, maxBoardH * targetRatio)
-                val boardH = (boardW / targetRatio).coerceAtMost(maxBoardH)
-
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .width(boardW)
-                        .height(boardH)
-                        .shadow(
-                            elevation = 24.dp,
-                            shape = boardShape,
-                            ambientColor = Color.Black,
-                            spotColor = Color.Black
-                        )
-                        .clip(boardShape)
-                        .background(
-                            Brush.verticalGradient(listOf(DeckSurfaceTop, DeckSurfaceBottom))
-                        )
-                        .border(
-                            width = 1.dp,
-                            brush = Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = 0.16f),
-                                    Color.White.copy(alpha = 0.04f)
-                                )
-                            ),
-                            shape = boardShape
-                        )
-                ) {
-                    val stageSize = min(boardW, boardH)
-                    MinimalTurntableStage(
-                        stageSize = stageSize,
-                        state = state,
-                        controller = controller,
-                        view = view,
-                        hapticsOn = hapticsOn,
-                        accent = accent,
-                        platterAngleDeg = platterAngleDeg,
-                        renderedTonearmAngle = renderedTonearmAngle,
-                        isScratching = isScratching,
-                        isDraggingTonearm = isDraggingTonearm,
-                        trackProgress = trackProgress,
-                        onScratchStart = { isScratching = true },
-                        onScratchDelta = { deltaDeg ->
-                            platterAngleDeg = (platterAngleDeg + deltaDeg) % 360f
-                        },
-                        onScratchEnd = { isScratching = false },
-                        onTonearmDragStart = { isDraggingTonearm = true },
-                        onTonearmDragDelta = { deltaDeg ->
-                            tonearmDragOffsetDeg = (tonearmDragOffsetDeg + deltaDeg).coerceIn(-22f, 22f)
-                        },
-                        onTonearmDragEnd = { targetPlaying ->
-                            isDraggingTonearm = false
-                            tonearmDragOffsetDeg = 0f
-                            if (targetPlaying != state.isPlaying) {
-                                controller.haptics.needleDrop(hapticsOn, view)
-                                controller.togglePlayPause()
-                            } else {
-                                controller.haptics.buttonReleaseTick(hapticsOn, view)
-                            }
-                        }
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            // 3. CALM MINIMAL LOWER INFO + WHISPER-CLEAN PREV / NEXT (NO BUSY BUTTON CONSOLE!)
+    val panel: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp)
+                modifier = Modifier.fillMaxWidth().combinedClickable(
+                    remember { MutableInteractionSource() }, null,
+                    onLongClick = { controller.haptics.settingsLongPress(haptics, view); controller.openSettings() },
+                    onClick = {}
+                )
             ) {
-                // Clean airy track title + artist
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = state.currentTrack?.title ?: "Place the arm on the record",
-                        color = InkPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = state.currentTrack?.artist
-                            ?: if (state.isPlaying) "Lift tonearm off record to stop" else "Slide tonearm onto vinyl to play",
-                        color = InkMuted,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                }
-
-                // Hairline progress bar + subtle elapsed/remaining time
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.5.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.10f))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(trackProgress.coerceAtLeast(0.015f))
-                                .fillMaxHeight()
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.horizontalGradient(listOf(WarmAmber.copy(alpha = 0.85f), accent))
-                                )
-                        )
-                    }
-
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = formatPlaybackTime(state.currentTime),
-                            color = InkMuted.copy(alpha = 0.72f),
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                        Text(
-                            text = "-${formatPlaybackTime((state.duration - state.currentTime).coerceAtLeast(0.0))}",
-                            color = InkMuted.copy(alpha = 0.72f),
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-                }
-
-                // Whisper-clean minimal Prev / Next flanking a tiny status pill (NO big clunky buttons!)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(32.dp),
-                    modifier = Modifier.padding(top = 2.dp)
-                ) {
-                    MinimalIconTap(
-                        icon = Icons.Rounded.SkipPrevious,
-                        contentDescription = "Previous",
-                        onReleaseHaptic = { controller.haptics.buttonReleaseTick(hapticsOn, view) },
-                        onClick = {
-                            controller.haptics.mechanicalClick(hapticsOn, view)
-                            controller.previousTrack()
-                        }
-                    )
-
-                    Text(
-                        text = if (state.isPlaying) "33⅓ RPM" else "NEEDLE UP",
-                        color = if (state.isPlaying) WarmAmber.copy(alpha = 0.85f) else InkMuted.copy(alpha = 0.65f),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        letterSpacing = 1.6.sp,
-                        modifier = Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {
-                            controller.haptics.needleDrop(hapticsOn, view)
-                            controller.togglePlayPause()
-                        }
-                    )
-
-                    MinimalIconTap(
-                        icon = Icons.Rounded.SkipNext,
-                        contentDescription = "Next",
-                        onReleaseHaptic = { controller.haptics.buttonReleaseTick(hapticsOn, view) },
-                        onClick = {
-                            controller.haptics.mechanicalClick(hapticsOn, view)
-                            controller.nextTrack()
-                        }
-                    )
-                }
+                PanelText(state.currentTrack?.title ?: "Drop the needle to start", design.ink, 21f, FontWeight.Bold)
+                PanelText(
+                    notice ?: state.currentTrack?.artist ?: if (state.isNotificationAccessEnabled) "Play a song in any music app" else "Connect your music first",
+                    if (notice != null) design.ink else design.inkSoft, 15f, FontWeight.Medium
+                )
             }
-        }
-    }
-}
-
-@Composable
-private fun MinimalIconTap(
-    icon: ImageVector,
-    contentDescription: String,
-    onReleaseHaptic: () -> Unit,
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    var wasPressed by remember { mutableStateOf(false) }
-    LaunchedEffect(pressed) {
-        if (wasPressed && !pressed) onReleaseHaptic()
-        wasPressed = pressed
-    }
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.86f else 1f,
-        animationSpec = spring(stiffness = 700f, dampingRatio = 0.72f),
-        label = "min_icon_scale"
-    )
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(44.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(CircleShape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = InkPrimary.copy(alpha = if (pressed) 1f else 0.78f),
-            modifier = Modifier.size(26.dp)
-        )
-    }
-}
-
-// =============================================================================
-// SCULPTURAL VINYL PLATTER + DIRECT-INTERACTION TONEARM STICK STAGE
-// =============================================================================
-
-@Composable
-private fun MinimalTurntableStage(
-    stageSize: Dp,
-    state: AuraUiState,
-    controller: AuraController,
-    view: View,
-    hapticsOn: Boolean,
-    accent: Color,
-    platterAngleDeg: Float,
-    renderedTonearmAngle: Float,
-    isScratching: Boolean,
-    isDraggingTonearm: Boolean,
-    trackProgress: Float,
-    onScratchStart: () -> Unit,
-    onScratchDelta: (Float) -> Unit,
-    onScratchEnd: () -> Unit,
-    onTonearmDragStart: () -> Unit,
-    onTonearmDragDelta: (Float) -> Unit,
-    onTonearmDragEnd: (targetPlaying: Boolean) -> Unit
-) {
-    val density = LocalDensity.current
-    val latestHapticsOn by rememberUpdatedState(hapticsOn)
-    val latestIsPlaying by rememberUpdatedState(state.isPlaying)
-    val latestTonearmAngle by rememberUpdatedState(renderedTonearmAngle)
-    val latestView by rememberUpdatedState(view)
-
-    val labelDiameterDp = stageSize * (PLATTER_RADIUS_FRAC * VINYL_RATIO * LABEL_RATIO * 2f)
-    val labelOffsetX = stageSize * PLATTER_CX - labelDiameterDp / 2f
-    val labelOffsetY = stageSize * PLATTER_CY - labelDiameterDp / 2f
-
-    Box(
-        modifier = Modifier
-            .size(stageSize)
-            .pointerInput(controller) {
-                val touchSlop = viewConfiguration.touchSlop
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val s = size.width.toFloat().coerceAtLeast(1f)
-                    val cx = s * PLATTER_CX
-                    val cy = s * PLATTER_CY
-                    val platterR = s * PLATTER_RADIUS_FRAC
-
-                    // Generous hit area along the entire tonearm stick + headshell + gimbal
-                    val pivot = Offset(s * PIVOT_X, s * PIVOT_Y)
-                    val armRad = (latestTonearmAngle * PI / 180.0).toFloat()
-                    val armTipLocal = Offset(-0.01f * s, 0.56f * s)
-                    val armTip = Offset(
-                        pivot.x + armTipLocal.x * cos(armRad) - armTipLocal.y * sin(armRad),
-                        pivot.y + armTipLocal.x * sin(armRad) + armTipLocal.y * cos(armRad)
-                    )
-                    val distToTonearm = pointToSegmentDistance(down.position, pivot, armTip)
-                    val distToPivot = hypot(down.position.x - pivot.x, down.position.y - pivot.y)
-                    val distToPlatterCenter = hypot(down.position.x - cx, down.position.y - cy)
-
-                    val tonearmHitThreshold = with(density) { 36.dp.toPx() }
-                    val touchedTonearm = distToTonearm <= tonearmHitThreshold || distToPivot <= tonearmHitThreshold * 1.15f
-                    val touchedPlatter = !touchedTonearm && distToPlatterCenter <= platterR * 1.08f
-
-                    if (!touchedTonearm && !touchedPlatter) return@awaitEachGesture
-
-                    var totalMovePx = 0f
-                    var didDrag = false
-
-                    if (touchedTonearm) {
-                        var accumAngleDelta = 0f
-                        var tonearmTickBucket = 0
-                        val startAngle = latestTonearmAngle
-
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                if (!didDrag) {
-                                    // Crisp tap on the tonearm stick -> drop or lift needle!
-                                    controller.haptics.needleDrop(latestHapticsOn, latestView)
-                                    controller.togglePlayPause()
-                                } else {
-                                    // Look at where the user left the stick:
-                                    // Over the vinyl (> 6°) = PLAY; pulled off the record (<= 6°) = STOP!
-                                    val finalAngle = startAngle + accumAngleDelta
-                                    val wantPlaying = when {
-                                        latestIsPlaying && accumAngleDelta < -4.5f -> false
-                                        !latestIsPlaying && accumAngleDelta > 4.5f -> true
-                                        else -> finalAngle > 6.5f
-                                    }
-                                    onTonearmDragEnd(wantPlaying)
-                                }
-                                break
-                            }
-                            val delta = change.positionChange()
-                            totalMovePx += hypot(delta.x, delta.y)
-                            if (!didDrag && totalMovePx > touchSlop * 0.55f) {
-                                didDrag = true
-                                controller.haptics.buttonReleaseTick(latestHapticsOn, latestView)
-                                onTonearmDragStart()
-                            }
-                            if (didDrag) {
-                                change.consume()
-                                // Dragging left swings stick onto grooves (+deg); dragging right lifts stick off record (-deg)!
-                                val degDelta = (-delta.x / (s * 0.42f)) * 52f
-                                accumAngleDelta += degDelta
-                                val bucket = (accumAngleDelta / 4f).toInt()
-                                if (bucket != tonearmTickBucket) {
-                                    tonearmTickBucket = bucket
-                                    controller.haptics.clickWheelTick(latestHapticsOn, latestView)
-                                }
-                                onTonearmDragDelta(degDelta)
-                            }
-                        }
-                    } else {
-                        // Direct Vinyl Record Touch: circular scratch & seek OR quick tap to drop/lift needle
-                        var lastAngle = atan2(down.position.y - cy, down.position.x - cx)
-                        var scratchAccumDeg = 0f
-                        var scratchTickBucket = 0
-
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) {
-                                if (!didDrag) {
-                                    controller.haptics.needleDrop(latestHapticsOn, latestView)
-                                    controller.togglePlayPause()
-                                } else {
-                                    controller.haptics.buttonReleaseTick(latestHapticsOn, latestView)
-                                    val curState = controller.uiState.value
-                                    val finalRatio = if (curState.duration > 0.0) {
-                                        (curState.currentTime / curState.duration).toFloat().coerceIn(0f, 1f)
-                                    } else 0f
-                                    controller.endScrubbing(finalRatio)
-                                    onScratchEnd()
-                                }
-                                break
-                            }
-                            val move = change.positionChange()
-                            totalMovePx += hypot(move.x, move.y)
-                            if (!didDrag && totalMovePx > touchSlop * 0.65f) {
-                                didDrag = true
-                                controller.haptics.buttonReleaseTick(latestHapticsOn, latestView)
-                                onScratchStart()
-                                controller.beginScrubbing()
-                                lastAngle = atan2(change.position.y - cy, change.position.x - cx)
-                            }
-                            if (didDrag) {
-                                change.consume()
-                                val angle = atan2(change.position.y - cy, change.position.x - cx)
-                                var deltaRad = angle - lastAngle
-                                if (deltaRad > PI) deltaRad -= (2.0 * PI).toFloat()
-                                if (deltaRad < -PI) deltaRad += (2.0 * PI).toFloat()
-                                lastAngle = angle
-
-                                val deltaDeg = deltaRad * 180f / PI.toFloat()
-                                scratchAccumDeg += deltaDeg
-                                onScratchDelta(deltaDeg)
-
-                                // Crisp tactile vinyl groove tick every 8° of rotation
-                                val bucket = (scratchAccumDeg / 8f).toInt()
-                                if (bucket != scratchTickBucket) {
-                                    scratchTickBucket = bucket
-                                    controller.haptics.vinylScratchTick(latestHapticsOn, latestView)
-                                }
-
-                                val curState = controller.uiState.value
-                                if (curState.duration > 0.0) {
-                                    val deltaSec = (deltaDeg / 360.0) * 18.0
-                                    val nextRatio = ((curState.currentTime + deltaSec) / curState.duration)
-                                        .toFloat()
-                                        .coerceIn(0f, 1f)
-                                    controller.scrubPreview(nextRatio)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-    ) {
-        // Layer A: Machined Aluminum Platter & High-Gloss Grooved Black LP Vinyl
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val s = size.minDimension
-            val center = Offset(s * PLATTER_CX, s * PLATTER_CY)
-            val platterR = s * PLATTER_RADIUS_FRAC
-            val vinylR = platterR * VINYL_RATIO
-
-            drawMinimalPlatterAndVinyl(
-                center = center,
-                platterR = platterR,
-                vinylR = vinylR,
-                platterAngleDeg = platterAngleDeg,
-                trackProgress = trackProgress,
-                accent = accent,
-                isPlaying = state.isPlaying,
-                isScratching = isScratching
-            )
-        }
-
-        // Layer B: Spinning Circular Album Art Center Label + Machined Chrome Spindle
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .offset(x = labelOffsetX, y = labelOffsetY)
-                .size(labelDiameterDp)
-                .graphicsLayer { rotationZ = platterAngleDeg }
-                .clip(CircleShape)
-                .background(Color(0xFF14161B))
-                .border(1.2.dp, Color.White.copy(alpha = 0.20f), CircleShape)
-        ) {
-            val bmp = state.currentArtwork
-            if (bmp != null && !bmp.isRecycled) {
-                Image(
-                    bitmap = remember(bmp) { bmp.asImageBitmap() },
-                    contentDescription = "Vinyl Center Label",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+            if (!state.hasActiveTrack) {
+                Text(
+                    if (state.isNotificationAccessEnabled) "Play Spotify" else "Connect Spotify",
+                    color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(CircleShape).drawBehind { drawRect(Color(0xFF1ED760)) }
+                        .clickable { controller.haptics.mechanicalClick(haptics, view); controller.connectSpotify() }
+                        .padding(horizontal = 22.dp, vertical = 11.dp)
                 )
             } else {
-                AuraLogoBadge(
-                    size = labelDiameterDp,
-                    modifier = Modifier.clip(CircleShape)
-                )
+                val line = state.activeLyricIndex?.let { state.currentLyrics.getOrNull(it)?.text }.orEmpty()
+                if (state.currentLyrics.isNotEmpty()) Box(Modifier.height(22.dp), contentAlignment = Alignment.Center) {
+                    PanelText(line, design.ink, 16f, FontWeight.SemiBold)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PanelText(formatPlaybackTime(state.currentTime), design.inkSoft, 12f, FontWeight.Medium)
+                    Box(Modifier.weight(1f).height(4.dp).drawBehind {
+                        val r = CornerRadius(size.height / 2)
+                        drawRoundRect(design.ink.copy(alpha = 0.18f), cornerRadius = r)
+                        drawRoundRect(if (design == TurntableDesign.MIDNIGHT) glow else design.accent, size = Size(size.width * progress, size.height), cornerRadius = r)
+                    })
+                    PanelText("-" + formatPlaybackTime(max(0.0, state.duration - state.currentTime)), design.inkSoft, 12f, FontWeight.Medium)
+                }
             }
-
-            // Embossed paper pressing ring + center chrome spindle pin
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val r = size.minDimension / 2f
-                val c = Offset(size.width / 2f, size.height / 2f)
-
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        0.0f to Color.Transparent,
-                        0.76f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.42f),
-                        center = c,
-                        radius = r
-                    ),
-                    radius = r,
-                    center = c
-                )
-                drawCircle(
-                    color = Color.Black.copy(alpha = 0.28f),
-                    radius = r * 0.40f,
-                    center = c,
-                    style = Stroke(width = 1.8f)
-                )
-
-                val spindleR = r * 0.145f
-                drawCircle(color = Color.Black.copy(alpha = 0.72f), radius = spindleR * 1.38f, center = c)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFF6F8FC), Color(0xFFB3B9C4), Color(0xFF3E434D)),
-                        center = c - Offset(spindleR * 0.3f, spindleR * 0.3f),
-                        radius = spindleR * 1.4f
-                    ),
-                    radius = spindleR,
-                    center = c
-                )
-                drawCircle(
-                    color = Color.White.copy(alpha = 0.50f),
-                    radius = spindleR,
-                    center = c,
-                    style = Stroke(width = 0.8f)
-                )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                fun click(action: () -> Unit): () -> Unit = { controller.haptics.mechanicalClick(haptics, view); action() }
+                HardwareButton(design, 46.dp, "Change turntable", click {
+                    val next = TurntableDesign.entries[(design.ordinal + 1) % TurntableDesign.entries.size]
+                    controller.updateGlowSettings { it.copy(turntableDesignId = next.id) }
+                    notice = next.title; noticeTick++
+                }) { drawDeckGlyph(design.ink) }
+                HardwareButton(design, 50.dp, "Previous", click { controller.previousTrack() }) { drawTransport(design.ink, -1) }
+                HardwareButton(design, 62.dp, "Play or pause", click { if (state.hasActiveTrack) controller.togglePlayPause() else controller.connectSpotify() }, lit = playing) {
+                    drawTransport(design.ink, if (playing) 2 else 0)
+                }
+                HardwareButton(design, 50.dp, "Next", click { controller.nextTrack() }) { drawTransport(design.ink, 1) }
+                HardwareButton(design, 46.dp, "Change record", click {
+                    val next = RecordStyle.entries[(record.ordinal + 1) % RecordStyle.entries.size]
+                    controller.updateGlowSettings { it.copy(recordStyleId = next.id) }
+                    notice = next.title; noticeTick++
+                }) { drawRecordGlyph(design.ink) }
             }
         }
+    }
 
-        // Layer C: Clean Sculptural Brushed-Chrome Tonearm Stick (Drag on/off record to play/stop!)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val s = size.minDimension
-            val pivot = Offset(s * PIVOT_X, s * PIVOT_Y)
-
-            drawMinimalTonearmRest(pivot = pivot, stagePx = s)
-            drawMinimalSculpturalTonearm(
-                pivot = pivot,
-                stagePx = s,
-                rotationDeg = renderedTonearmAngle,
-                isPlaying = state.isPlaying,
-                isDragging = isDraggingTonearm,
-                accent = accent
-            )
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val cutout = with(density) { WindowInsets.displayCutout.getTop(density).toDp() }
+        val w = maxWidth
+        val h = maxHeight
+        val top = (cutout * 0.55f).coerceAtLeast(12.dp)
+        val sideways = w > h * 1.05f
+        val stageW = if (sideways) min(w * 0.58f, (h - top) / ArmGeometry.HEIGHT) else min(w, (h - top - 230.dp) / ArmGeometry.HEIGHT)
+        Plinth(design, if (sideways) h else top + stageW * ArmGeometry.HEIGHT, glow.takeIf { playing })
+        if (sideways) {
+            Row(Modifier.fillMaxSize().padding(top = top), verticalAlignment = Alignment.CenterVertically) {
+                stage(stageW)
+                panel(Modifier.weight(1f).padding(start = 12.dp, end = 24.dp, bottom = 54.dp, top = 24.dp).fillMaxSize())
+            }
+        } else {
+            Column(Modifier.fillMaxSize().padding(top = top), horizontalAlignment = Alignment.CenterHorizontally) {
+                stage(stageW)
+                panel(Modifier.weight(1f).fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 40.dp))
+            }
         }
     }
 }
 
-private fun DrawScope.drawMinimalPlatterAndVinyl(
-    center: Offset,
-    platterR: Float,
-    vinylR: Float,
-    platterAngleDeg: Float,
-    trackProgress: Float,
-    accent: Color,
-    isPlaying: Boolean,
-    isScratching: Boolean
-) {
-    // Deep recessed well shadow under platter
-    val wellCenter = center + Offset(0f, 3.dp.toPx())
-    drawCircle(
-        brush = Brush.radialGradient(
-            0.0f to Color(0xFF060709),
-            0.88f to Color(0xFF060709),
-            0.97f to Color.Black.copy(alpha = 0.80f),
-            1.0f to Color.Transparent,
-            center = wellCenter,
-            radius = platterR * 1.07f
-        ),
-        radius = platterR * 1.07f,
-        center = wellCenter
-    )
-
-    // Clean machined silver-aluminum platter bevel rim (no noisy dot clusters!)
-    drawCircle(
-        brush = Brush.sweepGradient(
-            0.00f to Color(0xFF555B66),
-            0.15f to Color(0xFFA9B0BC),
-            0.30f to Color(0xFF3A3F49),
-            0.55f to Color(0xFF282C33),
-            0.70f to Color(0xFF939AA6),
-            0.85f to Color(0xFF434853),
-            1.00f to Color(0xFF555B66),
-            center = center
-        ),
-        radius = platterR,
-        center = center
-    )
-
-    // Deep gloss-black LP vinyl disc
-    drawCircle(
-        brush = Brush.radialGradient(
-            0.0f to Color(0xFF0A0B0E),
-            0.55f to Color(0xFF101216),
-            0.86f to Color(0xFF0B0C0F),
-            0.96f to Color(0xFF181B22),
-            1.0f to Color(0xFF08090C),
-            center = center,
-            radius = vinylR
-        ),
-        radius = vinylR,
-        center = center
-    )
-
-    // Authentic concentric micro-grooves + subtle track-break bands
-    val labelR = vinylR * LABEL_RATIO
-    val grooveStart = labelR * 1.14f
-    val grooveEnd = vinylR * 0.965f
-    val grooveCount = 46
-    for (i in 0 until grooveCount) {
-        val frac = i.toFloat() / (grooveCount - 1)
-        val r = grooveStart + (grooveEnd - grooveStart) * frac
-        val isTrackBreak = i == 11 || i == 23 || i == 35
-        drawCircle(
-            color = if (isTrackBreak) Color.Black.copy(alpha = 0.65f) else Color.White.copy(alpha = if (i % 3 == 0) 0.055f else 0.025f),
-            radius = r,
-            center = center,
-            style = Stroke(width = if (isTrackBreak) 2.2f else 0.85f)
-        )
-    }
-
-    // Subtle glowing active groove ring showing where the needle currently reads
-    if (isPlaying || isScratching) {
-        val needleR = grooveEnd - (grooveEnd - grooveStart) * trackProgress.coerceIn(0f, 1f)
-        drawCircle(
-            color = accent.copy(alpha = if (isScratching) 0.42f else 0.22f),
-            radius = needleR,
-            center = center,
-            style = Stroke(width = 1.6f)
-        )
-    }
-
-    // Realistic dual-cone anisotropic vinyl light reflection (subtly wobbles with rotation!)
-    val sheenWobble = sin(platterAngleDeg * PI / 180.0).toFloat() * 2.5f
-    rotate(degrees = -34f + sheenWobble, pivot = center) {
-        drawCircle(
-            brush = Brush.sweepGradient(
-                0.00f to Color.Transparent,
-                0.07f to Color.White.copy(alpha = 0.14f),
-                0.15f to Color.Transparent,
-                0.48f to Color.Transparent,
-                0.57f to Color.White.copy(alpha = 0.12f),
-                0.65f to Color.Transparent,
-                1.00f to Color.Transparent,
-                center = center
-            ),
-            radius = vinylR * 0.96f,
-            center = center
-        )
-    }
-
-    // Crisp outer vinyl bevel highlight
-    drawCircle(
-        color = Color.White.copy(alpha = 0.16f),
-        radius = vinylR,
-        center = center,
-        style = Stroke(width = 1.0f)
+@Composable
+private fun PanelText(text: String, color: Color, size: Float, weight: FontWeight) {
+    Text(
+        text, color = color, fontSize = size.sp, fontWeight = weight, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center, style = TextStyle(fontFeatureSettings = "tnum")
     )
 }
 
-private fun DrawScope.drawMinimalTonearmRest(
-    pivot: Offset,
-    stagePx: Float
-) {
-    // Minimalist resting dock cradle along right edge
-    val restX = pivot.x + stagePx * 0.032f
-    val restY = pivot.y + stagePx * 0.34f
-    val cradleCenter = Offset(restX, restY)
-    drawCircle(
-        color = Color(0xFF0A0B0E),
-        radius = stagePx * 0.024f,
-        center = cradleCenter
-    )
-    drawCircle(
-        color = Color.White.copy(alpha = 0.16f),
-        radius = stagePx * 0.024f,
-        center = cradleCenter,
-        style = Stroke(width = 1.2f)
-    )
-}
+// ---------------------------------------------------------------------------------------------------------------------
+// Touch: swing the arm, tap or turn the record
+// ---------------------------------------------------------------------------------------------------------------------
 
-private fun DrawScope.drawMinimalSculpturalTonearm(
-    pivot: Offset,
-    stagePx: Float,
-    rotationDeg: Float,
-    isPlaying: Boolean,
-    isDragging: Boolean,
-    accent: Color
-) {
-    // Machined circular gimbal base housing
-    val baseR = stagePx * 0.095f
-    drawCircle(
-        color = Color.Black.copy(alpha = 0.65f),
-        radius = baseR * 1.10f,
-        center = pivot + Offset(0f, 3.dp.toPx())
-    )
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(Color(0xFF3E434E), Color(0xFF1F2229), Color(0xFF121419)),
-            center = pivot - Offset(baseR * 0.25f, baseR * 0.25f),
-            radius = baseR * 1.3f
-        ),
-        radius = baseR,
-        center = pivot
-    )
-    drawCircle(
-        color = Color.White.copy(alpha = 0.20f),
-        radius = baseR,
-        center = pivot,
-        style = Stroke(width = 1.1f)
-    )
+@Composable
+private fun Modifier.turntableGestures(
+    arm: Float,
+    tick: () -> Unit,
+    onArm: (Float) -> Unit,
+    onArmDropped: (Float) -> Unit,
+    onTap: () -> Unit,
+    onScratch: (Float) -> Unit,
+    onScratchEnd: () -> Unit
+): Modifier {
+    val armNow by rememberUpdatedState(arm)
+    val tickNow by rememberUpdatedState(tick)
+    val armTo by rememberUpdatedState(onArm)
+    val dropped by rememberUpdatedState(onArmDropped)
+    val tapped by rememberUpdatedState(onTap)
+    val scratch by rememberUpdatedState(onScratch)
+    val scratchEnd by rememberUpdatedState(onScratchEnd)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val first = awaitFirstDown(requireUnconsumed = false)
+            val w = size.width.toFloat()
+            val start = first.position / w
+            val tip = ArmGeometry.needle(armNow)
+            val onArmTube = distanceToSegment(start, ArmGeometry.pivot, tip) < 0.075f || (start - tip).getDistance() < 0.10f
+            val onRecord = (start - ArmGeometry.spindle).getDistance() < ArmGeometry.PLATTER
+            if (!onArmTube && !onRecord) return@awaitEachGesture
 
-    // Articulated rotating S-curve brushed-chrome tonearm stick + sculptural headshell
-    rotate(degrees = rotationDeg, pivot = pivot) {
-        val tubeStart = Offset(pivot.x, pivot.y - stagePx * 0.10f)
-        val armPath = Path().apply {
-            moveTo(tubeStart.x, tubeStart.y)
-            lineTo(pivot.x, pivot.y + stagePx * 0.19f)
-            cubicTo(
-                pivot.x, pivot.y + stagePx * 0.30f,
-                pivot.x + stagePx * 0.055f, pivot.y + stagePx * 0.34f,
-                pivot.x + stagePx * 0.030f, pivot.y + stagePx * 0.45f
-            )
-            lineTo(pivot.x - stagePx * 0.015f, pivot.y + stagePx * 0.54f)
+            fun angleAround(p: Offset, c: Offset) = (atan2(p.y - c.y, p.x - c.x) * 180 / PI).toFloat()
+            val center = if (onArmTube) ArmGeometry.pivot else ArmGeometry.spindle
+            var last = angleAround(start, center)
+            var angle = armNow
+            var moved = false
+            var sinceTick = 0f
+            while (true) {
+                val change = awaitPointerEvent().changes.firstOrNull { it.id == first.id } ?: break
+                if (!change.pressed) break
+                val now = angleAround(change.position / w, center)
+                if (!moved && (change.position - first.position).getDistance() > viewConfiguration.touchSlop) {
+                    moved = true
+                    if (!onArmTube) last = now // the needle stays exactly under the finger; the record starts from rest
+                }
+                if (!moved) continue
+                change.consume()
+                var delta = now - last
+                if (delta > 180) delta -= 360
+                if (delta < -180) delta += 360
+                last = now
+                sinceTick += abs(delta)
+                if (onArmTube) {
+                    angle = (angle + delta).coerceIn(ArmGeometry.REST - 4f, ArmGeometry.angleFor(ArmGeometry.INNER_GROOVE))
+                    armTo(angle)
+                    if (sinceTick > 3f) { sinceTick = 0f; tickNow() }
+                } else {
+                    scratch(delta)
+                    if (sinceTick > 9f) { sinceTick = 0f; tickNow() }
+                }
+            }
+            when {
+                !moved -> tapped()
+                onArmTube -> dropped(angle)
+                else -> scratchEnd()
+            }
         }
+    }
+}
 
-        // Soft floating drop shadow onto the platter & vinyl
-        drawPath(
-            path = armPath,
-            color = Color.Black.copy(alpha = if (isDragging) 0.58f else 0.42f),
-            style = Stroke(width = stagePx * 0.032f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
+private fun distanceToSegment(p: Offset, a: Offset, b: Offset): Float {
+    val ab = b - a
+    val t = (((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / (ab.x * ab.x + ab.y * ab.y)).coerceIn(0f, 1f)
+    return (p - (a + ab * t)).getDistance()
+}
 
-        // Brushed chrome aluminum tonearm tube
-        drawPath(
-            path = armPath,
-            brush = Brush.horizontalGradient(
-                colors = listOf(Color(0xFF8C93A0), Color(0xFFF3F5F8), Color(0xFF6B717D)),
-                startX = pivot.x - stagePx * 0.04f,
-                endX = pivot.x + stagePx * 0.07f
-            ),
-            style = Stroke(width = stagePx * 0.024f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
+// ---------------------------------------------------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------------------------------------------------
 
-        // Minimalist cylindrical counterweight at back of stick
-        val cwW = stagePx * 0.055f
-        val cwH = stagePx * 0.070f
+@Composable
+private fun Plinth(design: TurntableDesign, stageBottom: Dp, glow: Color?) {
+    Box(Modifier.fillMaxSize().drawWithCache {
+        val w = size.width
+        val h = size.height
+        val base = design.plinth
+        val split = stageBottom.toPx()
+        val vertical = Brush.verticalGradient(listOf(base.lighter(0.09f), base, base.darker(0.20f)))
+        val vignette = Brush.radialGradient(listOf(Color.White.copy(alpha = 0.13f), Color.Transparent, Color.Black.copy(alpha = 0.20f)), Offset(w * 0.3f, h * 0.15f), h * 0.95f)
+        val wood = if (design == TurntableDesign.WALNUT) DeckTexture.wood(size, base) else null
+        onDrawBehind {
+            when (design) {
+                TurntableDesign.MIDNIGHT -> {
+                    drawRect(vertical)
+                    drawRect(DeckTexture.blasted, alpha = 0.30f)
+                    glow?.let {
+                        drawRect(Brush.radialGradient(listOf(it.copy(alpha = 0.34f), Color.Transparent), Offset(w * 0.45f, split * 0.5f), w * 0.72f))
+                    }
+                }
+                TurntableDesign.WALNUT -> {
+                    drawImage(wood!!, dstSize = IntSize(w.toInt() + 1, h.toInt() + 1))
+                    // Champagne metal top plate let into the wood
+                    val m = w * 0.028f
+                    val plate = Size(w - m * 2, split - m)
+                    val r = CornerRadius(w * 0.03f)
+                    drawRoundRect(Color.Black.copy(alpha = 0.45f), Offset(m, m + w * 0.006f), plate, r)
+                    drawRoundRect(Brush.linearGradient(listOf(Color(0xFFE9E3D6), Color(0xFFC9C1B1), Color(0xFFDDD6C8)), Offset(m, m), Offset(w, split)), Offset(m, m), plate, r)
+                    drawRoundRect(DeckTexture.brushed, Offset(m, m), plate, r, alpha = 0.75f)
+                    drawRoundRect(Color.White.copy(alpha = 0.65f), Offset(m, m), plate, r, Stroke(w * 0.003f))
+                }
+                TurntableDesign.CLUB -> {
+                    drawRect(vertical)
+                    drawRect(DeckTexture.brushed, alpha = 0.95f)
+                    // Strobe lamp that lights the dots on the platter edge
+                    val lamp = Offset(w * 0.075f, split - w * 0.075f)
+                    drawCircle(Color.Black.copy(alpha = 0.30f), w * 0.052f, lamp + Offset(0f, w * 0.008f))
+                    drawCircle(Brush.verticalGradient(listOf(Color(0xFF3A3D42), Color(0xFF0E0F11)), lamp.y - w * 0.05f, lamp.y + w * 0.05f), w * 0.048f, lamp)
+                    drawCircle(design.accent.copy(alpha = if (glow != null) 1f else 0.35f), w * 0.013f, lamp + Offset(w * 0.018f, -w * 0.018f))
+                }
+                TurntableDesign.STUDIO -> {
+                    drawRect(vertical)
+                    drawRect(DeckTexture.blasted, alpha = 0.28f)
+                    drawLine(Color.Black.copy(alpha = 0.13f), Offset(0f, split), Offset(w, split), w * 0.0035f)
+                    drawLine(Color.White, Offset(0f, split + w * 0.0035f), Offset(w, split + w * 0.0035f), w * 0.0035f)
+                    drawCircle(if (glow != null) design.accent else design.accent.copy(alpha = 0.3f), w * 0.011f, Offset(w * 0.065f, split - w * 0.05f))
+                }
+                TurntableDesign.SUITCASE -> {
+                    drawRect(vertical)
+                    drawRect(DeckTexture.blasted, alpha = 1f)
+                    // Cream deck board with stitched edge and brass corner studs
+                    val m = w * 0.035f
+                    val board = Size(w - m * 2, split - m * 1.2f)
+                    val r = CornerRadius(w * 0.05f)
+                    drawRoundRect(Color.Black.copy(alpha = 0.35f), Offset(m, m + w * 0.007f), board, r)
+                    drawRoundRect(Brush.verticalGradient(listOf(Color(0xFFF7EBD2), Color(0xFFE6D6B5))), Offset(m, m), board, r)
+                    val i = m + w * 0.018f
+                    drawRoundRect(
+                        design.plinth.copy(alpha = 0.75f), Offset(i, i), Size(w - i * 2, board.height - w * 0.036f), CornerRadius(w * 0.036f),
+                        Stroke(w * 0.004f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(w * 0.016f, w * 0.011f)))
+                    )
+                    for (x in listOf(w * 0.10f, w * 0.90f)) {
+                        val c = Offset(x, split + m * 0.5f)
+                        drawCircle(Brush.radialGradient(listOf(Color(0xFFFFE9B5), Color(0xFFB57F2E)), c - Offset(w * 0.005f, w * 0.005f), w * 0.02f), w * 0.013f, c)
+                    }
+                }
+            }
+            drawRect(vignette)
+        }
+    })
+}
+
+@Composable
+private fun Platter(design: TurntableDesign, width: Dp, spin: () -> Float) {
+    Box(Modifier.size(width, width * ArmGeometry.HEIGHT).drawWithCache {
+        val w = size.width
+        val c = ArmGeometry.spindle * w
+        val r = ArmGeometry.PLATTER * w
+        val shadow = Brush.radialGradient(0.86f to Color.Black.copy(alpha = 0.60f), 1f to Color.Transparent, center = c + Offset(0f, w * 0.018f), radius = r * 1.10f)
+        val p = design.platter
+        val metal = Brush.sweepGradient(listOf(p.darker(0.35f), p.lighter(0.55f), p.darker(0.25f), p.darker(0.5f), p.lighter(0.40f), p.darker(0.2f), p.darker(0.35f)), c)
+        onDrawBehind {
+            drawCircle(shadow, r * 1.10f, c + Offset(0f, w * 0.018f))
+            drawCircle(metal, r, c)
+            drawCircle(Color.Black.copy(alpha = 0.35f), r, c, style = Stroke(w * 0.0025f))
+            if (design == TurntableDesign.CLUB) rotate(spin(), c) {
+                for (i in 0 until 90) {
+                    val a = i * 4 * PI / 180
+                    drawCircle(Color(0xFF26282C), w * 0.0036f, c + Offset(cos(a).toFloat(), sin(a).toFloat()) * (r * 0.978f))
+                }
+            }
+            drawCircle(Color(0xFF08090A), ArmGeometry.VINYL * w + w * 0.004f, c)
+        }
+    })
+}
+
+@Composable
+private fun Record(design: TurntableDesign, style: RecordStyle, art: ImageBitmap?, palette: List<Color>, width: Dp, spin: () -> Float) {
+    val r = width * ArmGeometry.VINYL
+    val label = width * ArmGeometry.LABEL
+    val c1 = palette.getOrElse(0) { Color(0xFF38BDF8) }
+    val c2 = palette.getOrElse(1) { Color(0xFF818CF8) }
+    val c3 = palette.getOrElse(2) { Color(0xFFF472B6) }
+
+    Box(
+        Modifier.offset(width * ArmGeometry.spindle.x - r, width * ArmGeometry.spindle.y - r).size(r * 2),
+        contentAlignment = Alignment.Center
+    ) {
+        // Everything pressed into the record turns with it
+        Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = spin() }.clip(CircleShape), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().drawWithCache {
+                val rad = size.minDimension / 2
+                val o = Offset(rad, rad)
+                val random = Random(9)
+                // Paint flung outward from the middle: rays that widen toward the rim, plus fine droplets
+                val rays = List(130) {
+                    val a = random.nextFloat() * 2 * PI
+                    val from = 0.30f + random.nextFloat() * 0.45f
+                    val to = (from + 0.15f + random.nextFloat() * 0.6f).coerceAtMost(1.02f)
+                    val spread = (0.004f + random.nextFloat() * random.nextFloat() * 0.055f) * to
+                    fun at(r: Float, side: Float) = o + Offset((cos(a) * r - sin(a) * side).toFloat(), (sin(a) * r + cos(a) * side).toFloat()) * rad
+                    val path = Path().apply {
+                        val p0 = at(from, 0f); val p1 = at(to, spread); val p2 = at(to, -spread); val tip = at(to + spread * 1.2f, 0f)
+                        moveTo(p0.x, p0.y); lineTo(p1.x, p1.y); quadraticTo(tip.x, tip.y, p2.x, p2.y); close()
+                    }
+                    path to listOf(c1, c2, c3)[random.nextInt(3)]
+                }
+                val drops = List(220) {
+                    val a = random.nextFloat() * 2 * PI
+                    val r = 0.4f + random.nextFloat() * 0.58f
+                    Triple(o + Offset(cos(a).toFloat(), sin(a).toFloat()) * (rad * r), rad * (0.002f + random.nextFloat() * 0.008f), listOf(c1, c2, c3)[random.nextInt(3)])
+                }
+                onDrawBehind {
+                    when (style) {
+                        RecordStyle.BLACK -> drawCircle(Brush.radialGradient(listOf(Color(0xFF1A1B1F), Color(0xFF0C0D0F)), o, rad))
+                        RecordStyle.TINTED -> {
+                            drawCircle(Brush.radialGradient(listOf(c1.lighter(0.10f), c1.darker(0.18f), c1.darker(0.38f)), o, rad))
+                            drawCircle(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.22f), Color.Transparent, c2.copy(alpha = 0.32f))))
+                        }
+                        RecordStyle.SPLATTER -> {
+                            drawCircle(Color(0xFFF1EEE6))
+                            rays.forEach { (path, color) -> drawPath(path, color) }
+                            drops.forEach { (at, r, color) -> drawCircle(color, r, at) }
+                        }
+                        RecordStyle.PICTURE -> drawCircle(Brush.linearGradient(listOf(c1, c2, c3)))
+                    }
+                }
+            })
+            if (style == RecordStyle.PICTURE && art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Box(Modifier.fillMaxSize().drawWithCache {
+                val rad = size.minDimension / 2
+                val o = Offset(rad, rad)
+                val from = rad * (ArmGeometry.LABEL / ArmGeometry.VINYL) * 1.12f
+                val count = 58
+                val dark = style == RecordStyle.BLACK
+                onDrawBehind {
+                    for (i in 0 until count) {
+                        val gr = from + (rad * 0.965f - from) * i / (count - 1)
+                        val gap = i % 14 == 9
+                        drawCircle(
+                            if (dark && !gap) Color.White.copy(alpha = if (i % 2 == 0) 0.075f else 0.03f) else Color.Black.copy(alpha = if (gap) 0.42f else if (i % 2 == 0) 0.13f else 0.05f),
+                            gr, o, style = Stroke(if (gap) rad * 0.008f else rad * 0.0035f)
+                        )
+                    }
+                }
+            })
+            if (style != RecordStyle.PICTURE) Box(
+                Modifier.size(label * 2).clip(CircleShape).drawBehind {
+                    drawCircle(Brush.linearGradient(listOf(c1, c2)))
+                }
+            ) { if (art != null) Image(art, "Album cover", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        }
+        // Light stays still while the record turns underneath
+        Box(Modifier.fillMaxSize().drawWithCache {
+            val rad = size.minDimension / 2
+            val o = Offset(rad, rad)
+            val a = if (style == RecordStyle.BLACK) 0.26f else 0.34f
+            val sheen = Brush.sweepGradient(
+                0f to Color.Transparent, 0.06f to Color.Transparent, 0.125f to Color.White.copy(alpha = a), 0.19f to Color.Transparent,
+                0.54f to Color.Transparent, 0.625f to Color.White.copy(alpha = a * 0.8f), 0.70f to Color.Transparent, 1f to Color.Transparent, center = o
+            )
+            val ringW = rad * (1 - ArmGeometry.LABEL / ArmGeometry.VINYL)
+            onDrawBehind {
+                rotate(200f, o) { drawCircle(sheen, rad - ringW / 2, o, style = Stroke(ringW * 0.98f)) }
+                drawCircle(Color.White.copy(alpha = 0.22f), rad * 0.994f, o, style = Stroke(rad * 0.006f))
+                drawCircle(Color.Black.copy(alpha = 0.30f), rad * ArmGeometry.LABEL / ArmGeometry.VINYL, o, style = Stroke(rad * 0.01f))
+                val pin = rad * 0.028f
+                drawCircle(Color.Black.copy(alpha = 0.5f), pin * 1.35f, o + Offset(pin * 0.3f, pin * 0.6f))
+                drawCircle(Brush.radialGradient(listOf(Color.White, Color(0xFF8A9099), Color(0xFF3C4047)), o - Offset(pin * 0.35f, pin * 0.35f), pin * 1.5f), pin, o)
+            }
+        })
+    }
+}
+
+private fun DrawScope.drawArm(design: TurntableDesign, angle: Float, playing: Boolean, lifted: Boolean) {
+    val w = size.width
+    val p = ArmGeometry.pivot * w
+    val len = ArmGeometry.ARM * w
+    val curved = design == TurntableDesign.WALNUT || design == TurntableDesign.CLUB
+    val dark = design == TurntableDesign.MIDNIGHT
+    val tube = when (design) {
+        TurntableDesign.MIDNIGHT -> listOf(Color(0xFF16171A), Color(0xFF6B7079), Color(0xFF24262A))
+        TurntableDesign.SUITCASE -> listOf(Color(0xFFA9792C), Color(0xFFFFE6AE), Color(0xFFB98A3C))
+        else -> listOf(Color(0xFF7D838C), Color(0xFFFFFFFF), Color(0xFF8F959E))
+    }
+    val shell = when (design) {
+        TurntableDesign.STUDIO -> Color(0xFFEE6A1F)
+        TurntableDesign.SUITCASE -> Color(0xFF2B2D30)
+        TurntableDesign.CLUB, TurntableDesign.WALNUT -> Color(0xFF1C1E22)
+        TurntableDesign.MIDNIGHT -> Color(0xFF2E3138)
+    }
+
+    // Bearing base
+    val b = w * 0.078f
+    drawCircle(Color.Black.copy(alpha = 0.38f), b * 1.06f, p + Offset(0f, w * 0.010f))
+    drawCircle(Brush.sweepGradient(if (dark) listOf(Color(0xFF2A2C31), Color(0xFF5A5F68), Color(0xFF1C1E22), Color(0xFF43474F), Color(0xFF2A2C31)) else listOf(Color(0xFFA5AAB2), Color.White, Color(0xFF8B9199), Color(0xFFE3E6EA), Color(0xFFA5AAB2)), p), b, p)
+    drawCircle(Color.Black.copy(alpha = 0.28f), b, p, style = Stroke(w * 0.0025f))
+    drawCircle(if (dark) Color(0xFF17181B) else Color(0xFFC4C8CE), b * 0.66f, p)
+
+    fun line(shift: Offset) = Path().apply {
+        val x = p.x + shift.x
+        val y = p.y + shift.y
+        moveTo(x, y - w * 0.075f)
+        if (curved) {
+            lineTo(x, y + len * 0.12f)
+            cubicTo(x, y + len * 0.42f, x + w * 0.055f, y + len * 0.45f, x + w * 0.038f, y + len * 0.70f)
+            quadraticTo(x + w * 0.030f, y + len * 0.80f, x + w * 0.008f, y + len * 0.88f)
+        } else lineTo(x, y + len * 0.88f)
+    }
+
+    val drop = if (lifted) 0.026f else 0.012f
+    rotate(angle, p) {
+        drawPath(line(Offset(-w * drop * 0.4f, w * drop)), Color.Black.copy(alpha = 0.30f), style = Stroke(w * 0.020f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(line(Offset.Zero), tube[0], style = Stroke(w * 0.019f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(line(Offset.Zero), tube[2], style = Stroke(w * 0.014f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(line(Offset(-w * 0.0025f, 0f)), tube[1], style = Stroke(w * 0.0055f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+        // Counterweight
+        val cw = Size(w * 0.062f, w * 0.058f)
+        val ct = Offset(p.x - cw.width / 2, p.y - w * 0.118f)
         drawRoundRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(Color(0xFF525864), Color(0xFFD9DEE6), Color(0xFF3E434D)),
-                startX = pivot.x - cwW / 2f,
-                endX = pivot.x + cwW / 2f
-            ),
-            topLeft = Offset(pivot.x - cwW / 2f, pivot.y - stagePx * 0.125f),
-            size = Size(cwW, cwH),
-            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+            Brush.horizontalGradient(if (dark) listOf(Color(0xFF101114), Color(0xFF666B74), Color(0xFF17181B)) else listOf(Color(0xFF767C85), Color.White, Color(0xFF7D838C)), ct.x, ct.x + cw.width),
+            ct, cw, CornerRadius(w * 0.008f)
         )
+        for (i in 1..3) drawLine(Color.Black.copy(alpha = 0.22f), Offset(ct.x, ct.y + cw.height * i / 4), Offset(ct.x + cw.width, ct.y + cw.height * i / 4), w * 0.002f)
 
-        // Center gimbal pivot cap
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0xFFE5E9F0), Color(0xFF6A707C), Color(0xFF282B33)),
-                center = pivot - Offset(2.dp.toPx(), 2.dp.toPx()),
-                radius = stagePx * 0.046f
-            ),
-            radius = stagePx * 0.038f,
-            center = pivot
-        )
+        // Pivot cap
+        drawCircle(Brush.radialGradient(listOf(tube[1], tube[2], tube[0]), p - Offset(w * 0.008f, w * 0.008f), w * 0.040f), w * 0.031f, p)
 
-        // Sculptural matte-black angled headshell + curved finger-lift handle
-        val headCenter = Offset(pivot.x - stagePx * 0.022f, pivot.y + stagePx * 0.555f)
-        rotate(degrees = 18f, pivot = headCenter) {
-            val hsW = stagePx * 0.068f
-            val hsH = stagePx * 0.115f
-            val hsTopLeft = Offset(headCenter.x - hsW / 2f, headCenter.y - hsH / 2f)
-
-            // Headshell drop shadow
-            drawRoundRect(
-                color = Color.Black.copy(alpha = 0.62f),
-                topLeft = hsTopLeft + Offset(2.dp.toPx(), 4.dp.toPx()),
-                size = Size(hsW, hsH),
-                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
-            )
-            // Matte anodized headshell body
-            drawRoundRect(
-                brush = Brush.verticalGradient(listOf(Color(0xFF343842), Color(0xFF17191F))),
-                topLeft = hsTopLeft,
-                size = Size(hsW, hsH),
-                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
-            )
-            drawRoundRect(
-                color = if (isDragging) WarmAmber.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.24f),
-                topLeft = hsTopLeft,
-                size = Size(hsW, hsH),
-                cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
-                style = Stroke(width = if (isDragging) 1.6f else 1.0f)
-            )
-
-            // Curved chrome finger-lift cue lever on the right side of the headshell
-            val liftPath = Path().apply {
-                moveTo(hsTopLeft.x + hsW, headCenter.y - hsH * 0.12f)
-                quadraticTo(
-                    hsTopLeft.x + hsW + stagePx * 0.055f, headCenter.y - hsH * 0.02f,
-                    hsTopLeft.x + hsW + stagePx * 0.048f, headCenter.y + hsH * 0.25f
-                )
-            }
-            drawPath(
-                path = liftPath,
-                color = Color(0xFFE5E9F0),
-                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
-            )
-
-            // Tiny glowing stylus indicator dot at the needle tip when riding the record
-            val tipCenter = Offset(headCenter.x, hsTopLeft.y + hsH - 4.dp.toPx())
-            if (isPlaying || isDragging) {
-                drawCircle(
-                    color = StylusGlow.copy(alpha = 0.55f),
-                    radius = 6.dp.toPx(),
-                    center = tipCenter
-                )
-            }
-            drawCircle(
-                color = if (isPlaying) WarmAmber else Color(0xFF525866),
-                radius = 2.4.dp.toPx(),
-                center = tipCenter
-            )
+        // Headshell, turned in line with the groove; needle is exactly at ARM length
+        val tip = Offset(p.x, p.y + len)
+        rotate(20f, tip) {
+            val s = Size(w * 0.050f, w * 0.098f)
+            val at = Offset(tip.x - s.width / 2, tip.y - s.height * 0.86f)
+            drawRoundRect(Color.Black.copy(alpha = 0.34f), at + Offset(-w * drop * 0.4f, w * drop), s, CornerRadius(w * 0.009f))
+            drawRoundRect(Brush.verticalGradient(listOf(shell.lighter(0.22f), shell, shell.darker(0.25f)), at.y, at.y + s.height), at, s, CornerRadius(w * 0.009f))
+            drawRoundRect(Color.White.copy(alpha = 0.28f), at, s, CornerRadius(w * 0.009f), Stroke(w * 0.002f))
+            for (dx in listOf(0.3f, 0.7f)) drawCircle(Color.White.copy(alpha = 0.55f), w * 0.0038f, at + Offset(s.width * dx, s.height * 0.32f))
+            drawPath(Path().apply {
+                moveTo(at.x + s.width, at.y + s.height * 0.45f)
+                quadraticTo(at.x + s.width + w * 0.030f, at.y + s.height * 0.50f, at.x + s.width + w * 0.034f, at.y + s.height * 0.78f)
+            }, tube[1], style = Stroke(w * 0.006f, cap = StrokeCap.Round))
         }
+        if (playing || lifted) drawCircle(design.accent.copy(alpha = 0.40f), w * 0.013f, tip)
+        drawCircle(if (playing) design.accent else Color(0xFF8A9099), w * 0.005f, tip)
     }
 }
 
-private fun pointToSegmentDistance(p: Offset, a: Offset, b: Offset): Float {
-    val vx = b.x - a.x
-    val vy = b.y - a.y
-    val wx = p.x - a.x
-    val wy = p.y - a.y
-    val lenSq = vx * vx + vy * vy
-    val t = if (lenSq <= 1e-4f) 0f else ((wx * vx + wy * vy) / lenSq).coerceIn(0f, 1f)
-    val projX = a.x + t * vx
-    val projY = a.y + t * vy
-    return hypot(p.x - projX, p.y - projY)
+@Composable
+private fun HardwareButton(design: TurntableDesign, size: Dp, label: String, onClick: () -> Unit, lit: Boolean = false, glyph: DrawScope.() -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val down by source.collectIsPressedAsState()
+    val face = when (design) {
+        TurntableDesign.MIDNIGHT -> Color(0xFF2B2E35)
+        TurntableDesign.WALNUT -> Color(0xFF3A2314)
+        TurntableDesign.CLUB -> Color(0xFFD9DCE0)
+        TurntableDesign.STUDIO -> Color(0xFFFBFAF7)
+        TurntableDesign.SUITCASE -> Color(0xFF1F6465)
+    }
+    Box(
+        Modifier
+            .size(size)
+            .graphicsLayer { val s = if (down) 0.94f else 1f; scaleX = s; scaleY = s }
+            .semantics { contentDescription = label }
+            .clickable(source, null, onClick = onClick)
+            .drawBehind {
+                val r = this.size.minDimension / 2
+                drawCircle(Color.Black.copy(alpha = if (down) 0.18f else 0.34f), r, center + Offset(0f, r * if (down) 0.03f else 0.09f))
+                drawCircle(Brush.verticalGradient(listOf(face.lighter(0.22f), face, face.darker(0.14f))), r * 0.97f)
+                drawCircle(Color.White.copy(alpha = 0.24f), r * 0.95f, style = Stroke(r * 0.03f))
+                if (lit) drawCircle(design.accent, r * 0.90f, style = Stroke(r * 0.055f))
+                glyph()
+            }
+    )
+}
+
+/** -1 previous, 0 play, 1 next, 2 pause */
+private fun DrawScope.drawTransport(color: Color, kind: Int) {
+    val s = size.minDimension * 0.19f
+    fun tri(x: Float, dir: Float, scale: Float = 1f) = drawPath(Path().apply {
+        moveTo(x, center.y - s * scale); lineTo(x + dir * s * 1.5f * scale, center.y); lineTo(x, center.y + s * scale); close()
+    }, color)
+    when (kind) {
+        0 -> tri(center.x - s * 0.75f, 1f, 1.2f)
+        2 -> for (x in listOf(-0.95f, 0.30f)) drawRect(color, Offset(center.x + s * x, center.y - s * 1.1f), Size(s * 0.65f, s * 2.2f))
+        1 -> { tri(center.x - s * 0.95f, 1f); drawRect(color, Offset(center.x + s * 0.6f, center.y - s), Size(s * 0.36f, s * 2)) }
+        -1 -> { tri(center.x + s * 0.95f, -1f); drawRect(color, Offset(center.x - s * 0.96f, center.y - s), Size(s * 0.36f, s * 2)) }
+    }
+}
+
+private fun DrawScope.drawDeckGlyph(color: Color) {
+    val s = size.minDimension
+    val stroke = Stroke(s * 0.045f)
+    drawRoundRect(color, Offset(s * 0.26f, s * 0.29f), Size(s * 0.48f, s * 0.42f), CornerRadius(s * 0.06f), stroke)
+    drawCircle(color, s * 0.125f, Offset(s * 0.44f, s * 0.50f), style = stroke)
+    drawLine(color, Offset(s * 0.655f, s * 0.38f), Offset(s * 0.60f, s * 0.58f), s * 0.045f, StrokeCap.Round)
+}
+
+private fun DrawScope.drawRecordGlyph(color: Color) {
+    val s = size.minDimension
+    drawCircle(color, s * 0.235f, style = Stroke(s * 0.045f))
+    drawCircle(color, s * 0.075f)
 }

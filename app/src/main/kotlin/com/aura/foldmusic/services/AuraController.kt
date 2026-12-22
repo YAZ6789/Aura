@@ -10,10 +10,12 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.aura.foldmusic.models.ArtistProfile
 import com.aura.foldmusic.models.AudioOutputDevice
+import com.aura.foldmusic.models.ColorMix
 import com.aura.foldmusic.models.CuratedWallpaper
 import com.aura.foldmusic.models.BeatReactivityMode
 import com.aura.foldmusic.models.GlowColorMode
@@ -51,12 +53,14 @@ import java.util.UUID
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.min
 import kotlin.math.sin
 
 data class AuraUiState(
     val tracks: List<Track> = emptyList(),
     val currentIndex: Int = 0,
+    val externalQueue: List<Track> = emptyList(),
     val isPlaying: Boolean = false,
     val currentTime: Double = 0.0,
     val duration: Double = 1.0,
@@ -69,9 +73,10 @@ data class AuraUiState(
     val currentLyrics: List<LyricLine> = emptyList(),
     val currentArtistProfile: ArtistProfile? = null,
     val albumPalette: List<RGBColor> = RGBColor.defaultPalette,
+    /** False when only the words are known; then no line is highlighted. */
+    val areLyricsTimed: Boolean = true,
     val isFetchingLyrics: Boolean = false,
     val lyricOffset: Double = 0.0,
-    val lyricSpeed: Double = 1.0,
     val spectrumBands: List<Float> = List(24) { 0.05f },
     val audioEnergy: Float = 0f,
     val bassEnergy: Float = 0f,
@@ -87,6 +92,7 @@ data class AuraUiState(
     val isAppMinimized: Boolean = false,
     val floatingMode: PlayerDisplayMode = PlayerDisplayMode.EXPANDED,
     val showSettingsSheet: Boolean = false,
+    val showLibrary: Boolean = false,
     val selectedSettingsCategory: SettingsCategory? = null,
     val showFullScreenStage: Boolean = true,
     val stageRightPanel: StageRightPanel = StageRightPanel.LYRICS,
@@ -109,9 +115,24 @@ data class AuraUiState(
 
     val upcomingTracks: List<Track>
         get() {
+            if (hasLiveQueue) return externalQueue
             if (tracks.size <= 1 || currentIndex !in tracks.indices) return emptyList()
             return tracks.subList(currentIndex + 1, tracks.size) + tracks.subList(0, currentIndex)
         }
+
+    /** True when the player shares its real queue; otherwise the list is what you played recently. */
+    val hasLiveQueue: Boolean
+        get() = activeSource != MusicSourceKind.LOCAL_FILES && externalQueue.isNotEmpty()
+
+    /** Shuffle and repeat only work on your own files; other apps keep theirs to themselves. */
+    val canShuffle: Boolean
+        get() = activeSource == MusicSourceKind.LOCAL_FILES
+
+    val upcomingTitle: String
+        get() = if (activeSource == MusicSourceKind.LOCAL_FILES || hasLiveQueue) "Up Next" else "Recently Played"
+
+    val isSpotifyConnected: Boolean
+        get() = isNotificationAccessEnabled && activeSource == MusicSourceKind.SPOTIFY && hasActiveTrack
 
     val activeGlowColors: List<RGBColor>
         get() = when (glowSettings.colorMode) {
@@ -124,14 +145,14 @@ data class AuraUiState(
         get() = outputDevices.firstOrNull { it.isDefault }?.name ?: "Galaxy Z Fold Speakers"
 
     val effectiveLyricTime: Double
-        get() = max(0.0, currentTime * lyricSpeed + lyricOffset)
+        get() = max(0.0, currentTime + lyricOffset + glowSettings.lyricDelay)
 
     val activeLyricIndex: Int?
         get() {
-            if (currentLyrics.isEmpty()) return null
+            if (currentLyrics.isEmpty() || !areLyricsTimed) return null
             val t = effectiveLyricTime
             for (idx in currentLyrics.indices.reversed()) {
-                if (t >= currentLyrics[idx].timestamp - 0.15) return idx
+                if (t >= currentLyrics[idx].timestamp - 0.10) return idx
             }
             return 0
         }
@@ -153,12 +174,30 @@ class AuraController(private val context: Context) {
 
     val edgeLightState = EdgeLightStateBox()
     val offlineVault = OfflineAuraVault(context)
-    val haptics = AuraHaptics(context)
+    val spotify = SpotifyLibrary(context)
+    val haptics = AuraHaptics(context).apply { strength = _uiState.value.glowSettings.hapticStrength.scale }
 
     private val artworkCache = LinkedHashMap<String, Bitmap>()
     private var lastHapticKickMs = 0L
     private var lastExternalTrackKey = ""
     private var isScrubbing = false
+
+    // Where the song is: a known position, when we learned it, and how fast it is moving. The time shown is
+    // always worked out from these, so it can't drift the way adding 0.1 s per tick did.
+    private var clockAt = 0.0
+    private var clockSetMs = 0L
+    private var clockSpeed = 1f
+    private var ignorePlayerUntilMs = 0L
+    private var lyricsLookedUpWithLength = false
+    private val lyricOffsets = context.getSharedPreferences("aura_lyric_offsets", Context.MODE_PRIVATE)
+
+    private fun setClock(position: Double, speed: Float = 1f) {
+        clockAt = position
+        clockSetMs = SystemClock.elapsedRealtime()
+        clockSpeed = speed
+    }
+
+    private fun clockNow(): Double = clockAt + (SystemClock.elapsedRealtime() - clockSetMs) / 1000.0 * clockSpeed
     private var lastLiveTapMs = 0L
     private var lastUiSpectrumMs = 0L
     private var fallbackBeatPhase = 0f
@@ -248,7 +287,7 @@ class AuraController(private val context: Context) {
                     }
                 } else if (s.isPlaying && s.hasActiveTrack) {
                     if (!isScrubbing) {
-                        _uiState.update { it.copy(currentTime = min(it.duration, it.currentTime + 0.1)) }
+                        _uiState.update { it.copy(currentTime = clockNow().coerceIn(0.0, it.duration)) }
                     }
                     if (!beatEngine.isRunning) {
                         beatEngine.startIfNeeded(0)
@@ -414,6 +453,8 @@ class AuraController(private val context: Context) {
 
             if (isNewTrack) {
                 lastExternalTrackKey = key
+                setClock(info.elapsed, if (info.isPlaying) info.speed else 0f)
+                lyricsLookedUpWithLength = info.duration > 5
                 val newTrack = Track(
                     title = info.title,
                     artist = info.artist,
@@ -446,7 +487,6 @@ class AuraController(private val context: Context) {
                         currentTime = info.elapsed,
                         currentLyrics = emptyList(),
                         lyricOffset = 0.0,
-                        lyricSpeed = 1.0,
                         currentArtistProfile = null,
                         trackTransitionToken = UUID.randomUUID().toString(),
                         glowSettings = nextSettings
@@ -464,17 +504,22 @@ class AuraController(private val context: Context) {
 
                 fetchOnlineMetadata(newTrack)
             } else {
+                // Right after a seek the player still reports the old spot for a moment
+                val trust = SystemClock.elapsedRealtime() > ignorePlayerUntilMs || kotlin.math.abs(info.elapsed - clockNow()) < 1.0
+                if (trust) setClock(info.elapsed, if (info.isPlaying) info.speed else 0f)
                 _uiState.update {
-                    val syncedTime = if (!isScrubbing && (kotlin.math.abs(it.currentTime - info.elapsed) > 1.2 || !info.isPlaying)) {
-                        info.elapsed
-                    } else it.currentTime
                     it.copy(
                         activeSource = info.source,
                         activeAppDisplayName = info.appDisplayName,
                         isPlaying = info.isPlaying,
                         duration = max(1.0, info.duration),
-                        currentTime = syncedTime
+                        currentTime = if (isScrubbing) it.currentTime else clockNow().coerceIn(0.0, max(1.0, info.duration))
                     )
+                }
+                // Some players send the title first and the length a moment later; matching needs the length
+                if (!lyricsLookedUpWithLength && info.duration > 5) {
+                    lyricsLookedUpWithLength = true
+                    _uiState.value.currentTrack?.let { fetchOnlineMetadata(it.copy(duration = info.duration)) }
                 }
                 if (_uiState.value.currentArtwork == null && info.artworkBitmap != null) {
                     _uiState.value.currentTrack?.let { setResolvedArtwork(info.artworkBitmap, it) }
@@ -504,11 +549,7 @@ class AuraController(private val context: Context) {
         if (artworkCache.size > 20) {
             artworkCache.entries.firstOrNull()?.let { artworkCache.remove(it.key) }
         }
-        val palette = PaletteExtractor.extractVibrantPalette(
-            bitmap = bitmap,
-            vibrancyBoost = _uiState.value.glowSettings.albumColorVibrancy,
-            fallback = track.fallbackColors
-        )
+        val palette = PaletteExtractor.extract(bitmap, _uiState.value.glowSettings.albumColorMood, track.fallbackColors)
         _uiState.update {
             it.copy(currentArtwork = bitmap, albumPalette = palette)
         }
@@ -519,14 +560,7 @@ class AuraController(private val context: Context) {
         syncEdgeLightState()
     }
 
-    private fun triggerSubtleBeatHaptic() {
-        runCatching {
-            val vibMgr = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager
-            vibMgr?.defaultVibrator?.vibrate(
-                android.os.VibrationEffect.createPredefined(android.os.VibrationEffect.EFFECT_TICK)
-            )
-        }
-    }
+    private fun triggerSubtleBeatHaptic() = haptics.beatKickTick()
 
     private fun loadRemoteArtwork(urlStr: String, track: Track) {
         scope.launch {
@@ -558,41 +592,36 @@ class AuraController(private val context: Context) {
                 setResolvedArtwork(offlineArt, track)
             }
 
-            val cachedLyrics = offlineVault.loadLyrics(track.title, track.artist)
+            val saved = offlineVault.loadLyrics(track.title, track.artist, track.duration)
             val cachedProfile = offlineVault.loadArtistProfile(track.artist)
-            if (_uiState.value.currentTrack?.id == track.id && (!cachedLyrics.isNullOrEmpty() || cachedProfile != null)) {
-                _uiState.update {
-                    it.copy(
-                        isFetchingLyrics = cachedLyrics.isNullOrEmpty(),
-                        currentLyrics = cachedLyrics ?: it.currentLyrics,
-                        currentArtistProfile = cachedProfile ?: it.currentArtistProfile,
-                        isLyricsOfflineCached = !cachedLyrics.isNullOrEmpty()
-                    )
-                }
+            val stillPlaying = { _uiState.value.currentTrack?.id == track.id }
+            if (stillPlaying()) _uiState.update {
+                it.copy(
+                    isFetchingLyrics = saved == null,
+                    currentLyrics = saved?.lyrics?.lines ?: it.currentLyrics,
+                    areLyricsTimed = saved?.lyrics?.timed ?: it.areLyricsTimed,
+                    lyricOffset = lyricOffsets.getFloat(offsetKey(track), 0f).toDouble(),
+                    currentArtistProfile = cachedProfile ?: it.currentArtistProfile,
+                    isLyricsOfflineCached = saved != null
+                )
             }
 
-            // 2. Fetch fresh online synced lyrics & artist profile if missing, then persist to Offline Vault
-            val lyrics = if (!cachedLyrics.isNullOrEmpty()) {
-                cachedLyrics
-            } else {
-                LyricsService.fetchSyncedLyrics(track.title, track.artist, track.duration).also { fetched ->
-                    if (fetched.isNotEmpty()) offlineVault.saveLyrics(track.title, track.artist, fetched)
+            // 2. Look online when nothing good is saved. Keep what we have unless the new find is better.
+            if (saved == null || !saved.keep) {
+                val found = LyricsService.fetchLyrics(track.title, track.artist, track.album, track.duration)
+                val better = found != null && !found.isEmpty && (saved == null || found.timed || !saved.lyrics.timed)
+                if (better) offlineVault.saveLyrics(track.title, track.artist, found)
+                if (stillPlaying()) _uiState.update {
+                    if (better) it.copy(isFetchingLyrics = false, currentLyrics = found.lines, areLyricsTimed = found.timed, isLyricsOfflineCached = true)
+                    else it.copy(isFetchingLyrics = false)
                 }
             }
             val profile = cachedProfile ?: LyricsService.fetchArtistProfile(track.artist)?.also { fetched ->
                 offlineVault.saveArtistProfile(track.artist, fetched)
             }
 
-            if (_uiState.value.currentTrack?.id != track.id) return@launch
-            _uiState.update {
-                it.copy(
-                    isFetchingLyrics = false,
-                    currentLyrics = lyrics,
-                    currentArtistProfile = profile,
-                    isLyricsOfflineCached = lyrics.isNotEmpty(),
-                    vaultStats = offlineVault.getStats()
-                )
-            }
+            if (!stillPlaying()) return@launch
+            _uiState.update { it.copy(currentArtistProfile = profile, vaultStats = offlineVault.getStats()) }
             if (_uiState.value.currentArtwork == null && profile?.heroArtworkUrl != null) {
                 loadRemoteArtwork(profile.heroArtworkUrl, track)
             }
@@ -603,10 +632,11 @@ class AuraController(private val context: Context) {
         val track = _uiState.value.currentTrack ?: return
         scope.launch {
             val parsed = offlineVault.importLocalLrcUri(uri, track.title, track.artist, track.duration)
-            if (parsed.isNotEmpty() && _uiState.value.currentTrack?.id == track.id) {
+            if (!parsed.isEmpty && _uiState.value.currentTrack?.id == track.id) {
                 _uiState.update {
                     it.copy(
-                        currentLyrics = parsed,
+                        currentLyrics = parsed.lines,
+                        areLyricsTimed = true,
                         isLyricsOfflineCached = true,
                         vaultStats = offlineVault.getStats()
                     )
@@ -641,6 +671,7 @@ class AuraController(private val context: Context) {
         } else {
             dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
         }
+        setClock(s.currentTime, if (s.isPlaying) 0f else 1f)
         _uiState.update { it.copy(isPlaying = !it.isPlaying) }
         syncEdgeLightState()
     }
@@ -656,8 +687,8 @@ class AuraController(private val context: Context) {
         val s = _uiState.value
         if (s.activeSource == MusicSourceKind.LOCAL_FILES) {
             if (s.tracks.size > 1) {
-                val nextIdx = (s.currentIndex + 1) % s.tracks.size
-                selectLocalTrack(nextIdx)
+                val others = s.tracks.indices - s.currentIndex
+                selectLocalTrack(if (s.isShuffleEnabled) others.random() else (s.currentIndex + 1) % s.tracks.size)
             }
             return
         }
@@ -702,6 +733,8 @@ class AuraController(private val context: Context) {
         val s = _uiState.value
         if (!s.hasActiveTrack) return
         val clamped = seconds.coerceIn(0.0, s.duration)
+        setClock(clamped, if (s.isPlaying) 1f else 0f)
+        ignorePlayerUntilMs = SystemClock.elapsedRealtime() + 1200
         _uiState.update { it.copy(currentTime = clamped) }
         if (s.activeSource == MusicSourceKind.LOCAL_FILES) {
             localPlayer.seekTo(clamped)
@@ -712,6 +745,12 @@ class AuraController(private val context: Context) {
         } else {
             AuraMediaListenerService.instance?.seekTo(clamped)
         }
+    }
+
+    /** Jumps to where a line is sung, allowing for any timing nudge. */
+    fun seekToLyric(line: LyricLine) {
+        val s = _uiState.value
+        if (s.areLyricsTimed) seekTo(line.timestamp - s.lyricOffset - s.glowSettings.lyricDelay)
     }
 
     fun updateVolume(newVol: Float) {
@@ -730,9 +769,16 @@ class AuraController(private val context: Context) {
     fun toggleShuffle() = _uiState.update { it.copy(isShuffleEnabled = !it.isShuffleEnabled) }
     fun toggleRepeat() = _uiState.update { it.copy(isRepeatEnabled = !it.isRepeatEnabled) }
 
-    fun adjustLyricOffset(delta: Double) = _uiState.update { it.copy(lyricOffset = it.lyricOffset + delta) }
-    fun adjustLyricSpeed(delta: Double) = _uiState.update { it.copy(lyricSpeed = (it.lyricSpeed + delta).coerceIn(0.75, 1.35)) }
-    fun resetLyricSync() = _uiState.update { it.copy(lyricOffset = 0.0, lyricSpeed = 1.0) }
+    private fun offsetKey(t: Track) = "${LyricsService.normalizeArtist(t.artist)}|${LyricsService.normalizeTitle(t.title)}".lowercase()
+
+    /** Moves this song's lyrics earlier (+) or later (-). Remembered for the song. */
+    fun adjustLyricOffset(delta: Double) {
+        val track = _uiState.value.currentTrack ?: return
+        val value = ((_uiState.value.lyricOffset + delta) * 10).roundToInt() / 10.0
+        lyricOffsets.edit().apply { if (value == 0.0) remove(offsetKey(track)) else putFloat(offsetKey(track), value.toFloat()) }.apply()
+        _uiState.update { it.copy(lyricOffset = value) }
+    }
+    fun resetLyricSync() = adjustLyricOffset(-_uiState.value.lyricOffset)
 
     // MARK: - Local Audio Import & Queue
 
@@ -766,10 +812,25 @@ class AuraController(private val context: Context) {
         }
     }
 
+    fun setExternalQueue(queue: List<Track>) {
+        val old = _uiState.value.externalQueue
+        if (old.size == queue.size && old.indices.all { old[it].id == queue[it].id && old[it].title == queue[it].title }) return
+        _uiState.update { it.copy(externalQueue = queue) }
+    }
+
     fun selectTrack(trackId: String) {
+        if (trackId.startsWith(AuraMediaListenerService.QUEUE_ID_PREFIX)) {
+            trackId.removePrefix(AuraMediaListenerService.QUEUE_ID_PREFIX).toLongOrNull()?.let {
+                AuraMediaListenerService.instance?.playQueueItem(it)
+            }
+            return
+        }
         val idx = _uiState.value.tracks.indexOfFirst { it.id == trackId }
         if (idx >= 0 && _uiState.value.tracks[idx].source == MusicSourceKind.LOCAL_FILES) {
             selectLocalTrack(idx)
+        } else if (idx >= 0) {
+            val t = _uiState.value.tracks[idx]
+            AuraMediaListenerService.instance?.playFromSearch("${t.title} ${t.artist}")
         }
     }
 
@@ -788,7 +849,6 @@ class AuraController(private val context: Context) {
                 isPlaying = true,
                 currentLyrics = emptyList(),
                 lyricOffset = 0.0,
-                lyricSpeed = 1.0,
                 currentArtistProfile = null,
                 trackTransitionToken = UUID.randomUUID().toString()
             )
@@ -887,6 +947,10 @@ class AuraController(private val context: Context) {
         _uiState.update { it.copy(selectedSettingsCategory = category, showSettingsSheet = true) }
     }
 
+    /** The iTunes-style Spotify library. */
+    fun openLibrary() = _uiState.update { it.copy(showLibrary = true, showSettingsSheet = false) }
+    fun closeLibrary() = _uiState.update { it.copy(showLibrary = false) }
+
     fun closeSettings() = _uiState.update { it.copy(showSettingsSheet = false, selectedSettingsCategory = null) }
 
     fun selectSettingsCategory(category: SettingsCategory?) = _uiState.update { it.copy(selectedSettingsCategory = category) }
@@ -940,15 +1004,12 @@ class AuraController(private val context: Context) {
         saveSettings(updated)
 
         var newPalette = _uiState.value.albumPalette
-        if (old.albumColorVibrancy != updated.albumColorVibrancy) {
+        if (old.albumColorMood != updated.albumColorMood) {
             _uiState.value.currentArtwork?.let { art ->
-                newPalette = PaletteExtractor.extractVibrantPalette(
-                    art,
-                    vibrancyBoost = updated.albumColorVibrancy,
-                    fallback = _uiState.value.currentTrack?.fallbackColors ?: RGBColor.defaultPalette
-                )
+                newPalette = PaletteExtractor.extract(art, updated.albumColorMood, _uiState.value.currentTrack?.fallbackColors ?: RGBColor.defaultPalette)
             }
         }
+        haptics.strength = updated.hapticStrength.scale
         _uiState.update { it.copy(glowSettings = updated, albumPalette = newPalette) }
         syncEdgeLightState()
     }
@@ -966,6 +1027,21 @@ class AuraController(private val context: Context) {
         updateGlowSettings {
             it.copy(colorMode = GlowColorMode.CUSTOM, customColors = preset.colors)
         }
+    }
+
+    /** Saves four colors as a named mix (replacing one with the same id) and starts using it. */
+    fun saveMix(mix: ColorMix) = updateGlowSettings {
+        it.copy(
+            savedMixes = if (it.savedMixes.any { m -> m.id == mix.id }) it.savedMixes.map { m -> if (m.id == mix.id) mix else m } else it.savedMixes + mix,
+            colorMode = GlowColorMode.CUSTOM,
+            customColors = mix.colors
+        )
+    }
+
+    fun deleteMix(id: String) = updateGlowSettings { it.copy(savedMixes = it.savedMixes.filterNot { m -> m.id == id }) }
+
+    fun toggleFavoriteWallpaper(id: String) = updateGlowSettings {
+        it.copy(favoriteWallpapers = if (id in it.favoriteWallpapers) it.favoriteWallpapers - id else it.favoriteWallpapers + id)
     }
 
     fun selectCuratedWallpaper(wallpaper: CuratedWallpaper) {
@@ -1016,6 +1092,15 @@ class AuraController(private val context: Context) {
                 hasAudioPermission = hasAudio
             )
         }
+        if (notifEnabled && AuraMediaListenerService.instance == null) {
+            runCatching {
+                NotificationListenerService.requestRebind(ComponentName(context, AuraMediaListenerService::class.java))
+            }
+        }
+        if (notifEnabled && resumeSpotifyWhenAllowed) {
+            resumeSpotifyWhenAllowed = false
+            startSpotifyPlayback()
+        }
         if (canOverlay && _uiState.value.glowSettings.showAcrossAllApps) {
             ensureOverlayServiceRunning()
         }
@@ -1045,6 +1130,76 @@ class AuraController(private val context: Context) {
 
     fun triggerControlHaptic() {
         haptics.mechanicalClick(_uiState.value.glowSettings.hapticControls)
+    }
+
+    // MARK: - Spotify (uses the Spotify app you're already signed in to; no login or API key)
+
+    fun isAppInstalled(packageName: String): Boolean =
+        runCatching { context.packageManager.getPackageInfo(packageName, 0) }.isSuccess
+
+    private var resumeSpotifyWhenAllowed = false
+
+    /** One button that does whatever is still missing: install, allow access, or start Spotify. */
+    fun connectSpotify() {
+        val pkg = AuraMediaListenerService.SPOTIFY_PACKAGE
+        when {
+            !isAppInstalled(pkg) -> openFirst(
+                Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")),
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg"))
+            )
+            !isNotificationListenerEnabled() -> {
+                resumeSpotifyWhenAllowed = true
+                openMusicAccessSettings()
+            }
+            else -> startSpotifyPlayback()
+        }
+    }
+
+    /** Opens Aura's own switch directly instead of the long list of every app. */
+    fun openMusicAccessSettings() = openFirst(
+        Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+            Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+            ComponentName(context, AuraMediaListenerService::class.java).flattenToString()
+        ),
+        Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+    )
+
+    fun openAppInfo() = openFirst(
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+    )
+
+    private fun openFirst(vararg intents: Intent) {
+        for (i in intents) {
+            if (runCatching { context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+        }
+    }
+
+    private fun startSpotifyPlayback() {
+        val pkg = AuraMediaListenerService.SPOTIFY_PACKAGE
+        scope.launch {
+            // Ask Spotify to resume in the background so you stay in Aura; open the app only if it doesn't answer.
+            val button = Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(pkg)
+            context.packageManager.queryBroadcastReceivers(button, 0).firstOrNull()?.activityInfo?.let { info ->
+                for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                    runCatching {
+                        context.sendBroadcast(
+                            Intent(Intent.ACTION_MEDIA_BUTTON)
+                                .setComponent(ComponentName(info.packageName, info.name))
+                                .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(action, KeyEvent.KEYCODE_MEDIA_PLAY))
+                        )
+                    }
+                }
+            }
+            repeat(8) {
+                delay(400)
+                val listener = AuraMediaListenerService.instance
+                if (listener?.hasSessionFor(pkg) == true) {
+                    listener.refreshSessions()
+                    return@launch
+                }
+            }
+            launchMusicApp(pkg)
+        }
     }
 
     fun launchMusicApp(packageName: String) {

@@ -97,7 +97,7 @@ class LocalAudioPlayer(
             runCatching { retriever.release() }
         }
 
-        val palette = artwork?.let { PaletteExtractor.extractVibrantPalette(it) }
+        val palette = artwork?.let { PaletteExtractor.extract(it) }
             ?: GlowSettings.generateHarmoniousRandomPalette()
 
         val cacheKey = "local:$uri"

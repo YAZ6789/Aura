@@ -57,28 +57,28 @@ fun QueueView(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Playing Next",
+                    text = state.upcomingTitle,
                     color = Color.White,
                     fontSize = if (compactMode) 14.sp else 20.sp,
                     fontWeight = FontWeight.Bold
                 )
                 if (!compactMode) {
                     Text(
-                        text = "Continue Playing · ${state.activeAppDisplayName}",
+                        text = "From ${state.activeAppDisplayName}",
                         color = Color.White.copy(alpha = 0.56f),
                         fontSize = 12.5.sp
                     )
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlassCircleButton(
+                if (state.canShuffle) GlassCircleButton(
                     icon = Icons.Rounded.Shuffle,
                     size = if (compactMode) 28.dp else 34.dp,
                     iconSize = 14.dp,
                     isActive = state.isShuffleEnabled,
                     onClick = { controller.toggleShuffle() }
                 )
-                GlassCircleButton(
+                if (state.canShuffle) GlassCircleButton(
                     icon = Icons.Rounded.Repeat,
                     size = if (compactMode) 28.dp else 34.dp,
                     iconSize = 14.dp,
@@ -100,9 +100,9 @@ fun QueueView(
         if (state.upcomingTracks.isEmpty()) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f).fillMaxWidth().padding(20.dp)) {
                 Text(
-                    text = "Tap + to add local MP3/FLAC/M4A files, or play Spotify / Apple Music / YouTube Music to build your live queue.",
-                    color = Color.White.copy(alpha = 0.50f),
-                    fontSize = 13.sp
+                    text = "Songs show up here as you play them. Tap + to add music files from this phone.",
+                    color = Color.White.copy(alpha = 0.62f),
+                    fontSize = 15.sp
                 )
             }
         } else {
@@ -116,10 +116,11 @@ fun QueueView(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
+                            .animateItem()
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color.White.copy(alpha = 0.06f))
-                            .clickable { controller.selectTrack(track.id) }
+                            .clickable { controller.haptics.mechanicalClick(state.glowSettings.hapticControls); controller.selectTrack(track.id) }
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Box(
@@ -158,7 +159,7 @@ fun QueueView(
                             )
                         }
 
-                        if (idx > 0) {
+                        if (idx > 0 && !state.hasLiveQueue) {
                             GlassCircleButton(
                                 icon = Icons.Rounded.ArrowUpward,
                                 contentDescription = "Move Up",

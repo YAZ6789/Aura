@@ -1,29 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Half a record, half the sound leaving it, folded at the hinge -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <group
-        android:scaleX="0.62"
-        android:scaleY="0.62"
-        android:translateX="23"
-        android:translateY="23">
-        <!-- Center radiant 4-point geometric aperture star -->
-        <path
-            android:fillColor="#FFFFFFFF"
-            android:pathData="M50,14 Q56,44 86,50 Q56,56 50,86 Q44,56 14,50 Q44,44 50,14 Z" />
-        <!-- Four architectural corner crescents -->
-        <path
-            android:fillColor="#FFFFFFFF"
-            android:pathData="M10,42 C10,18 18,10 42,10 Q26,26 10,42 Z" />
-        <path
-            android:fillColor="#FFFFFFFF"
-            android:pathData="M58,10 C82,10 90,18 90,42 Q74,26 58,10 Z" />
-        <path
-            android:fillColor="#FFFFFFFF"
-            android:pathData="M90,58 C90,82 82,90 58,90 Q74,74 90,58 Z" />
-        <path
-            android:fillColor="#FFFFFFFF"
-            android:pathData="M42,90 C18,90 10,82 10,58 Q26,74 42,90 Z" />
-    </group>
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFF3E0" android:pathData="M52.4,27 A27,27 0 0 0 52.4,81 V59.2 A5.2,5.2 0 0 1 52.4,48.8 Z" />
+    <path android:strokeColor="#FFFFB23E" android:strokeWidth="5.6" android:pathData="M55.6,45.2 A8.8,8.8 0 0 1 55.6,62.8" />
+    <path android:strokeColor="#FFFF6A3D" android:strokeWidth="5.6" android:pathData="M55.6,37.5 A16.5,16.5 0 0 1 55.6,70.5" />
+    <path android:strokeColor="#FFE8336D" android:strokeWidth="5.6" android:pathData="M55.6,29.8 A24.2,24.2 0 0 1 55.6,78.2" />
 </vector>

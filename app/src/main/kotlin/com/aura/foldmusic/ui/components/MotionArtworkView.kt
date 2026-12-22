@@ -1,6 +1,14 @@
 package com.aura.foldmusic.ui.components
 
 import android.graphics.Bitmap
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -17,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,64 +54,53 @@ fun MotionArtworkView(
     cornerRadius: Dp = 16.dp,
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "ken_burns")
-    val phase by transition.animateFloat(
+    // Whole numbers of turns per loop, so the drift never jumps when it starts over
+    val transition = rememberInfiniteTransition(label = "drift")
+    val phase = transition.animateFloat(
         initialValue = 0f,
         targetValue = (2.0 * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 16_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ken_burns_phase"
+        animationSpec = infiniteRepeatable(tween(durationMillis = 48_000, easing = LinearEasing), RepeatMode.Restart),
+        label = "drift_phase"
     )
-
-    val active = enableMotion && isPlaying
-    val breathe = if (active) (1.035f + 0.025f * sin(phase) + bassEnergy * 0.028f) else 1.01f
-    val driftX = if (active) sin(phase * 0.7f) * 8f else 0f
-    val driftY = if (active) cos(phase * 0.5f) * 6f else 0f
+    val moving = animateFloatAsState(if (enableMotion && isPlaying) 1f else 0f, tween(1400), label = "moving")
+    val bass = animateFloatAsState(if (isPlaying) bassEnergy else 0f, spring(dampingRatio = 1f, stiffness = 220f), label = "bass")
+    val drift = Modifier.fillMaxSize().graphicsLayer {
+        val m = moving.value
+        val s = 1.045f + m * (0.022f * sin(phase.value * 3f) + bass.value * 0.022f)
+        scaleX = s
+        scaleY = s
+        translationX = m * sin(phase.value * 2f) * size.width * 0.010f
+        translationY = m * cos(phase.value) * size.height * 0.010f
+    }
 
     val shape = RoundedCornerShape(cornerRadius)
     val firstColor = fallbackColors.firstOrNull()?.composeColor ?: Color(0xFF4F46E5)
     val lastColor = fallbackColors.lastOrNull()?.composeColor ?: Color(0xFF22D3EE)
 
-    Box(
+    AnimatedContent(
+        targetState = bitmap?.takeIf { !it.isRecycled } ?: imageUrl?.takeIf { it.isNotBlank() },
+        transitionSpec = {
+            (fadeIn(tween(620)) + scaleIn(tween(900, easing = FastOutSlowInEasing), initialScale = 1.07f)) togetherWith fadeOut(tween(620))
+        },
         contentAlignment = Alignment.Center,
+        label = "artwork",
         modifier = modifier
             .clip(shape)
             .background(Color(0xFF0A0D18))
-    ) {
+    ) { shown ->
         when {
-            bitmap != null && !bitmap.isRecycled -> {
-                val imgBmp = remember(bitmap) { bitmap.asImageBitmap() }
-                Image(
-                    bitmap = imgBmp,
-                    contentDescription = "Album Artwork",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = breathe
-                            scaleY = breathe
-                            translationX = driftX
-                            translationY = driftY
-                        }
-                )
-            }
-            !imageUrl.isNullOrBlank() -> {
-                AuraAsyncImage(
-                    model = imageUrl,
-                    contentDescription = "Wallpaper or Artwork",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = breathe
-                            scaleY = breathe
-                            translationX = driftX
-                            translationY = driftY
-                        }
-                )
-            }
+            shown is Bitmap && !shown.isRecycled -> Image(
+                bitmap = remember(shown) { shown.asImageBitmap() },
+                contentDescription = "Album cover",
+                contentScale = ContentScale.Crop,
+                modifier = drift
+            )
+            shown is String -> AuraAsyncImage(
+                model = shown,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = drift
+            )
             else -> {
                 Box(
                     contentAlignment = Alignment.Center,
