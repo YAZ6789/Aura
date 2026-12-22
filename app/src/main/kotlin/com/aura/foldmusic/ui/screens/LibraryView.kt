@@ -326,11 +326,11 @@ fun LibraryView(state: AuraUiState, controller: AuraController, isUnfolded: Bool
     val queue = remember(state.tracks, state.currentIndex, state.externalQueue, state.activeSource) {
         (listOfNotNull(state.currentTrack) + state.upcomingTracks).distinctBy { it.id }
     }
-    val time = rememberUpdatedState(state.currentTime)
+    val live = controller.uiState.collectAsStateWithLifecycle()
     val close = rememberUpdatedState(onClose)
     val actions = remember(controller) {
         object : LibraryActions {
-            override fun play(collection: String, track: String?, shuffle: Boolean) = controller.spotify.play(collection, track, shuffle)
+            override fun play(collection: String, track: String?, shuffle: Boolean) = controller.playFromLibrary(collection, track, shuffle)
             override fun playQueued(id: String) = controller.selectTrack(id)
             override fun load(collection: String) = controller.spotify.loadTracks(collection)
             override fun refresh() = controller.spotify.refresh()
@@ -348,7 +348,7 @@ fun LibraryView(state: AuraUiState, controller: AuraController, isUnfolded: Bool
         }
     }
     LaunchedEffect(library.isLoggedIn) { if (library.isLoggedIn) controller.spotify.refreshIfOld() }
-    LibraryContent(library, queue, now, { time.value }, actions, isUnfolded, controller.haptics, state.glowSettings.hapticControls)
+    LibraryContent(library, queue, now, { live.value.currentTime }, actions, isUnfolded, controller.haptics, state.glowSettings.hapticControls)
 }
 
 @Composable

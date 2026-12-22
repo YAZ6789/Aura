@@ -1,5 +1,9 @@
 package com.aura.foldmusic.ui.screens.settings
 
+import com.aura.foldmusic.TroubleLog
+import androidx.compose.ui.platform.LocalContext
+import android.content.ClipboardManager
+import android.content.ClipData
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -28,11 +32,13 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import com.aura.foldmusic.models.HapticStrength
 import com.aura.foldmusic.models.OpeningAnimation
+import com.aura.foldmusic.models.LaptopPlayer
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.AuraGlyph
 import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
+import com.aura.foldmusic.ui.screens.HingeReadout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -171,7 +177,22 @@ internal fun FoldPage(state: AuraUiState, controller: AuraController) {
     val gs = state.glowSettings
     val battery = state.batteryStatus
 
-    SwitchRow("flex", "Half-folded mode", "Stand the phone like a laptop: cover and lyrics on top, controls below", gs.flexModeEnabled) { v -> controller.updateGlowSettings { it.copy(flexModeEnabled = v) } }
+    SwitchRow("flex", "Half-folded mode", "Stand the phone like a laptop, or hold it like a book", gs.flexModeEnabled) { v -> controller.updateGlowSettings { it.copy(flexModeEnabled = v) } }
+    if (gs.flexModeEnabled) {
+        Note(
+            when {
+                !HingeReadout.hasSensor -> "This phone doesn't tell apps its hinge angle, so this only works if the system reports it."
+                else -> HingeReadout.angle?.let { "Hinge now: ${it.roundToInt()}°. It starts below 158°." } ?: "Fold the phone a little to see its angle here."
+            }, Modifier.padding(horizontal = Edge).padding(bottom = 12.dp)
+        )
+        Line()
+        Label("On the lower half", Modifier.padding(horizontal = Edge, vertical = 12.dp))
+        Box(Modifier.findable("flexPlayer")) {
+            Segments(LaptopPlayer.entries.map { it to if (it == LaptopPlayer.PLAIN) "Plain" else it.title }, gs.laptopPlayer) { v -> controller.updateGlowSettings { it.copy(laptopPlayer = v) } }
+        }
+    }
+    Line()
+    SwitchRow("stayOpen", "Stay open when I close the phone", "Aura goes straight to the cover screen, no swipe needed", gs.stayOpenWhenClosed) { v -> controller.updateGlowSettings { it.copy(stayOpenWhenClosed = v) } }
     Line()
     SwitchRow("awake", "Keep the screen on", "While Aura is open on the big screen", gs.keepScreenOnInStage) { v -> controller.updateGlowSettings { it.copy(keepScreenOnInStage = v) } }
 
@@ -198,5 +219,14 @@ internal fun FoldPage(state: AuraUiState, controller: AuraController) {
 
     More(setOf("shift")) {
         SwitchRow("shift", "Protect the screen", "Moves the clock a tiny bit now and then so it never leaves a mark", gs.oledBurnInShift) { v -> controller.updateGlowSettings { it.copy(oledBurnInShift = v) } }
+    }
+
+    // Only there when something did go wrong
+    val context = LocalContext.current
+    val trouble = remember { TroubleLog.report(context) }
+    if (trouble != null) Group("If Aura closed by itself", "This stays on your phone until you paste it somewhere.") {
+        ActionRow("Copy the report", "What went wrong and when", key = "report", ending = null) {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Aura report", trouble))
+        }
     }
 }

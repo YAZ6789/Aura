@@ -1,5 +1,9 @@
 package com.aura.foldmusic
 
+import com.aura.foldmusic.ui.screens.upperHalf
+import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.services.AuraController
+import androidx.compose.animation.ExitTransition
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -16,17 +20,20 @@ import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -48,6 +55,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
@@ -63,19 +72,29 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.aura.foldmusic.models.OpeningAnimation
 import com.aura.foldmusic.rendering.InAppEdgeLightOverlay
+import com.aura.foldmusic.ui.components.ArtSpots
+import com.aura.foldmusic.ui.components.FoldMorph
+import com.aura.foldmusic.ui.components.SpillReveal
 import com.aura.foldmusic.ui.screens.AuraOpeningView
 import com.aura.foldmusic.ui.screens.AuraSettingsHubView
 import com.aura.foldmusic.ui.screens.CoverScreenDecksView
 import com.aura.foldmusic.ui.screens.FoldPosture
 import com.aura.foldmusic.ui.screens.FullScreenStageView
 import com.aura.foldmusic.ui.screens.LibraryView
+import com.aura.foldmusic.ui.screens.ShelfView
 import com.aura.foldmusic.ui.screens.rememberFoldDisplayInfo
+import com.aura.foldmusic.ui.screens.turned
 import kotlin.math.sqrt
 
 class MainActivity : ComponentActivity(), SensorEventListener {
 
     private val controller get() = AuraApplication.instance.controller
     private var sensorManager: SensorManager? = null
+    val continuity by lazy { FoldContinuity(this) {
+        // Not when Aura was left for something else before the phone was closed
+        if (stoppedAtMs == 0L || SystemClock.elapsedRealtime() - stoppedAtMs < 3_000L) controller.playPicked(closing = true)
+    } }
+    private var stoppedAtMs = 0L
     private var lastShakeMs = 0L
 
     /** Which opening animation to play; the number makes every opening its own. */
@@ -108,12 +127,18 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
 
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        continuity.create()
 
         if (savedInstanceState == null && !controller.spotify.handleRedirect(intent?.data)) playOpening(short = false)
 
         setContent {
             AuraFoldRoot(activity = this)
         }
+    }
+
+    override fun onDestroy() {
+        continuity.destroy()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -124,14 +149,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onStart() {
         super.onStart()
+        AuraApplication.instance.controller.restoreFromMinimized() // put to sleep from the notification
         // Not after the screen was off, and not after a quick trip to a permission page
         val away = SystemClock.elapsedRealtime() - leftAtMs
         if (leftAtMs > 0L && away > 20_000L) playOpening(short = away < 5 * 60_000L)
         leftAtMs = 0L
+        // Something picked long ago shouldn't start by surprise
+        if (stoppedAtMs > 0L && SystemClock.elapsedRealtime() - stoppedAtMs > 15_000L) controller.pick(null)
+        stoppedAtMs = 0L
     }
 
     override fun onStop() {
         super.onStop()
+        stoppedAtMs = SystemClock.elapsedRealtime()
         val screenOn = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
         leftAtMs = if (screenOn) SystemClock.elapsedRealtime() else 0L
         opening = null
@@ -139,14 +169,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onResume() {
         super.onResume()
+        controller.setInFront(true)
         controller.refreshPermissions()
-        controller.refreshOutputDevices()
         sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { accel ->
             sensorManager?.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI)
         }
     }
 
     override fun onPause() {
+        controller.setInFront(false)
         sensorManager?.unregisterListener(this)
         super.onPause()
     }
@@ -191,8 +222,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 @Composable
 private fun AuraFoldRoot(activity: MainActivity) {
     val controller = AuraApplication.instance.controller
-    val state by controller.uiState.collectAsState()
-    val foldInfo = rememberFoldDisplayInfo(activity)
+    val state by controller.calmState.collectAsState()
+    val foldInfo = rememberFoldDisplayInfo(activity, state.glowSettings.flexModeEnabled, state.glowSettings.flexFlipped, activity.continuity::hinge)
     val isUnfolded = foldInfo.posture != FoldPosture.COVER_FOLDED
 
     // Sync Fold posture immediately -> Unfolded gets Full-Screen Stage + Edge Lights; Closed gets Cover Hardware Decks with ZERO edge lighting!
@@ -200,11 +231,25 @@ private fun AuraFoldRoot(activity: MainActivity) {
         controller.updateFoldUnfoldedState(isUnfolded)
     }
 
+    // Opening the phone starts at your covers; closing it plays what you picked
+    var handledFold by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(isUnfolded) {
+        if (isUnfolded) controller.openShelf() else { controller.playPicked(closing = true); controller.closeShelf() }
+        handledFold = isUnfolded
+    }
+    LaunchedEffect(foldInfo.posture) { controller.setHalfFolded(foldInfo.isFlex, laptop = foldInfo.posture == FoldPosture.FLEX_TABLETOP) }
+    val shelf = isUnfolded && !foldInfo.isFlex && (state.showShelf || handledFold != true)
+    BackHandler(enabled = isUnfolded && !shelf && !foldInfo.isFlex) { controller.openShelf() }
+
+    LaunchedEffect(isUnfolded, state.glowSettings.stayOpenWhenClosed) {
+        activity.continuity.update(isUnfolded, state.glowSettings.stayOpenWhenClosed)
+    }
+
     // Closed: hide the status and navigation bars so the iPod / turntable fills the whole cover screen
     // (swipe in from the edge to peek at them). Open: bring them back.
-    LaunchedEffect(isUnfolded) {
+    LaunchedEffect(isUnfolded, foldInfo.turn) {
         val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        if (isUnfolded) {
+        if (isUnfolded && foldInfo.turn == 0) {
             bars.show(WindowInsetsCompat.Type.systemBars())
         } else {
             bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -254,7 +299,16 @@ private fun AuraFoldRoot(activity: MainActivity) {
     var revealed by remember { mutableFloatStateOf(1f) }
     LaunchedEffect(activity.opening) { revealed = if (activity.opening == null) 1f else 0f }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    val turnIn = remember { Animatable(1f) }
+    var turned by remember { mutableIntStateOf(foldInfo.turn) }
+    LaunchedEffect(foldInfo.turn) {
+        if (turned == foldInfo.turn) return@LaunchedEffect // never on arrival: a dark first frame reads as a flicker
+        turned = foldInfo.turn
+        turnIn.snapTo(0f)
+        turnIn.animateTo(1f, tween(420))
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black).turned(foldInfo.turn).graphicsLayer { alpha = turnIn.value }) {
       // The app comes forward a little as the opening parts
       Box(Modifier.fillMaxSize().graphicsLayer { val s = 0.90f + 0.10f * revealed; scaleX = s; scaleY = s }) {
         // Automatic Z Fold 8 Experience:
@@ -263,41 +317,51 @@ private fun AuraFoldRoot(activity: MainActivity) {
         AnimatedContent(
             targetState = isUnfolded,
             transitionSpec = {
-                // Opening spreads out from the hinge; closing gathers back in
-                (fadeIn(tween(420, delayMillis = 60)) + scaleIn(spring(0.88f, 210f), initialScale = if (targetState) 0.86f else 1.10f)) togetherWith fadeOut(tween(180))
+                // Never dark in between: the new screen is there from its first frame and only settles into place
+                scaleIn(spring(0.92f, 170f), initialScale = if (targetState) 0.93f else 1.06f) togetherWith ExitTransition.None
             },
             label = "fold_posture_root"
         ) { open ->
             if (open) {
-                FullScreenStageView(
-                    state = state,
-                    controller = controller,
-                    foldInfo = foldInfo,
-                    onImportLocalAudio = { localAudioPicker.launch(arrayOf("audio/*")) }
-                )
+                AnimatedContent(
+                    targetState = shelf,
+                    transitionSpec = {
+                        (fadeIn(tween(420)) + scaleIn(spring(0.90f, 240f), initialScale = if (targetState) 1.06f else 0.90f)) togetherWith
+                            (fadeOut(tween(260)) + scaleOut(tween(320), targetScale = if (targetState) 0.94f else 1.10f))
+                    },
+                    label = "shelf"
+                ) { covers ->
+                    if (covers) ShelfView(state, controller)
+                    else Live(controller) {
+                        FullScreenStageView(
+                            state = it,
+                            controller = controller,
+                            foldInfo = foldInfo,
+                            onImportLocalAudio = { localAudioPicker.launch(arrayOf("audio/*")) }
+                        )
+                    }
+                }
             } else {
-                CoverScreenDecksView(
-                    state = state,
-                    controller = controller
-                )
+                Live(controller) { CoverScreenDecksView(state = it, controller = controller) }
             }
         }
 
+        FoldMorph(
+            open = isUnfolded,
+            target = if (isUnfolded) (if (shelf) ArtSpots.SHELF else ArtSpots.STAGE) else state.glowSettings.coverDeckStyle.name,
+            art = remember(state.currentArtwork) { state.currentArtwork?.takeIf { !it.isRecycled }?.asImageBitmap() },
+            enabled = !state.showLibrary && !state.showSettingsSheet && !foldInfo.isFlex,
+            onLand = { controller.haptics.deckSwitchThump(state.glowSettings.hapticControls) }
+        )
+
         // Spotify library, laid out like the original iTunes
-        AnimatedVisibility(
-            visible = state.showLibrary,
-            enter = slideInVertically(spring(0.90f, 300f)) { it / 5 } + fadeIn(tween(220)) + scaleIn(spring(0.90f, 300f), initialScale = 0.94f),
-            exit = slideOutVertically(tween(240)) { it / 6 } + fadeOut(tween(200)),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            LibraryView(state, controller, isUnfolded, onClose = controller::closeLibrary)
-        }
+        SpillReveal(state.showLibrary) { LibraryView(state, controller, isUnfolded, onClose = controller::closeLibrary) }
 
         // Settings: the whole cover screen, or a panel over the dimmed big screen
         AnimatedVisibility(visible = state.showSettingsSheet && isUnfolded, enter = fadeIn(tween(260)), exit = fadeOut(tween(220))) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable(remember { MutableInteractionSource() }, null) { controller.closeSettings() })
         }
-        val widePanel = LocalConfiguration.current.screenWidthDp >= 800
+        val widePanel = LocalConfiguration.current.screenWidthDp >= 800 && foldInfo.turn == 0
         AnimatedVisibility(
             visible = state.showSettingsSheet,
             enter = slideInVertically(spring(0.88f, 320f)) { it / 4 } + fadeIn(tween(200)),
@@ -333,11 +397,14 @@ private fun AuraFoldRoot(activity: MainActivity) {
         }
 
         // True Full-Screen AGSL Edge Lighting — UNFOLDED ONLY (0% edge lighting on closed cover screen!)
+        // Standing like a laptop, they stay around the upper half; the lower one is something to touch.
         val systemEdgeActive = state.overlayServiceRunning && state.canDrawOverlays && state.glowSettings.showAcrossAllApps
-        if (isUnfolded && state.glowSettings.isEnabled && !systemEdgeActive) {
+        val laptop = foldInfo.posture == FoldPosture.FLEX_TABLETOP
+        if (isUnfolded && state.glowSettings.isEnabled && (laptop || !systemEdgeActive)) {
             InAppEdgeLightOverlay(
                 state = controller.edgeLightState,
-                wakeTrigger = Triple(state.glowSettings, state.isPlaying, state.activeGlowColors)
+                wakeTrigger = listOf(state.glowSettings, state.isPlaying, state.activeGlowColors, state.showShelf, foldInfo.isFlex),
+                modifier = if (laptop) Modifier.upperHalf(foldInfo.hingeStartPx) else Modifier
             )
         }
       }
@@ -354,4 +421,11 @@ private fun AuraFoldRoot(activity: MainActivity) {
             }
         }
     }
+}
+
+/** Passes on the player with its clock running, so only what shows the time follows it. */
+@Composable
+private fun Live(controller: AuraController, content: @Composable (AuraUiState) -> Unit) {
+    val state by controller.uiState.collectAsState()
+    content(state)
 }

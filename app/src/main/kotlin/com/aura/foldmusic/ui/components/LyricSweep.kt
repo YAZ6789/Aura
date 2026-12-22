@@ -100,7 +100,8 @@ fun LyricSweep(
                             drawText(
                                 text,
                                 if (rtl) Brush.horizontalGradient(listOf(Color.Transparent, sung), x - soft, x + soft)
-                                else Brush.horizontalGradient(listOf(sung, Color.Transparent), x - soft, x + soft)
+                                else Brush.horizontalGradient(listOf(sung, Color.Transparent), x - soft, x + soft),
+                                alpha = 1f // otherwise it keeps the faint waiting color's
                             )
                         }
                     }

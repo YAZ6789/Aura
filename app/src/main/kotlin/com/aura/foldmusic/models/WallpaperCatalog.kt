@@ -16,7 +16,6 @@ data class CuratedWallpaper(
     val title: String,
     val category: WallpaperCategory,
     val photoId: String,
-    val isLightTheme: Boolean = false
 ) {
     val imageUrl: String
         get() = "https://images.unsplash.com/$photoId?auto=format&fit=crop&w=2400&q=85"
@@ -40,18 +39,18 @@ object WallpaperCatalog {
         CuratedWallpaper("dark_canyon", "Green Highlands", WallpaperCategory.NATURE, "photo-1470071459604-3b5ec3a7fe05"),
 
         // White & Minimal Light (12)
-        CuratedWallpaper("light_snow", "Snowy Lake", WallpaperCategory.LIGHT, "photo-1491002052546-bf38f186af56", true),
-        CuratedWallpaper("light_glacier", "Winter Cabin", WallpaperCategory.LIGHT, "photo-1517299321609-52687d1bc55a", true),
-        CuratedWallpaper("light_dune", "Foggy Treetops", WallpaperCategory.LIGHT, "photo-1509316975850-ff9c5deb0cd9", true),
-        CuratedWallpaper("light_marble", "Violet Fade", WallpaperCategory.ABSTRACT, "photo-1557682250-33bd709cbe85", true),
-        CuratedWallpaper("light_clouds", "Above the Clouds", WallpaperCategory.LIGHT, "photo-1513002749550-c59d786b8e6c", true),
-        CuratedWallpaper("light_arch", "Looking Up", WallpaperCategory.ARCHITECTURE, "photo-1486406146926-c627a92ad1ab", true),
-        CuratedWallpaper("light_minimal", "Hot Air Balloons", WallpaperCategory.LIGHT, "photo-1507608616759-54f48f0af0ee", true),
-        CuratedWallpaper("light_peaks", "Quiet Summit", WallpaperCategory.DARK, "photo-1483728642387-6c3bdd6c93e5", true),
-        CuratedWallpaper("light_waves", "White Folds", WallpaperCategory.LIGHT, "photo-1558591710-4b4a1ae0f04d", true),
-        CuratedWallpaper("light_stairs", "Reading Lamp", WallpaperCategory.LIGHT, "photo-1494438639946-1ebd1d20bf85", true),
-        CuratedWallpaper("light_feather", "Blue Clouds", WallpaperCategory.LIGHT, "photo-1517483000871-1dbf64a6e1c6", true),
-        CuratedWallpaper("light_pastel", "Rainbow Fade", WallpaperCategory.LIGHT, "photo-1579546929518-9e396f3cc809", true),
+        CuratedWallpaper("light_snow", "Snowy Lake", WallpaperCategory.LIGHT, "photo-1491002052546-bf38f186af56"),
+        CuratedWallpaper("light_glacier", "Winter Cabin", WallpaperCategory.LIGHT, "photo-1517299321609-52687d1bc55a"),
+        CuratedWallpaper("light_dune", "Foggy Treetops", WallpaperCategory.LIGHT, "photo-1509316975850-ff9c5deb0cd9"),
+        CuratedWallpaper("light_marble", "Violet Fade", WallpaperCategory.ABSTRACT, "photo-1557682250-33bd709cbe85"),
+        CuratedWallpaper("light_clouds", "Above the Clouds", WallpaperCategory.LIGHT, "photo-1513002749550-c59d786b8e6c"),
+        CuratedWallpaper("light_arch", "Looking Up", WallpaperCategory.ARCHITECTURE, "photo-1486406146926-c627a92ad1ab"),
+        CuratedWallpaper("light_minimal", "Hot Air Balloons", WallpaperCategory.LIGHT, "photo-1507608616759-54f48f0af0ee"),
+        CuratedWallpaper("light_peaks", "Quiet Summit", WallpaperCategory.DARK, "photo-1483728642387-6c3bdd6c93e5"),
+        CuratedWallpaper("light_waves", "White Folds", WallpaperCategory.LIGHT, "photo-1558591710-4b4a1ae0f04d"),
+        CuratedWallpaper("light_stairs", "Reading Lamp", WallpaperCategory.LIGHT, "photo-1494438639946-1ebd1d20bf85"),
+        CuratedWallpaper("light_feather", "Blue Clouds", WallpaperCategory.LIGHT, "photo-1517483000871-1dbf64a6e1c6"),
+        CuratedWallpaper("light_pastel", "Rainbow Fade", WallpaperCategory.LIGHT, "photo-1579546929518-9e396f3cc809"),
 
         // Cosmic & Space (8)
         CuratedWallpaper("cosmic_aurora", "Northern Lights", WallpaperCategory.COSMIC, "photo-1531366936337-7c912a4589a7"),

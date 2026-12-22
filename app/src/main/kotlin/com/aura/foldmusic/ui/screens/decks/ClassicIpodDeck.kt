@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -181,8 +182,12 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
     }
 
     // Lists of iPods preview live on the body as you scroll, and are kept when you press the centre
+    // Models differ in where the wheel sits, so another one only appears once the finger is off it
+    var turning by remember { mutableStateOf(false) }
+    var tried by remember { mutableIntStateOf(0) }
+    if (page.screen == IpodScreen.MODELS && !turning) SideEffect { tried = page.index }
     val skin = when (page.screen) {
-        IpodScreen.MODELS -> IpodEra.entries[page.index].let { e -> if (e == savedSkin.era) savedSkin else e.skins.first() }
+        IpodScreen.MODELS -> IpodEra.entries[(if (turning) tried else page.index).coerceIn(IpodEra.entries.indices)].let { e -> if (e == savedSkin.era) savedSkin else e.skins.first() }
         IpodScreen.FINISHES -> savedSkin.era.skins[page.index.coerceIn(savedSkin.era.skins.indices)]
         else -> savedSkin
     }
@@ -215,7 +220,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
                 add(go("Lyrics", IpodScreen.LYRICS, index = state.activeLyricIndex ?: 0))
                 add(go("Extras", IpodScreen.EXTRAS))
                 add(go("Settings", IpodScreen.SETTINGS))
-                if (library.isLoggedIn) add(MenuItem(LcdRow("Shuffle Songs", arrow = false)) { controller.spotify.play(SpotifyLibrary.LIKED, shuffle = true); nowPlaying() })
+                if (library.isLoggedIn) add(MenuItem(LcdRow("Shuffle Songs", arrow = false)) { controller.playFromLibrary(SpotifyLibrary.LIKED, shuffle = true); nowPlaying() })
                 add(MenuItem(LcdRow("Now Playing")) { open(IpodScreen.NOW_PLAYING, "Now Playing") })
             }
             IpodScreen.MUSIC -> buildList {
@@ -235,7 +240,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
             IpodScreen.ALBUMS -> collections(library.albums, true)
             IpodScreen.ARTISTS -> collections(library.artists, false)
             IpodScreen.SONGS -> if (p.collection.isArtist) collections(library.artistAlbums[p.collection?.uri].orEmpty(), true) else library.tracks[p.collection?.uri].orEmpty().map { t ->
-                MenuItem(LcdRow(t.title, t.artist, arrow = false)) { controller.spotify.play(p.collection!!.uri, t.uri); nowPlaying() }
+                MenuItem(LcdRow(t.title, t.artist, arrow = false)) { controller.playFromLibrary(p.collection!!.uri, t.uri); nowPlaying() }
             }
             IpodScreen.UP_NEXT -> upcoming.map { t -> MenuItem(LcdRow(t.title, t.artist, arrow = false)) { controller.selectTrack(t.id); nowPlaying() } }
             IpodScreen.EXTRAS -> listOf(go("Clock", IpodScreen.CLOCK), go("Brick", IpodScreen.BRICK))
@@ -327,8 +332,8 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
             IpodScreen.COVER_FLOW -> if (index == page.index) covers.getOrNull(index)?.open?.invoke() else page.index = index
             IpodScreen.BRICK -> game.serve()
             IpodScreen.CLOCK -> Unit
-            IpodScreen.SONGS -> if (rows.isNullOrEmpty()) { page.collection?.let { controller.spotify.play(it.uri) }; nowPlaying() }
-            else rows?.getOrNull(index)?.let { page.index = index; it.run() }
+            IpodScreen.SONGS -> if (rows.isNullOrEmpty()) { page.collection?.let { controller.playFromLibrary(it.uri) }; nowPlaying() }
+            else rows.getOrNull(index)?.let { page.index = index; it.run() }
             else -> rows?.getOrNull(index)?.let { page.index = index; it.run() }
         }
     }
@@ -450,8 +455,8 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
             diameter = d,
             onPress = { controller.haptics.mechanicalClick(haptics, view); clicker?.press() },
             onRelease = { controller.haptics.buttonReleaseTick(haptics, view) },
-            onTurn = { step, speed -> controller.haptics.clickWheelTick(haptics, view, speed); clicker?.tick(); turn(step, speed) },
-            onTurnEnd = { turnEnded() },
+            onTurn = { step, speed -> turning = true; controller.haptics.clickWheelTick(haptics, view, speed); clicker?.tick(); turn(step, speed) },
+            onTurnEnd = { turning = false; turnEnded() },
             onKey = { press(it) },
             onHold = { hold(it) },
             onHoldEnd = { wind?.cancel(); wind = null; turnEnded() }
@@ -483,19 +488,19 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
 
         if (w > h * 1.05f) {
             // Phone held sideways: screen beside the wheel
-            val lcdW = min(w * 0.52f, (h - top - bottom) * 1.30f)
+            val lcdW = min(w * 0.52f, (h - top - bottom) / skin.era.screenRatio)
             Row(
                 Modifier.fillMaxSize().padding(top = top, bottom = bottom),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                lcd(Modifier.width(lcdW).height(lcdW * 0.76f))
+                lcd(Modifier.width(lcdW).height(lcdW * skin.era.screenRatio))
                 wheel(min(w * 0.36f, h - top - bottom))
             }
         } else {
             val hasRow = skin.era.controls == IpodControls.BUTTON_ROW
             val gap = w * 0.055f
-            val lcdH = w * skin.era.screenWidth * 0.76f
+            val lcdH = w * skin.era.screenWidth * skin.era.screenRatio
             val need = lcdH + w * skin.era.wheelWidth + gap + if (hasRow) w * 0.125f + gap * 0.7f else 0.dp
             val fit = ((h - top - bottom) / need).coerceAtMost(1f)
             Column(Modifier.fillMaxSize().padding(top = top, bottom = bottom), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -572,7 +577,7 @@ private fun Modifier.ipodShine(skin: IpodSkin, tilt: State<Offset>): Modifier = 
     }
 }
 
-/** The screen window plus a 320-pixel-wide canvas inside it. */
+/** The screen window plus the canvas inside it, as many units wide as the model's own screen had pixels. */
 @Composable
 private fun IpodLcd(skin: IpodSkin, modifier: Modifier, lit: Boolean, asleep: Boolean, content: @Composable () -> Unit) {
     val dim by animateFloatAsState(if (asleep) 1f else if (lit) 0f else 0.62f, tween(if (lit && !asleep) 180 else 700), label = "backlight")
@@ -598,7 +603,7 @@ private fun IpodLcd(skin: IpodSkin, modifier: Modifier, lit: Boolean, asleep: Bo
                 .padding(frame)
         ) {
             BoxWithConstraints(Modifier.fillMaxSize().clip(RoundedCornerShape(radius * 0.35f))) {
-                CompositionLocalProvider(LocalDensity provides Density(constraints.maxWidth / 320f, 1f), LocalLcdPixels provides !color) {
+                CompositionLocalProvider(LocalDensity provides Density(constraints.maxWidth / skin.era.canvas, 1f)) {
                     Box(Modifier.fillMaxSize()) { content() }
                 }
                 // Without its light a one-colour screen is still readable; a colour one goes nearly black

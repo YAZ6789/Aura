@@ -1,5 +1,7 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -30,7 +32,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -58,6 +59,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
@@ -72,10 +74,31 @@ import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import com.aura.foldmusic.models.CoverDeckStyle
 import com.aura.foldmusic.models.formatPlaybackTime
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
-import kotlinx.coroutines.delay
+import com.aura.foldmusic.models.SettingsCategory
+import com.aura.foldmusic.services.LibraryTrack
+import com.aura.foldmusic.ui.components.AuraImageCache
+import com.aura.foldmusic.ui.components.artSpot
+import com.aura.foldmusic.ui.screens.ShelfMotion
+import com.aura.foldmusic.ui.screens.Sleeve
+import com.aura.foldmusic.ui.screens.sleeves
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.zIndex
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -134,7 +157,7 @@ enum class RecordStyle(val id: String, val title: String) {
  */
 internal object ArmGeometry {
     const val HEIGHT = 0.97f
-    val spindle = Offset(0.45f, 0.50f)
+    val spindle = Offset(0.50f, 0.487f)
     val pivot = Offset(0.885f, 0.13f)
     const val PLATTER = 0.412f
     const val VINYL = 0.393f
@@ -169,17 +192,23 @@ internal object ArmGeometry {
     }
 }
 
-/** The closed Fold 8 as a turntable that fills the whole cover screen. */
+/** The closed Fold 8 as a turntable that fills the whole cover screen, or the lower half of a phone standing [onTable] like a laptop. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun VinylTurntableDeck(state: AuraUiState, controller: AuraController) {
+fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: Boolean = false) {
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
     val haptics = state.glowSettings.hapticControls
     val design = TurntableDesign.byId(state.glowSettings.turntableDesignId)
     val record = RecordStyle.byId(state.glowSettings.recordStyleId)
     val glow = state.activeGlowColors.firstOrNull()?.composeColor ?: design.accent
     val palette = state.albumPalette.map { it.composeColor }
-    val art = remember(state.currentArtwork) { state.currentArtwork?.takeIf { !it.isRecycled }?.asImageBitmap() }
+    val swap = remember(Unit) { RecordSwap(scope) }
+    val face = if (swap.visitor != null) swap.art else state.currentArtwork
+    val context = LocalContext.current
+    LaunchedEffect(swap.visitor) { swap.visitor?.takeIf { swap.art == null }?.artworkUrl?.let { url -> AuraImageCache.load(context, url)?.let { swap.art = it } } }
+    val art = remember(face) { face?.takeIf { !it.isRecycled }?.asImageBitmap() }
+    val onPlatter = swap.place == RecordPlace.PLATTER
 
     val progress = (state.currentTime / max(1.0, state.duration)).toFloat().coerceIn(0f, 1f)
     val spin = remember { mutableFloatStateOf(0f) }
@@ -187,7 +216,7 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController) {
     var draggedArm by remember { mutableStateOf<Float?>(null) }
 
     val playing by rememberUpdatedState(state.isPlaying && state.hasActiveTrack)
-    val held by rememberUpdatedState(scratching)
+    val held by rememberUpdatedState(scratching || !onPlatter)
     LaunchedEffect(Unit) {
         var last = 0L
         var speed = 0f
@@ -202,21 +231,46 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController) {
     }
 
     val settledArm by animateFloatAsState(
-        if (playing) ArmGeometry.angleForProgress(progress) else ArmGeometry.REST,
-        spring(dampingRatio = 0.9f, stiffness = 60f), label = "arm"
+        if (playing && onPlatter) ArmGeometry.angleForProgress(progress) else ArmGeometry.REST,
+        // Lowered with care, but quickly out of the way when the record is taken off
+        spring(dampingRatio = if (onPlatter) 0.9f else 1f, stiffness = if (onPlatter) 60f else 420f), label = "arm"
     )
     val arm = draggedArm ?: settledArm
 
-    var notice by remember { mutableStateOf<String?>(null) }
-    var noticeTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(noticeTick) { if (noticeTick > 0) { delay(1600); notice = null } }
+    // ---- Changing the record ----
+    val library by controller.spotify.state.collectAsState()
+    val playlists = state.glowSettings.shelfShowsPlaylists
+    val covers = remember(state.currentTrack, state.currentArtwork, library.playlists, library.albums, library.isLoggedIn, playlists) { sleeves(state, library, playlists) }
+    val motion = remember(playlists) { ShelfMotion() }
+    motion.count = covers.size
+    var turned by remember { mutableStateOf<Sleeve?>(null) }
+    var facing by remember { mutableStateOf(false) }
+
+    fun putBack() = swap.land { controller.haptics.needleDrop(haptics, view) }
+    fun tuck() {
+        controller.spotify.refreshIfOld()
+        motion.glide(scope, 0)
+        swap.tuck { controller.haptics.buttonReleaseTick(haptics, view) }
+    }
+    fun take(s: Sleeve) = if (s.isNow) swap.pull(null) else swap.pull(s, s.art ?: AuraImageCache.peek(s.artworkUrl))
+    fun play(s: Sleeve, track: LibraryTrack? = null) {
+        facing = false
+        if (!s.isNow) controller.playFromLibrary(s.key, track?.uri)
+        putBack()
+    }
+    BackHandler(enabled = swap.open) { if (facing) facing = false else { if (swap.place == RecordPlace.SLEEVE) swap.pull(null); putBack() } }
 
     val stage: @Composable (Dp) -> Unit = { w ->
         Box(
             Modifier
                 .size(w, w * ArmGeometry.HEIGHT)
+                .onGloballyPositioned { swap.stage = it }
                 .turntableGestures(
                     arm = arm,
+                    loaded = onPlatter,
+                    onLift = { controller.haptics.settingsLongPress(haptics, view); swap.lift() },
+                    onCarry = swap::carry,
+                    onPutDown = { near -> if (near) putBack() else tuck() },
                     tick = { controller.haptics.vinylScratchTick(haptics, view) },
                     onArm = { draggedArm = it },
                     onArmDropped = { angle ->
@@ -229,8 +283,10 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController) {
                         } else if (controller.uiState.value.isPlaying) controller.togglePlayPause()
                     },
                     onTap = {
+                        if (!onPlatter) putBack() else {
                         controller.haptics.needleDrop(haptics, view)
                         if (state.hasActiveTrack) controller.togglePlayPause() else controller.connectSpotify()
+                        }
                     },
                     onScratch = { deg ->
                         if (!scratching) { scratching = true; controller.beginScrubbing() }
@@ -246,8 +302,15 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController) {
                 )
         ) {
             Platter(design, w, spin::floatValue)
-            Record(design, record, art, palette, w, spin::floatValue)
-            Box(Modifier.fillMaxSize().drawBehind { drawArm(design, arm, playing, draggedArm != null) })
+            Box(Modifier.fillMaxSize().zIndex(if (!onPlatter && arm < ArmGeometry.REST + 4f) 1f else 0f).graphicsLayer {
+                translationX = swap.shift.x
+                translationY = swap.shift.y
+                scaleX = swap.scale
+                scaleY = swap.scale
+                transformOrigin = TransformOrigin(ArmGeometry.spindle.x, ArmGeometry.spindle.y / ArmGeometry.HEIGHT)
+                alpha = if (swap.place == RecordPlace.SLEEVE) 0f else 1f
+            }) { Record(design, record, art, palette, w, spin::floatValue) }
+            Box(Modifier.fillMaxSize().drawBehind { drawArm(design, arm, playing && onPlatter, draggedArm != null || !onPlatter) })
         }
     }
 
@@ -263,8 +326,8 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController) {
             ) {
                 PanelText(state.currentTrack?.title ?: "Drop the needle to start", design.ink, 21f, FontWeight.Bold)
                 PanelText(
-                    notice ?: state.currentTrack?.artist ?: if (state.isNotificationAccessEnabled) "Play a song in any music app" else "Connect your music first",
-                    if (notice != null) design.ink else design.inkSoft, 15f, FontWeight.Medium
+                    state.currentTrack?.artist ?: if (state.isNotificationAccessEnabled) "Play a song in any music app" else "Connect your music first",
+                    design.inkSoft, 15f, FontWeight.Medium
                 )
             }
             if (!state.hasActiveTrack) {
@@ -277,7 +340,7 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController) {
                 )
             } else {
                 val line = state.activeLyricIndex?.let { state.currentLyrics.getOrNull(it)?.text }.orEmpty()
-                if (state.currentLyrics.isNotEmpty()) Box(Modifier.height(22.dp), contentAlignment = Alignment.Center) {
+                if (state.currentLyrics.isNotEmpty() && !onTable) Box(Modifier.height(22.dp), contentAlignment = Alignment.Center) {
                     PanelText(line, design.ink, 16f, FontWeight.SemiBold)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -290,24 +353,37 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController) {
                     PanelText("-" + formatPlaybackTime(max(0.0, state.duration - state.currentTime)), design.inkSoft, 12f, FontWeight.Medium)
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                fun click(action: () -> Unit): () -> Unit = { controller.haptics.mechanicalClick(haptics, view); action() }
-                HardwareButton(design, 46.dp, "Change turntable", click {
-                    val next = TurntableDesign.entries[(design.ordinal + 1) % TurntableDesign.entries.size]
-                    controller.updateGlowSettings { it.copy(turntableDesignId = next.id) }
-                    notice = next.title; noticeTick++
-                }) { drawDeckGlyph(design.ink) }
-                HardwareButton(design, 50.dp, "Previous", click { controller.previousTrack() }) { drawTransport(design.ink, -1) }
-                HardwareButton(design, 62.dp, "Play or pause", click { if (state.hasActiveTrack) controller.togglePlayPause() else controller.connectSpotify() }, lit = playing) {
-                    drawTransport(design.ink, if (playing) 2 else 0)
-                }
-                HardwareButton(design, 50.dp, "Next", click { controller.nextTrack() }) { drawTransport(design.ink, 1) }
-                HardwareButton(design, 46.dp, "Change record", click {
-                    val next = RecordStyle.entries[(record.ordinal + 1) % RecordStyle.entries.size]
-                    controller.updateGlowSettings { it.copy(recordStyleId = next.id) }
-                    notice = next.title; noticeTick++
-                }) { drawRecordGlyph(design.ink) }
-            }
+            fun click(action: () -> Unit): () -> Unit = { controller.haptics.mechanicalClick(haptics, view); action() }
+            RecordButtons(
+                RecordControls.byId(state.glowSettings.recordControlsId), design, playing, glow, state.volume,
+                onBack = click { controller.previousTrack() },
+                onStartStop = click { if (state.hasActiveTrack) controller.togglePlayPause() else controller.connectSpotify() },
+                onNext = click { controller.nextTrack() },
+                onVolume = controller::updateVolume,
+                onDetent = { controller.haptics.faderDetent(haptics, view) }
+            )
+            ChangeRecord(design, art, glow, click { tuck() })
+        }
+    }
+
+    // The sleeves take the place of the buttons while they are out
+    val lower: @Composable (Modifier, Dp) -> Unit = { modifier, stageW ->
+        AnimatedContent(
+            swap.open, modifier,
+            transitionSpec = { (fadeIn(tween(240)) + slideInVertically(spring(0.86f, 320f)) { it / 4 }) togetherWith fadeOut(tween(140)) using null }, label = "lower"
+        ) { open ->
+            if (!open) panel(Modifier.fillMaxSize())
+            else RecordCrate(
+                design, covers, library, playlists, swap, motion, stageW, Modifier.fillMaxSize(),
+                onTab = { p -> if (p != playlists) { controller.haptics.faderDetent(haptics, view); controller.updateGlowSettings { it.copy(shelfShowsPlaylists = p) } } },
+                onTick = { speed -> controller.haptics.clickWheelTick(haptics, view, speed) },
+                onPull = { controller.haptics.deckSwitchThump(haptics, view); take(it) },
+                onRelease = { if (swap.isOver((swap.stage?.size?.width ?: 0).toFloat())) play(it) else swap.tuck() },
+                onTap = { take(it); play(it) },
+                onTurn = { controller.haptics.mechanicalClick(haptics, view); controller.spotify.loadTracks(it.key); turned = it; facing = true },
+                onConnect = { controller.openSettings(SettingsCategory.MUSIC) },
+                onClose = { if (swap.place == RecordPlace.SLEEVE) swap.pull(null); putBack() }
+            )
         }
     }
 
@@ -318,17 +394,36 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController) {
         val h = maxHeight
         val top = (cutout * 0.55f).coerceAtLeast(12.dp)
         val sideways = w > h * 1.05f
-        val stageW = if (sideways) min(w * 0.58f, (h - top) / ArmGeometry.HEIGHT) else min(w, (h - top - 230.dp) / ArmGeometry.HEIGHT)
-        Plinth(design, if (sideways) h else top + stageW * ArmGeometry.HEIGHT, glow.takeIf { playing })
+        val stageW = if (sideways) min(w * 0.58f, (h - top) / ArmGeometry.HEIGHT) else min(w, (h - top - 244.dp) / ArmGeometry.HEIGHT)
+        val stageH = stageW * ArmGeometry.HEIGHT
+        Plinth(design, if (sideways) stageW else w, if (sideways) (h + stageH) / 2 else top + stageH, sideways, glow.takeIf { playing })
         if (sideways) {
-            Row(Modifier.fillMaxSize().padding(top = top), verticalAlignment = Alignment.CenterVertically) {
+            val edge = if (onTable) 28.dp else 54.dp
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 stage(stageW)
-                panel(Modifier.weight(1f).padding(start = 12.dp, end = 24.dp, bottom = 54.dp, top = 24.dp).fillMaxSize())
+                lower(Modifier.weight(1f).padding(start = 32.dp, end = 28.dp, bottom = edge, top = edge).fillMaxSize(), stageW)
             }
         } else {
             Column(Modifier.fillMaxSize().padding(top = top), horizontalAlignment = Alignment.CenterHorizontally) {
                 stage(stageW)
-                panel(Modifier.weight(1f).fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 40.dp))
+                lower(Modifier.weight(1f).fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = 24.dp), stageW)
+            }
+        }
+        turned?.let { s ->
+            val dim by animateFloatAsState(if (facing) 0.55f else 0f, tween(300), label = "dim")
+            Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = dim) }.clickable(remember { MutableInteractionSource() }, null, enabled = facing) { facing = false })
+            val side = min(w - 32.dp, h - top - 40.dp)
+            // The front sleeve, seen from the middle of the deck
+            val at = with(density) {
+                val left = if (sideways) 0f else ((w - stageW) / 2).toPx()
+                val up = if (sideways) ((h - stageH) / 2).toPx() else top.toPx()
+                (swap.sleeve ?: Offset.Zero) + Offset(left, up) + ArmGeometry.spindle * stageW.toPx() - Offset(w.toPx() / 2, h.toPx() / 2)
+            }
+            key(s.key) {
+                SleeveBack(
+                    s, library, facing, at, swap.sleeveScale / 0.95f * (stageW * ArmGeometry.VINYL * 2 / side), side, Modifier.align(Alignment.Center),
+                    onPlay = { song -> controller.haptics.mechanicalClick(haptics, view); take(s); play(s, song) }, onGone = { turned = null }
+                )
             }
         }
     }
@@ -349,6 +444,10 @@ private fun PanelText(text: String, color: Color, size: Float, weight: FontWeigh
 @Composable
 private fun Modifier.turntableGestures(
     arm: Float,
+    loaded: Boolean,
+    onLift: () -> Unit,
+    onCarry: (Offset) -> Unit,
+    onPutDown: (Boolean) -> Unit,
     tick: () -> Unit,
     onArm: (Float) -> Unit,
     onArmDropped: (Float) -> Unit,
@@ -357,6 +456,10 @@ private fun Modifier.turntableGestures(
     onScratchEnd: () -> Unit
 ): Modifier {
     val armNow by rememberUpdatedState(arm)
+    val loadedNow by rememberUpdatedState(loaded)
+    val lift by rememberUpdatedState(onLift)
+    val carry by rememberUpdatedState(onCarry)
+    val putDown by rememberUpdatedState(onPutDown)
     val tickNow by rememberUpdatedState(tick)
     val armTo by rememberUpdatedState(onArm)
     val dropped by rememberUpdatedState(onArmDropped)
@@ -369,7 +472,7 @@ private fun Modifier.turntableGestures(
             val w = size.width.toFloat()
             val start = first.position / w
             val tip = ArmGeometry.needle(armNow)
-            val onArmTube = distanceToSegment(start, ArmGeometry.pivot, tip) < 0.075f || (start - tip).getDistance() < 0.10f
+            val onArmTube = loadedNow && distanceToSegment(start, ArmGeometry.pivot, tip) < 0.075f || (start - tip).getDistance() < 0.10f
             val onRecord = (start - ArmGeometry.spindle).getDistance() < ArmGeometry.PLATTER
             if (!onArmTube && !onRecord) return@awaitEachGesture
 
@@ -379,15 +482,23 @@ private fun Modifier.turntableGestures(
             var angle = armNow
             var moved = false
             var sinceTick = 0f
+            var inHand = false
+            val holdable = loadedNow && !onArmTube
+            var waited = first.uptimeMillis
             while (true) {
-                val change = awaitPointerEvent().changes.firstOrNull { it.id == first.id } ?: break
+                // Holding the record still takes it off the platter
+                val event = if (holdable && !moved && !inHand) withTimeoutOrNull((HOLD_MS - (waited - first.uptimeMillis)).coerceAtLeast(1)) { awaitPointerEvent() } else awaitPointerEvent()
+                if (event == null) { inHand = true; lift(); continue }
+                val change = event.changes.firstOrNull { it.id == first.id } ?: break
+                waited = change.uptimeMillis
                 if (!change.pressed) break
+                if (inHand) { carry(change.positionChange()); change.consume(); continue }
                 val now = angleAround(change.position / w, center)
                 if (!moved && (change.position - first.position).getDistance() > viewConfiguration.touchSlop) {
                     moved = true
                     if (!onArmTube) last = now // the needle stays exactly under the finger; the record starts from rest
                 }
-                if (!moved) continue
+                if (!moved || !loadedNow) continue
                 change.consume()
                 var delta = now - last
                 if (delta > 180) delta -= 360
@@ -404,13 +515,16 @@ private fun Modifier.turntableGestures(
                 }
             }
             when {
+                inHand -> putDown((currentEvent.changes.firstOrNull { it.id == first.id }?.position?.let { (it - first.position).getDistance() } ?: 0f) < w * 0.30f)
                 !moved -> tapped()
                 onArmTube -> dropped(angle)
-                else -> scratchEnd()
+                loadedNow -> scratchEnd()
             }
         }
     }
 }
+
+private const val HOLD_MS = 420L
 
 private fun distanceToSegment(p: Offset, a: Offset, b: Offset): Float {
     val ab = b - a
@@ -423,9 +537,10 @@ private fun distanceToSegment(p: Offset, a: Offset, b: Offset): Float {
 // ---------------------------------------------------------------------------------------------------------------------
 
 @Composable
-private fun Plinth(design: TurntableDesign, stageBottom: Dp, glow: Color?) {
+private fun Plinth(design: TurntableDesign, stageWidth: Dp, stageBottom: Dp, sideways: Boolean, glow: Color?) {
     Box(Modifier.fillMaxSize().drawWithCache {
-        val w = size.width
+        // Everything fitted around the platter is measured by the stage; with the buttons beside it, that is only part of the width
+        val w = stageWidth.toPx()
         val h = size.height
         val base = design.plinth
         val split = stageBottom.toPx()
@@ -438,14 +553,14 @@ private fun Plinth(design: TurntableDesign, stageBottom: Dp, glow: Color?) {
                     drawRect(vertical)
                     drawRect(DeckTexture.blasted, alpha = 0.30f)
                     glow?.let {
-                        drawRect(Brush.radialGradient(listOf(it.copy(alpha = 0.34f), Color.Transparent), Offset(w * 0.45f, split * 0.5f), w * 0.72f))
+                        drawRect(Brush.radialGradient(listOf(it.copy(alpha = 0.34f), Color.Transparent), Offset(w * 0.50f, split * 0.5f), w * 0.72f))
                     }
                 }
                 TurntableDesign.WALNUT -> {
-                    drawImage(wood!!, dstSize = IntSize(w.toInt() + 1, h.toInt() + 1))
+                    drawImage(wood!!, dstSize = IntSize(size.width.toInt() + 1, h.toInt() + 1))
                     // Champagne metal top plate let into the wood
                     val m = w * 0.028f
-                    val plate = Size(w - m * 2, split - m)
+                    val plate = Size(w - m * (if (sideways) 1.2f else 2f), if (sideways) h - m * 2 else split - m)
                     val r = CornerRadius(w * 0.03f)
                     drawRoundRect(Color.Black.copy(alpha = 0.45f), Offset(m, m + w * 0.006f), plate, r)
                     drawRoundRect(Brush.linearGradient(listOf(Color(0xFFE9E3D6), Color(0xFFC9C1B1), Color(0xFFDDD6C8)), Offset(m, m), Offset(w, split)), Offset(m, m), plate, r)
@@ -464,8 +579,14 @@ private fun Plinth(design: TurntableDesign, stageBottom: Dp, glow: Color?) {
                 TurntableDesign.STUDIO -> {
                     drawRect(vertical)
                     drawRect(DeckTexture.blasted, alpha = 0.28f)
-                    drawLine(Color.Black.copy(alpha = 0.13f), Offset(0f, split), Offset(w, split), w * 0.0035f)
-                    drawLine(Color.White, Offset(0f, split + w * 0.0035f), Offset(w, split + w * 0.0035f), w * 0.0035f)
+                    val seam = w * 0.0035f
+                    if (sideways) {
+                        drawLine(Color.Black.copy(alpha = 0.13f), Offset(w, 0f), Offset(w, h), seam)
+                        drawLine(Color.White, Offset(w + seam, 0f), Offset(w + seam, h), seam)
+                    } else {
+                        drawLine(Color.Black.copy(alpha = 0.13f), Offset(0f, split), Offset(w, split), seam)
+                        drawLine(Color.White, Offset(0f, split + seam), Offset(w, split + seam), seam)
+                    }
                     drawCircle(if (glow != null) design.accent else design.accent.copy(alpha = 0.3f), w * 0.011f, Offset(w * 0.065f, split - w * 0.05f))
                 }
                 TurntableDesign.SUITCASE -> {
@@ -473,16 +594,16 @@ private fun Plinth(design: TurntableDesign, stageBottom: Dp, glow: Color?) {
                     drawRect(DeckTexture.blasted, alpha = 1f)
                     // Cream deck board with stitched edge and brass corner studs
                     val m = w * 0.035f
-                    val board = Size(w - m * 2, split - m * 1.2f)
+                    val board = Size(w - m * (if (sideways) 0.6f else 2f), if (sideways) h - m * 2 else split - m * 1.2f)
                     val r = CornerRadius(w * 0.05f)
                     drawRoundRect(Color.Black.copy(alpha = 0.35f), Offset(m, m + w * 0.007f), board, r)
                     drawRoundRect(Brush.verticalGradient(listOf(Color(0xFFF7EBD2), Color(0xFFE6D6B5))), Offset(m, m), board, r)
                     val i = m + w * 0.018f
                     drawRoundRect(
-                        design.plinth.copy(alpha = 0.75f), Offset(i, i), Size(w - i * 2, board.height - w * 0.036f), CornerRadius(w * 0.036f),
+                        design.plinth.copy(alpha = 0.75f), Offset(i, i), Size(board.width - w * 0.036f, board.height - w * 0.036f), CornerRadius(w * 0.036f),
                         Stroke(w * 0.004f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(w * 0.016f, w * 0.011f)))
                     )
-                    for (x in listOf(w * 0.10f, w * 0.90f)) {
+                    if (!sideways) for (x in listOf(w * 0.10f, w * 0.90f)) {
                         val c = Offset(x, split + m * 0.5f)
                         drawCircle(Brush.radialGradient(listOf(Color(0xFFFFE9B5), Color(0xFFB57F2E)), c - Offset(w * 0.005f, w * 0.005f), w * 0.02f), w * 0.013f, c)
                     }
@@ -500,6 +621,7 @@ private fun Platter(design: TurntableDesign, width: Dp, spin: () -> Float) {
         val c = ArmGeometry.spindle * w
         val r = ArmGeometry.PLATTER * w
         val shadow = Brush.radialGradient(0.86f to Color.Black.copy(alpha = 0.60f), 1f to Color.Transparent, center = c + Offset(0f, w * 0.018f), radius = r * 1.10f)
+        val felt = Brush.radialGradient(listOf(Color(0xFF22242A), Color(0xFF131418)), c, r)
         val p = design.platter
         val metal = Brush.sweepGradient(listOf(p.darker(0.35f), p.lighter(0.55f), p.darker(0.25f), p.darker(0.5f), p.lighter(0.40f), p.darker(0.2f), p.darker(0.35f)), c)
         onDrawBehind {
@@ -512,7 +634,13 @@ private fun Platter(design: TurntableDesign, width: Dp, spin: () -> Float) {
                     drawCircle(Color(0xFF26282C), w * 0.0036f, c + Offset(cos(a).toFloat(), sin(a).toFloat()) * (r * 0.978f))
                 }
             }
-            drawCircle(Color(0xFF08090A), ArmGeometry.VINYL * w + w * 0.004f, c)
+            // The mat and the pin, seen while the record is out
+            val mat = ArmGeometry.VINYL * w + w * 0.004f
+            drawCircle(felt, mat, c)
+            for (i in 1..5) drawCircle(Color.White.copy(alpha = 0.045f), mat * (0.22f + i * 0.145f), c, style = Stroke(w * 0.002f))
+            val pin = ArmGeometry.VINYL * w * 0.028f
+            drawCircle(Color.Black.copy(alpha = 0.5f), pin * 1.35f, c + Offset(pin * 0.3f, pin * 0.6f))
+            drawCircle(Color(0xFFC3C8D0), pin, c)
         }
     })
 }
@@ -593,6 +721,7 @@ private fun Record(design: TurntableDesign, style: RecordStyle, art: ImageBitmap
                 }
             ) { if (art != null) Image(art, "Album cover", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         }
+        Box(Modifier.size(if (style == RecordStyle.PICTURE) r * 2 else label * 2).artSpot(CoverDeckStyle.VINYL.name, round = true))
         // Light stays still while the record turns underneath
         Box(Modifier.fillMaxSize().drawWithCache {
             val rad = size.minDimension / 2
@@ -615,7 +744,7 @@ private fun Record(design: TurntableDesign, style: RecordStyle, art: ImageBitmap
     }
 }
 
-private fun DrawScope.drawArm(design: TurntableDesign, angle: Float, playing: Boolean, lifted: Boolean) {
+internal fun DrawScope.drawArm(design: TurntableDesign, angle: Float, playing: Boolean, lifted: Boolean) {
     val w = size.width
     val p = ArmGeometry.pivot * w
     val len = ArmGeometry.ARM * w
@@ -689,58 +818,35 @@ private fun DrawScope.drawArm(design: TurntableDesign, angle: Float, playing: Bo
     }
 }
 
+/** The sleeve of the record that is on, with a record half out of it: takes it off and brings the others. */
 @Composable
-private fun HardwareButton(design: TurntableDesign, size: Dp, label: String, onClick: () -> Unit, lit: Boolean = false, glyph: DrawScope.() -> Unit) {
+private fun ChangeRecord(design: TurntableDesign, art: ImageBitmap?, tint: Color, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
-    val face = when (design) {
-        TurntableDesign.MIDNIGHT -> Color(0xFF2B2E35)
-        TurntableDesign.WALNUT -> Color(0xFF3A2314)
-        TurntableDesign.CLUB -> Color(0xFFD9DCE0)
-        TurntableDesign.STUDIO -> Color(0xFFFBFAF7)
-        TurntableDesign.SUITCASE -> Color(0xFF1F6465)
-    }
-    Box(
+    val out by animateFloatAsState(if (down) 1f else 0f, spring(0.7f, 500f), label = "out")
+    Row(
         Modifier
-            .size(size)
-            .graphicsLayer { val s = if (down) 0.94f else 1f; scaleX = s; scaleY = s }
-            .semantics { contentDescription = label }
+            .height(44.dp)
+            .semantics(mergeDescendants = true) { contentDescription = "Change record" }
             .clickable(source, null, onClick = onClick)
-            .drawBehind {
-                val r = this.size.minDimension / 2
-                drawCircle(Color.Black.copy(alpha = if (down) 0.18f else 0.34f), r, center + Offset(0f, r * if (down) 0.03f else 0.09f))
-                drawCircle(Brush.verticalGradient(listOf(face.lighter(0.22f), face, face.darker(0.14f))), r * 0.97f)
-                drawCircle(Color.White.copy(alpha = 0.24f), r * 0.95f, style = Stroke(r * 0.03f))
-                if (lit) drawCircle(design.accent, r * 0.90f, style = Stroke(r * 0.055f))
-                glyph()
-            }
-    )
-}
-
-/** -1 previous, 0 play, 1 next, 2 pause */
-private fun DrawScope.drawTransport(color: Color, kind: Int) {
-    val s = size.minDimension * 0.19f
-    fun tri(x: Float, dir: Float, scale: Float = 1f) = drawPath(Path().apply {
-        moveTo(x, center.y - s * scale); lineTo(x + dir * s * 1.5f * scale, center.y); lineTo(x, center.y + s * scale); close()
-    }, color)
-    when (kind) {
-        0 -> tri(center.x - s * 0.75f, 1f, 1.2f)
-        2 -> for (x in listOf(-0.95f, 0.30f)) drawRect(color, Offset(center.x + s * x, center.y - s * 1.1f), Size(s * 0.65f, s * 2.2f))
-        1 -> { tri(center.x - s * 0.95f, 1f); drawRect(color, Offset(center.x + s * 0.6f, center.y - s), Size(s * 0.36f, s * 2)) }
-        -1 -> { tri(center.x + s * 0.95f, -1f); drawRect(color, Offset(center.x - s * 0.96f, center.y - s), Size(s * 0.36f, s * 2)) }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(Modifier.size(width = 52.dp, height = 34.dp).drawBehind {
+            val side = size.height
+            val c = Offset(side * (1.02f + 0.12f * out), side / 2)
+            drawCircle(Color(0xFF101114), side * 0.46f, c)
+            for (r in listOf(0.40f, 0.34f, 0.28f)) drawCircle(Color.White.copy(alpha = 0.16f), side * r, c, style = Stroke(0.6.dp.toPx()))
+            drawCircle(Color.White.copy(alpha = 0.38f), side * 0.455f, c, style = Stroke(0.8.dp.toPx()))
+            drawCircle(tint, side * 0.17f, c)
+            drawCircle(Color(0xFF101114), side * 0.03f, c)
+            drawRect(Color.Black.copy(alpha = 0.35f), Offset(1.dp.toPx(), 1.5.dp.toPx()), Size(side, side))
+            if (art != null) {
+                val cut = minOf(art.width, art.height)
+                drawImage(art, IntOffset((art.width - cut) / 2, (art.height - cut) / 2), IntSize(cut, cut), dstSize = IntSize(side.toInt(), side.toInt()), filterQuality = FilterQuality.Medium)
+            } else drawRect(Brush.linearGradient(listOf(tint.lighter(0.1f), tint.darker(0.3f))), size = Size(side, side))
+            drawRect(Color.White.copy(alpha = 0.30f), size = Size(side, side), style = Stroke(0.7.dp.toPx()))
+        })
+        Text("Change record", color = design.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
-}
-
-private fun DrawScope.drawDeckGlyph(color: Color) {
-    val s = size.minDimension
-    val stroke = Stroke(s * 0.045f)
-    drawRoundRect(color, Offset(s * 0.26f, s * 0.29f), Size(s * 0.48f, s * 0.42f), CornerRadius(s * 0.06f), stroke)
-    drawCircle(color, s * 0.125f, Offset(s * 0.44f, s * 0.50f), style = stroke)
-    drawLine(color, Offset(s * 0.655f, s * 0.38f), Offset(s * 0.60f, s * 0.58f), s * 0.045f, StrokeCap.Round)
-}
-
-private fun DrawScope.drawRecordGlyph(color: Color) {
-    val s = size.minDimension
-    drawCircle(color, s * 0.235f, style = Stroke(s * 0.045f))
-    drawCircle(color, s * 0.075f)
 }

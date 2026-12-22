@@ -24,6 +24,7 @@ object AuraAgslShaders {
         uniform float uDirection;
         uniform float uStyle;
         uniform float uEdgeMask;
+        uniform float uFill;
         uniform float4 uColor0;
         uniform float4 uColor1;
         uniform float4 uColor2;
@@ -126,6 +127,25 @@ object AuraAgslShaders {
                 edgeDist = distLeftRight;
             } else if (edgeMask == 3) {
                 edgeDist = distBottom;
+            }
+
+            // Draining: the light leaves the top middle first, runs down both sides and stays along the bottom.
+            float lit = 1.0;
+            if (uFill < 0.999) {
+                if (edgeMask == 2) edgeDist = min(edgeDist, distBottom + uFill * min(res.x, res.y) * 0.5);
+                float dTopE = px.y;
+                float along = (dTopE < distLeftRight) ? abs(p.x) : halfRes.x + px.y;
+                float whole = halfRes.x + res.y;
+                float softW = whole * 0.16;
+                float front = (1.0 - uFill) * (whole + softW * 2.0) - softW;
+                float upper = smoothstep(front - softW, front + softW, along);
+                // The light gathers a little where it is running
+                float moving = uFill * (1.0 - uFill) * 4.0;
+                float gather = (along - front - softW * 0.6) / softW;
+                upper *= 1.0 + 0.7 * moving * exp(-gather * gather);
+                float corner = min(res.x, res.y) * 0.07;
+                float low = smoothstep(-corner, corner, distLeftRight - distBottom) * step(distBottom, dTopE);
+                lit = mix(upper, 1.0, low);
             }
 
             float2 normP = p / halfRes;
@@ -255,7 +275,7 @@ object AuraAgslShaders {
                 float alpha = clamp(barIntensity * 0.92, 0.0, 0.95) * insideMask;
                 float dither = (hash21(px + fract(uTime)) - 0.5) * (1.0 / 255.0);
                 finalRGB = max(finalRGB + dither, 0.0) * insideMask;
-                return half4(half3(finalRGB * alpha), half(alpha));
+                { float a = clamp(alpha * lit, 0.0, 0.96); return half4(half3(finalRGB * a), half(a)); }
             } else if (style == 5) {
                 // 5. NEON DASHES
                 float dashCount = 48.0;
@@ -327,7 +347,7 @@ object AuraAgslShaders {
             float dither = (hash21(px + fract(uTime)) - 0.5) * (1.0 / 255.0);
             finalRGB = max(finalRGB + dither, 0.0) * insideMask;
 
-            return half4(half3(finalRGB * alpha), half(alpha));
+            { float a = clamp(alpha * lit, 0.0, 0.96); return half4(half3(finalRGB * a), half(a)); }
         }
     """.trimIndent()
 }

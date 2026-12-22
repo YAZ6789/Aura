@@ -1,5 +1,6 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import com.aura.foldmusic.services.LiveBeat
 import android.graphics.Typeface
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -85,15 +86,13 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
-import androidx.compose.ui.unit.sp
 import com.aura.foldmusic.models.ColorLab
+import com.aura.foldmusic.models.CoverDeckStyle
 import com.aura.foldmusic.models.RGBColor
 import com.aura.foldmusic.models.formatPlaybackTime
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
+import com.aura.foldmusic.ui.components.artSpot
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -101,6 +100,9 @@ import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.sin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 /** Handwriting for the label; falls back to the normal font for scripts it does not cover. */
 private val Pen = FontFamily(Typeface.create("casual", Typeface.BOLD))
@@ -117,7 +119,7 @@ private class TapeMotion {
 
 /** The closed Fold 8 as a portable tape player: the cassette in its door on top, piano keys below. */
 @Composable
-fun CassetteTapeDeck(state: AuraUiState, controller: AuraController) {
+fun CassetteTapeDeck(state: AuraUiState, controller: AuraController, onTable: Boolean = false) {
     val on = state.glowSettings.hapticControls
     val haptics = controller.haptics
     val design = CassetteDesign.byId(state.glowSettings.cassetteDesignId)
@@ -171,7 +173,7 @@ fun CassetteTapeDeck(state: AuraUiState, controller: AuraController) {
                 motion.right.floatValue = (motion.right.floatValue + step / TapeGeometry.takeUp(p)) % 360f
 
                 val live = s.isPlaying && s.hasActiveTrack && wind == 0
-                val bands = s.spectrumBands
+                val bands = LiveBeat.bands
                 val half = bands.size / 2
                 val low = if (half > 0) bands.subList(0, half).average().toFloat() else 0f
                 val high = if (half > 0) bands.subList(half, bands.size).average().toFloat() else 0f
@@ -179,8 +181,8 @@ fun CassetteTapeDeck(state: AuraUiState, controller: AuraController) {
                     val g = if (live) goal.coerceIn(0f, 1f) else 0f
                     state.floatValue += (g - state.floatValue) * (dt * if (g > state.floatValue) 14f else 5f).coerceAtMost(1f)
                 }
-                follow(motion.levelLeft, s.audioEnergy * 0.55f + s.bassEnergy * 0.35f + low * 0.25f)
-                follow(motion.levelRight, s.audioEnergy * 0.65f + s.bassEnergy * 0.15f + high * 0.40f)
+                follow(motion.levelLeft, LiveBeat.energy * 0.55f + LiveBeat.bass * 0.35f + low * 0.25f)
+                follow(motion.levelRight, LiveBeat.energy * 0.65f + LiveBeat.bass * 0.15f + high * 0.40f)
                 busy = abs(motion.velocity) > 0.01f || motion.levelLeft.floatValue > 0.004f || motion.levelRight.floatValue > 0.004f
             }
         }
@@ -298,7 +300,7 @@ fun CassetteTapeDeck(state: AuraUiState, controller: AuraController) {
         val w = maxWidth
         val h = maxHeight
         val top = (cutout + 4.dp).coerceAtLeast(h * 0.022f)
-        val bottom = 58.dp // clear of the deck-switching swipe strip
+        val bottom = if (onTable) 24.dp else 58.dp // clear of the deck-switching swipe strip
         if (w > h * 1.05f) {
             val doorW = min(w * 0.54f, (h - top - bottom) / 0.665f)
             val doorH = doorW * 0.665f
@@ -816,7 +818,7 @@ private fun LabelWriting(state: AuraUiState, width: Dp, colors: List<Color>, art
         Modifier.offset(width * 0.785f, width * 0.040f).size(width * 0.143f)
             .drawBehind { drawRect(Color.Black.copy(alpha = 0.35f), Offset(0f, size.height * 0.02f)) }
             .background(Color.White).padding(width * 0.004f)
-    ) { Image(art!!, "Album cover", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+    ) { Image(art!!, "Album cover", Modifier.fillMaxSize().artSpot(CoverDeckStyle.CASSETTE.name), contentScale = ContentScale.Crop) }
 
     if (!clear) Row(
         Modifier.offset(width * 0.080f, width * 0.428f).size(width * 0.84f, width * 0.076f),

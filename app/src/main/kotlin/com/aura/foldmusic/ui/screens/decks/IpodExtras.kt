@@ -66,7 +66,8 @@ internal fun LcdCoverFlow(theme: LcdTheme, items: List<FlowItem>, selected: Int,
     val at by animateFloatAsState(selected.toFloat(), spring(dampingRatio = 0.92f, stiffness = 170f), label = "flow")
     val context = LocalContext.current
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF050506), Color(0xFF1B1D21)))).clipToBounds()) {
-        val cover = 128.dp
+        val cover = if (theme.tall) 158.dp else 128.dp
+        val top = if (theme.tall) 40.dp else 16.dp
         val middle = maxWidth / 2 - cover / 2
         val first = (at.toInt() - 4).coerceAtLeast(0)
         val last = (at.toInt() + 5).coerceAtMost(items.lastIndex)
@@ -79,11 +80,11 @@ internal fun LcdCoverFlow(theme: LcdTheme, items: List<FlowItem>, selected: Int,
             val image = remember(item.art) { item.art?.takeIf { !it.isRecycled }?.asImageBitmap() } ?: loaded
             val away = i - at
             val turn = away.coerceIn(-1f, 1f)
-            val x = turn * 78f + (away - turn) * 30f
+            val x = turn * (if (theme.tall) 92f else 78f) + (away - turn) * 30f
             Column(
                 Modifier
                     .zIndex(20f - abs(away))
-                    .offset(x = middle + x.dp, y = 16.dp)
+                    .offset(x = middle + x.dp, y = top)
                     .graphicsLayer {
                         rotationY = -turn * 64f
                         cameraDistance = 7f * density
@@ -118,10 +119,7 @@ internal fun LcdClock(theme: LcdTheme) {
     val face = if (!theme.color) theme.paper.lighter(0.3f) else if (night) Color(0xFF17191D) else Color.White
     val hand = if (!theme.color) theme.ink else if (night) Color.White else Color(0xFF16191E)
     val context = LocalContext.current
-    Row(
-        Modifier.fillMaxSize().background(theme.background).padding(horizontal = 18.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
+    val dial = @Composable {
         Canvas(Modifier.size(136.dp)) {
             val r = size.minDimension / 2
             fun point(turns: Double, length: Float) = center + Offset(sin(turns * 2 * PI).toFloat(), -cos(turns * 2 * PI).toFloat()) * (r * length)
@@ -140,12 +138,20 @@ internal fun LcdClock(theme: LcdTheme) {
             drawLine(red, point(s / 60.0 + 0.5, 0.20f), point(s / 60.0, 0.82f), r * 0.020f)
             drawCircle(red, r * 0.050f)
         }
-        Column(Modifier.weight(1f)) {
-            LcdText(DateFormat.getTimeFormat(context).format(Date(now)), theme.ink, 26)
-            Spacer(Modifier.height(4.dp))
-            LcdText(DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEE"), now).toString(), theme.ink, 15)
-            LcdText(DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), "MMMMd"), now).toString(), theme.inkSoft, 15, weight = FontWeight.Medium)
-        }
+    }
+    val words = @Composable {
+        LcdText(DateFormat.getTimeFormat(context).format(Date(now)), theme.ink, 26)
+        Spacer(Modifier.height(4.dp))
+        LcdText(DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEE"), now).toString(), theme.ink, 15)
+        LcdText(DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), "MMMMd"), now).toString(), theme.inkSoft, 15, weight = FontWeight.Medium)
+    }
+    if (theme.tall) Column(Modifier.fillMaxSize().background(theme.background), Arrangement.spacedBy(16.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+        dial()
+        Column(horizontalAlignment = Alignment.CenterHorizontally) { words() }
+    }
+    else Row(Modifier.fillMaxSize().background(theme.background).padding(horizontal = 18.dp), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
+        dial()
+        Column(Modifier.weight(1f)) { words() }
     }
 }
 

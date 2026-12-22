@@ -104,47 +104,16 @@ enum class StageClockStyle(val title: String) {
 }
 
 @Serializable
-enum class ArtworkCardStyle(val title: String) {
-    FULL_BLEED("Full-Bleed Art"),
-    SPINNING_VINYL("Spinning Vinyl")
-}
-
-@Serializable
 enum class BeatReactivityMode(val title: String) {
     DRUM_KICKS("Drums & Bass Kicks"),
     SMOOTH_BASS("Smooth Bass Flow"),
     FULL_SPECTRUM("Full Frequency")
 }
 
-enum class PlayerDisplayMode {
-    COMPACT,
-    EXPANDED,
-    FULL_SCREEN
-}
-
-enum class NotchIslandStage {
-    HIDDEN,
-    PEEKING,
-    EXPANDED
-}
-
-enum class IslandAccessory {
-    NONE,
-    QUEUE,
-    AUDIO_OUTPUTS,
-    LIGHTS
-}
-
 enum class StageRightPanel(val label: String) {
     LYRICS("Lyrics"),
     QUEUE("Up Next"),
     ARTIST("Artist")
-}
-
-enum class StudioTab(val title: String) {
-    COLORS("Colors & Lights"),
-    WALLPAPERS("Wallpapers"),
-    LYRICS("Lyrics & Stage")
 }
 
 @Serializable
@@ -235,6 +204,16 @@ enum class OpeningAnimation(val title: String) {
     OFF("Off")
 }
 
+/** What lies on the lower half when the phone stands like a laptop. */
+@Serializable
+enum class LaptopPlayer(val title: String) {
+    RECORD("Record player"),
+    TAPE("Tape"),
+    PLAIN("Plain controls");
+
+    val next get() = entries[(ordinal + 1) % entries.size]
+}
+
 /** A set of four colors the user made and saved. */
 @Serializable
 data class ColorMix(val id: String, val name: String, val colors: List<RGBColor>)
@@ -254,13 +233,13 @@ data class GlowSettings(
     val thickness: Double = 0.36,
     val softness: Double = 0.55,
     val speed: Double = 0.65,
-    val cornerRadius: Double = 28.0, // Calibrated for Galaxy Z Fold 8 rounded display corners
     val reverseDirection: Boolean = false,
-    val albumColorVibrancy: Double = 0.0,
     val audioReactive: Boolean = true,
     val beatReactivityMode: BeatReactivityMode = BeatReactivityMode.DRUM_KICKS,
     val kickSensitivity: Double = 0.68,
     val onlyGlowWhilePlaying: Boolean = false, // Defaults to visible so user sees edge glow immediately on Z Fold 8
+    val outsideBottomOnly: Boolean = true,     // Over other apps only the bottom edge glows
+    val shelfShowsPlaylists: Boolean = false,  // The covers you see on opening: albums or playlists
     val showAcrossAllApps: Boolean = false,    // Off by default so edge lights never appear over movies or other apps unless opted in!
 
     // Experience: Stage, Wallpapers & Lyrics
@@ -271,7 +250,6 @@ data class GlowSettings(
     val motionWallpaper: MotionWallpaperPreset = MotionWallpaperPreset.MIDNIGHT_AURORA,
     val customWallpaperUri: String? = null,
     val wallpaperTintWithGlowColors: Boolean = true,
-    val artworkCardStyle: ArtworkCardStyle = ArtworkCardStyle.FULL_BLEED,
     val stageClockStyle: StageClockStyle = StageClockStyle.PILL,
 
     // Battery & Efficiency
@@ -285,7 +263,11 @@ data class GlowSettings(
     val ipodSkinId: String = "classic_silver",
     val turntableDesignId: String = "midnight",
     val recordStyleId: String = "black",
-    val cassetteThemeIndex: Int = 0, // 0=Crystal Cyan, 1=Walkman Cobalt, 2=TE Tangerine, 3=Sakura Neon, 4=Album Sync
+    val recordControlsId: String = "keys",
+    // The widgets keep their own look; empty follows the cover screen
+    val widgetNanoId: String = "",
+    val widgetTapeId: String = "",
+    val widgetTurntableId: String = "",
     val hapticControls: Boolean = true,
     val hapticStrength: HapticStrength = HapticStrength.STRONG,
     val cassetteDesignId: String = "chrome",
@@ -305,6 +287,9 @@ data class GlowSettings(
 
     // Samsung Galaxy Z Fold 8 & Android-Native Ergonomics
     val flexModeEnabled: Boolean = true,
+    val laptopPlayer: LaptopPlayer = LaptopPlayer.RECORD,
+    val flexFlipped: Boolean = false,
+    val stayOpenWhenClosed: Boolean = true,
     val unfoldedCornerRadius: Double = 0.0, // 0dp = 100% flush all the way into all 4 physical Z Fold 8 inner corners!
     val keepScreenOnInStage: Boolean = true,
     val oledBurnInShift: Boolean = true,

@@ -70,9 +70,6 @@ object ColorLab {
     /** The same color, light enough to read as text, icons or a progress bar on a dark surface. */
     fun onDark(color: RGBColor): RGBColor = toLch(color).let { fromLch(it.l.coerceIn(0.74, 0.90), it.c, it.h) }
 
-    /** The same color, dark enough to read on a light surface. */
-    fun onLight(color: RGBColor): RGBColor = toLch(color).let { fromLch(it.l.coerceIn(0.30, 0.52), it.c, it.h) }
-
     /** A very dark tint of the color, for backgrounds behind white text. */
     fun backdrop(color: RGBColor): RGBColor = toLch(color).let { fromLch(0.21, it.c.coerceAtMost(0.05), it.h) }
 

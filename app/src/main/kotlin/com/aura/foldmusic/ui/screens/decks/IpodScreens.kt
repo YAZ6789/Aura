@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -52,46 +53,37 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.constrainHeight
-import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aura.foldmusic.models.CoverDeckStyle
 import com.aura.foldmusic.models.formatPlaybackTime
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.services.BatteryStatus
 import com.aura.foldmusic.ui.components.LyricSweep
+import com.aura.foldmusic.ui.components.artSpot
 import com.aura.foldmusic.ui.components.rememberSmoothTime
-import kotlin.math.roundToInt
 
-// Everything in this file is laid out on a 320-unit-wide screen (a real iPod's 320 x 240 pixels)
-// and scaled up by the deck, so 1.dp here is one iPod pixel on any Fold.
+// Everything in this file is laid out on the real iPod's own screen (320 x 240 pixels, or 240 x 320 on the
+// tall nano) and scaled up by the deck, so 1.dp here is one iPod pixel on any Fold.
 
 internal class LcdTheme(
     val color: Boolean,
@@ -99,7 +91,8 @@ internal class LcdTheme(
     val ink: Color,
     val inkSoft: Color,
     val headerTop: Color,
-    val headerBottom: Color
+    val headerBottom: Color,
+    val tall: Boolean = false
 ) {
     val background: Brush
         get() = if (color) Brush.verticalGradient(listOf(Color.White, paper))
@@ -114,7 +107,7 @@ internal class LcdTheme(
 
     companion object {
         fun of(era: IpodEra) = if (era.colorScreen) {
-            LcdTheme(true, era.lcdPaper.darker(0.05f), Color(0xFF10151C), Color(0xFF5A6573), Color(0xFFF6F8FB), Color(0xFFC5CFDB))
+            LcdTheme(true, era.lcdPaper.darker(0.05f), Color(0xFF10151C), Color(0xFF5A6573), Color(0xFFF6F8FB), Color(0xFFC5CFDB), era.screenRatio > 1f)
         } else {
             LcdTheme(false, era.lcdPaper, Color(0xFF1A2222), Color(0xFF3E4A49), era.lcdPaper.lighter(0.16f), era.lcdPaper.lighter(0.16f))
         }
@@ -129,7 +122,7 @@ internal class LcdRow(
     val arrow: Boolean = true
 )
 
-/** All text on the iPod's screen: smooth on colour models, square pixels on one-colour ones. */
+/** All text on the iPod's screen. */
 @Composable
 internal fun LcdText(
     text: String,
@@ -142,32 +135,6 @@ internal fun LcdText(
     /** Slides long text along instead of cutting it off, as an iPod does with the chosen row. */
     marquee: Boolean = false
 ) {
-    if (LocalLcdPixels.current) {
-        val image = remember { arrayOfNulls<ImageBitmap>(1) }
-        Spacer(
-            modifier
-                .semantics { this.text = AnnotatedString(text) }
-                .layout { measurable, constraints ->
-                    val pixel = (PixelType.PIXEL * density).roundToInt().coerceAtLeast(1)
-                    val height = (size / PixelType.PIXEL * 1.06f).roundToInt()
-                    val room = (constraints.maxWidth / pixel).coerceIn(1, 1200)
-                    val full = align != TextAlign.Start && constraints.hasBoundedWidth && constraints.hasFixedWidth
-                    val width = if (full) room else PixelType.width(text, height).coerceIn(1, room)
-                    val drawn = PixelType.render(text, height, width, maxLines, align)
-                    image[0] = drawn
-                    val w = constraints.constrainWidth(width * pixel)
-                    val h = constraints.constrainHeight(drawn.height * pixel)
-                    val p = measurable.measure(Constraints.fixed(w, h))
-                    layout(w, h) { p.place(0, 0) }
-                }
-                .drawBehind {
-                    val drawn = image[0] ?: return@drawBehind
-                    val pixel = (PixelType.PIXEL * density).roundToInt().coerceAtLeast(1)
-                    drawImage(drawn, dstSize = IntSize(drawn.width * pixel, drawn.height * pixel), colorFilter = ColorFilter.tint(color), filterQuality = FilterQuality.None)
-                }
-        )
-        return
-    }
     Text(
         text = text,
         color = color,
@@ -203,7 +170,7 @@ internal fun LcdHeader(theme: LcdTheme, title: String, state: AuraUiState) {
                 drawRect(c, Offset(size.width * 0.58f, 0f), Size(size.width * 0.3f, size.height))
             }
         }
-        LcdText(title, theme.ink, 15, Modifier.align(Alignment.Center))
+        LcdText(title, theme.ink, 15, Modifier.align(Alignment.Center).padding(horizontal = 40.dp))
         LcdBattery(state.batteryStatus, theme, Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(if (theme.color) Color(0xFF8E9BAA) else theme.ink))
     }
@@ -269,7 +236,7 @@ internal fun LcdList(
                     }
                 }
                 LcdText(row.label, fg, 16, Modifier.weight(1f), marquee = sel)
-                row.detail?.let { LcdText(it, if (sel) fg else theme.inkSoft, 13, Modifier.widthIn(max = 116.dp), weight = FontWeight.Medium) }
+                row.detail?.let { LcdText(it, if (sel) fg else theme.inkSoft, 13, Modifier.widthIn(max = if (theme.tall) 84.dp else 116.dp), weight = FontWeight.Medium) }
                 if (row.checked) {
                     Canvas(Modifier.size(12.dp)) {
                         drawPath(Path().apply {
@@ -286,45 +253,55 @@ internal fun LcdList(
     }
 }
 
-/** Menus: a full-width list on the older iPods; from 2007, half list and half slowly drifting cover. */
+/** Menus: a full-width list on the older iPods; from 2007 shared with a slowly drifting cover, below the list on the tall nano. */
 @Composable
 internal fun LcdMenu(theme: LcdTheme, rows: List<LcdRow>, selected: Int, art: ImageBitmap?, palette: List<Color>, split: Boolean, onTap: (Int) -> Unit) {
-    Row(Modifier.fillMaxSize().background(theme.background)) {
-        LcdList(theme, rows, selected, onTap, Modifier.weight(if (split) 0.54f else 1f))
-        if (split) {
-            val drift = rememberInfiniteTransition(label = "drift")
-            val t by drift.animateFloat(0f, 1f, infiniteRepeatable(tween(14000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "drift")
-            Box(Modifier.weight(0.46f).fillMaxHeight().clipToBounds().background(Color.Black)) {
-                LcdArt(
-                    art, palette, 232.dp, theme,
-                    Modifier.wrapContentSize(Alignment.Center, unbounded = true).graphicsLayer {
-                        val s = 1.02f + t * 0.16f
-                        scaleX = s; scaleY = s
-                        translationX = (t - 0.5f) * 58f * density
-                        translationY = (0.5f - t) * 10f * density
-                    }
-                )
-                Box(Modifier.fillMaxHeight().width(9.dp).background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))))
+    when {
+        !split -> LcdList(theme, rows, selected, onTap, Modifier.background(theme.background))
+        theme.tall -> Column(Modifier.fillMaxSize().background(theme.background)) {
+            LcdList(theme, rows, selected, onTap, Modifier.weight(1f))
+            DriftingCover(art, palette, theme, 262.dp, Modifier.fillMaxWidth().height(118.dp)) {
+                drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.5f), Color.Transparent), 0f, 8.dp.toPx()))
+            }
+        }
+        else -> Row(Modifier.fillMaxSize().background(theme.background)) {
+            LcdList(theme, rows, selected, onTap, Modifier.weight(0.54f))
+            DriftingCover(art, palette, theme, 232.dp, Modifier.weight(0.46f).fillMaxHeight()) {
+                drawRect(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent), 0f, 9.dp.toPx()))
             }
         }
     }
 }
 
 @Composable
-internal fun LcdArt(art: ImageBitmap?, palette: List<Color>, size: Dp, theme: LcdTheme, modifier: Modifier = Modifier) {
+private fun DriftingCover(art: ImageBitmap?, palette: List<Color>, theme: LcdTheme, size: Dp, modifier: Modifier, shade: DrawScope.() -> Unit) {
+    val drift = rememberInfiniteTransition(label = "drift")
+    val t = drift.animateFloat(0f, 1f, infiniteRepeatable(tween(14000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "drift")
+    Box(modifier.clipToBounds().background(Color.Black).drawWithContent { drawContent(); shade() }) {
+        LcdArt(
+            art, palette, size, theme,
+            Modifier.wrapContentSize(Alignment.Center, unbounded = true).graphicsLayer {
+                val s = 1.02f + t.value * 0.16f
+                scaleX = s; scaleY = s
+                val far = (t.value - 0.5f) * 58f * density
+                if (theme.tall) translationY = far else translationX = far
+            }
+        )
+    }
+}
+
+@Composable
+internal fun LcdArt(art: ImageBitmap?, palette: List<Color>, size: Dp, theme: LcdTheme, modifier: Modifier = Modifier, height: Dp = size) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.size(size).background(
+        modifier = modifier.size(size, height).background(
             if (theme.color) Brush.linearGradient(palette.take(3).ifEmpty { listOf(Color.Gray, Color.DarkGray) }.let { if (it.size < 2) it + it else it })
             else Brush.verticalGradient(listOf(theme.paper.darker(0.12f), theme.paper.darker(0.28f)))
         )
     ) {
         if (art != null) {
-            if (theme.color) Image(art, "Album cover", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else {
-                val dots = remember(art, theme) { PixelType.cover(art.asAndroidBitmap(), (size.value / PixelType.PIXEL).roundToInt(), theme.paper.lighter(0.2f).toArgb(), theme.ink.toArgb()) }
-                Image(dots, "Album cover", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None)
-            }
+            val tint = remember(theme) { if (theme.color) null else lcdTint(theme.ink, theme.paper.lighter(0.2f)) }
+            Image(art, "Album cover", Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = tint)
         } else {
             LcdText("♪", if (theme.color) Color.White else theme.ink, 44)
         }
@@ -342,34 +319,66 @@ internal fun LcdNowPlaying(
     volume: Float?
 ) {
     val track = state.currentTrack
-    val time = rememberSmoothTime(state.effectiveLyricTime, state.isPlaying)
-    val lyric = state.activeLyricIndex?.let { state.currentLyrics.getOrNull(it) }?.takeIf { it.text.isNotBlank() }
+    val lyrics = state.currentLyrics
+    val art1 = Modifier.artSpot(CoverDeckStyle.IPOD.name)
+    if (theme.tall) {
+        // The cover fills the width; it makes room for the words when there are any
+        val cover by animateDpAsState(if (lyrics.isEmpty()) 224.dp else 172.dp, tween(420), label = "cover")
+        Column(Modifier.fillMaxSize().background(theme.background), horizontalAlignment = Alignment.CenterHorizontally) {
+            LcdArt(art, palette, 240.dp, theme, art1, cover)
+            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp).padding(top = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                LcdText(track?.title.orEmpty(), theme.ink, 17, align = TextAlign.Center, marquee = true)
+                LcdText(track?.artist.orEmpty(), theme.inkSoft, 14, weight = FontWeight.Medium, align = TextAlign.Center)
+                if (lyrics.isNotEmpty()) SungLines(theme, state, 15, 2, TextAlign.Center, Modifier.weight(1f).padding(top = 4.dp))
+            }
+            Box(Modifier.padding(horizontal = 10.dp)) { LcdBar(theme, state, scrubbing, ratio, volume) }
+            Spacer(Modifier.height(7.dp))
+        }
+        return
+    }
     Column(Modifier.fillMaxSize().background(theme.background).padding(horizontal = 12.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp)
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp)
         ) {
-            LcdArt(art, palette, 112.dp, theme, Modifier.border(1.dp, if (theme.color) Color(0x55000000) else theme.ink))
-            Column(Modifier.weight(1f)) {
-                LcdText(track?.title.orEmpty(), theme.ink, 18, maxLines = 2)
+            LcdArt(art, palette, 142.dp, theme, art1.border(1.dp, if (theme.color) Color(0x55000000) else theme.ink.copy(alpha = 0.7f)))
+            if (lyrics.isEmpty()) Column(Modifier.weight(1f)) {
+                LcdText(track?.title.orEmpty(), theme.ink, 18, maxLines = 3)
                 Spacer(Modifier.height(4.dp))
-                LcdText(track?.artist.orEmpty(), theme.ink, 15, weight = FontWeight.Medium)
-                LcdText(track?.album.orEmpty(), theme.inkSoft, 14, weight = FontWeight.Medium)
-            }
-        }
-        Box(Modifier.fillMaxWidth().height(46.dp), contentAlignment = Alignment.Center) {
-            if (lyric != null) AnimatedContent(
-                lyric,
-                transitionSpec = { (fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 3 }) togetherWith (fadeOut(tween(140)) + slideOutVertically(tween(260)) { -it / 3 }) },
-                contentKey = { it.id }, label = "lyric"
-            ) { line ->
-                if (theme.color) LyricSweep(line, time, Color(0xFF1560C8), Color(0xFF93A2B4), lcdStyle(16, TextAlign.Center), maxLines = 2)
-                else LcdText(line.text, theme.ink, 15, Modifier.fillMaxWidth(), maxLines = 2, align = TextAlign.Center)
+                LcdText(track?.artist.orEmpty(), theme.ink, 15, weight = FontWeight.Medium, maxLines = 2)
+                LcdText(track?.album.orEmpty(), theme.inkSoft, 14, weight = FontWeight.Medium, maxLines = 2)
+            } else Column(Modifier.weight(1f).height(142.dp)) {
+                LcdText(track?.title.orEmpty(), theme.ink, 17, marquee = true)
+                LcdText(track?.artist.orEmpty(), theme.inkSoft, 14, weight = FontWeight.Medium)
+                SungLines(theme, state, 15, 3, TextAlign.Start, Modifier.weight(1f).padding(top = 7.dp))
             }
         }
         LcdBar(theme, state, scrubbing, ratio, volume)
         Spacer(Modifier.height(9.dp))
+    }
+}
+
+/** The line being sung, filling with color word by word, and the next one waiting faintly under it. */
+@Composable
+private fun SungLines(theme: LcdTheme, state: AuraUiState, size: Int, lines: Int, align: TextAlign, modifier: Modifier) {
+    val time = rememberSmoothTime(state.effectiveLyricTime, state.isPlaying)
+    val lyrics = state.currentLyrics
+    val at = state.activeLyricIndex ?: -1
+    val sung = if (theme.color) Color(0xFF1560C8) else theme.ink
+    val waiting = if (theme.color) Color(0xFF93A2B4) else theme.ink.copy(alpha = 0.45f)
+    AnimatedContent(
+        at,
+        modifier = modifier.fillMaxWidth().clipToBounds(),
+        transitionSpec = { (fadeIn(tween(240)) + slideInVertically(tween(300)) { it / 4 }) togetherWith (fadeOut(tween(140)) + slideOutVertically(tween(300)) { -it / 4 }) },
+        label = "lyric"
+    ) { i ->
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            lyrics.getOrNull(i)?.takeIf { it.text.isNotBlank() }?.let { LyricSweep(it, time, sung, waiting, lcdStyle(size, align), maxLines = lines) }
+            lyrics.getOrNull(i + 1)?.takeIf { it.text.isNotBlank() }?.let {
+                LcdText(it.text, waiting.copy(alpha = waiting.alpha * 0.75f), size - 2, Modifier.fillMaxWidth(), FontWeight.Medium, maxLines = lines - 1, align = align)
+            }
+        }
     }
 }
 
@@ -452,8 +461,7 @@ internal fun LcdLyrics(theme: LcdTheme, state: AuraUiState, selected: Int, brows
                         .padding(horizontal = 9.dp, vertical = 6.dp)
                 ) {
                     when {
-                        sung && theme.color -> LyricSweep(line, time, Color.White, Color(0xFFBFDCFF), lcdStyle(17), maxLines = 4)
-                        sung -> LcdText(line.text, theme.onSelection, 17, maxLines = 4)
+                        sung -> LyricSweep(line, time, theme.onSelection, if (theme.color) Color(0xFFBFDCFF) else theme.onSelection.copy(alpha = 0.6f), lcdStyle(17), maxLines = 4)
                         else -> LcdText(
                             line.text,
                             when {

@@ -1,5 +1,6 @@
 package com.aura.foldmusic.ui.screens.settings
 
+import com.aura.foldmusic.services.LiveBeat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -101,6 +102,9 @@ internal fun LightsPage(
             if (v && !state.canDrawOverlays) onRequestOverlayPermission()
         }
         if (gs.showAcrossAllApps && !state.canDrawOverlays) AccessRow("Allow Aura on top", "Your phone needs you to turn this on", false, onRequestOverlayPermission)
+        if (gs.showAcrossAllApps) Box(Modifier.padding(top = 4.dp, bottom = 14.dp)) {
+            Segments(listOf(true to "Bottom edge only", false to "Same as in Aura"), gs.outsideBottomOnly) { v -> controller.updateGlowSettings { it.copy(outsideBottomOnly = v) } }
+        }
         Line()
         SwitchRow("whilePlaying", "Only while music plays", on = gs.onlyGlowWhilePlaying) { v -> controller.updateGlowSettings { it.copy(onlyGlowWhilePlaying = v) } }
         Line()
@@ -117,13 +121,13 @@ internal fun LightsPage(
 private fun BeatLights(state: AuraUiState) {
     val kit = LocalKit.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp), modifier = Modifier.padding(horizontal = Edge, vertical = 6.dp)) {
-        listOf("Beat" to state.beatPulse, "Bass" to state.bassEnergy, "Snare" to state.snareHit).forEach { (name, level) ->
+        listOf("Beat" to LiveBeat.pulse, "Bass" to LiveBeat.bass, "Snare" to LiveBeat.snare).forEach { (name, level) ->
             val v by animateFloatAsState(level.coerceIn(0f, 1f), spring(0.6f, 1200f), label = name)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(16.dp).scale(0.6f + v * 0.7f).clip(CircleShape).background(androidx.compose.ui.graphics.lerp(Paper.Track, kit.accent, v)))
                 Note(name)
             }
         }
-        if (state.isPlaying && state.isLiveBeatTapActive) Note("${state.estimatedBPM.roundToInt()} beats a minute", maxLines = 1)
+        if (state.isPlaying && LiveBeat.isHeard) Note("${LiveBeat.tempo.roundToInt()} beats a minute", maxLines = 1)
     }
 }

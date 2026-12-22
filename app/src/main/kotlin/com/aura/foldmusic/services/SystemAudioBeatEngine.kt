@@ -35,6 +35,7 @@ class SystemAudioBeatEngine(
 ) {
     private var visualizer: Visualizer? = null
     private var attachedSessionId: Int = -1
+    private var restUntilMs = 0L
     var isRunning: Boolean = false
         private set
 
@@ -55,10 +56,13 @@ class SystemAudioBeatEngine(
     fun startIfNeeded(sessionId: Int = 0) {
         if (!hasPermission()) return
         if (isRunning && attachedSessionId == sessionId) return
+        // Asked ten times a second; a phone that said no gets a rest
+        if (SystemClock.elapsedRealtime() < restUntilMs) return
         stop()
 
         try {
             val vis = Visualizer(sessionId)
+            visualizer = vis // known at once, so it is let go again if anything below fails
             val range = Visualizer.getCaptureSizeRange()
             val captureSize = min(1024, range[1]).coerceAtLeast(range[0])
             vis.captureSize = captureSize
@@ -79,11 +83,11 @@ class SystemAudioBeatEngine(
                 true
             )
             vis.enabled = true
-            visualizer = vis
             attachedSessionId = sessionId
             isRunning = true
         } catch (_: Throwable) {
             stop()
+            restUntilMs = SystemClock.elapsedRealtime() + 5_000L
         }
     }
 
@@ -170,10 +174,8 @@ class SystemAudioBeatEngine(
     fun stop() {
         isRunning = false
         attachedSessionId = -1
-        runCatching {
-            visualizer?.enabled = false
-            visualizer?.release()
-        }
+        runCatching { visualizer?.enabled = false }
+        runCatching { visualizer?.release() }
         visualizer = null
     }
 }

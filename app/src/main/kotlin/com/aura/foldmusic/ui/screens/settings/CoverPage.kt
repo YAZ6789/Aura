@@ -1,5 +1,12 @@
 package com.aura.foldmusic.ui.screens.settings
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.aura.foldmusic.ui.screens.decks.RecordControlsSample
+import com.aura.foldmusic.ui.screens.decks.RecordControls
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -18,15 +25,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.aura.foldmusic.models.CoverDeckStyle
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.ui.components.AuraIcons
 import com.aura.foldmusic.ui.screens.decks.CassetteDesign
 import com.aura.foldmusic.ui.screens.decks.IpodEra
 import com.aura.foldmusic.ui.screens.decks.IpodSkin
 import com.aura.foldmusic.ui.screens.decks.RecordStyle
 import com.aura.foldmusic.ui.screens.decks.TurntableDesign
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
+import com.aura.foldmusic.widget.WidgetArt
+import com.aura.foldmusic.widget.WidgetKind
+import com.aura.foldmusic.widget.WidgetSync
 
 @Composable
 internal fun CoverPage(state: AuraUiState, controller: AuraController) {
@@ -41,7 +62,7 @@ internal fun CoverPage(state: AuraUiState, controller: AuraController) {
     LaunchedEffect(kit.found) {
         val wanted = when (kit.found) {
             "ipodModel", "ipodFinish", "backlight" -> CoverDeckStyle.IPOD
-            "turntable", "record" -> CoverDeckStyle.VINYL
+            "turntable", "record", "recordButtons" -> CoverDeckStyle.VINYL
             "tape" -> CoverDeckStyle.CASSETTE
             else -> null
         }
@@ -100,11 +121,60 @@ internal fun CoverPage(state: AuraUiState, controller: AuraController) {
                     SwatchGrid(RecordStyle.entries, RecordStyle.byId(gs.recordStyleId), { it.title }, { it.swatches(palette) }) { r -> controller.updateGlowSettings { it.copy(recordStyleId = r.id) } }
                 }
             }
+            Group("Buttons") {
+                Column(Modifier.findable("recordButtons").padding(horizontal = Edge), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val design = TurntableDesign.byId(gs.turntableDesignId)
+                    RecordControls.entries.forEach { kind ->
+                        Column(Modifier.fillMaxWidth().pickable(kind == RecordControls.byId(gs.recordControlsId)) { kit.mark(); controller.updateGlowSettings { it.copy(recordControlsId = kind.id) } }) {
+                            Box(Modifier.fillMaxWidth()) {
+                                RecordControlsSample(kind, design, palette.firstOrNull() ?: design.accent, state.volume, Modifier.fillMaxWidth().clearAndSetSemantics {}.padding(4.dp).clip(RoundedCornerShape(12.dp)))
+                                // Only a picture here: touching it chooses it
+                                Box(Modifier.matchParentSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } })
+                            }
+                            Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 12.dp)) {
+                                Label(kind.title)
+                                Note(kind.note)
+                            }
+                        }
+                    }
+                }
+            }
         }
         CoverDeckStyle.CASSETTE -> Group("Tape player") {
             Box(Modifier.findable("tape")) {
                 SwatchGrid(CassetteDesign.entries, tape, { it.title }, { it.swatches }) { t ->
                     controller.updateGlowSettings { it.copy(cassetteDesignId = t.id) }
+                }
+            }
+        }
+    }
+
+    Widgets(state, controller)
+}
+
+/** The three widgets, each drawn the way it will look on the home screen. */
+@Composable
+private fun Widgets(state: AuraUiState, controller: AuraController) {
+    val context = LocalContext.current
+    val gs = state.glowSettings
+    var kind by rememberSaveable { mutableStateOf(WidgetKind.NANO) }
+    Group("Widgets", "Small players for your home screen. Pick a look here, and the ones already there change with it.") {
+        Column(Modifier.findable("widgets"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Segments(listOf(WidgetKind.NANO to "iPod nano", WidgetKind.TAPE to "Tape", WidgetKind.RECORD to "Record player"), kind) { kind = it }
+            val look = WidgetSync.look(state)
+            Box(Modifier.fillMaxWidth().height(230.dp).padding(horizontal = Edge), contentAlignment = Alignment.Center) {
+                val (w, h) = if (kind == WidgetKind.NANO) 128f to 224f else 270f to 170f
+                val picture = remember(kind, look) { WidgetArt.draw(kind, look, w, h, 2.6f).asImageBitmap() }
+                Image(picture, "How the widget looks", Modifier.size(w.dp, h.dp))
+            }
+            when (kind) {
+                WidgetKind.NANO -> SwatchGrid(IpodEra.NANO.skins, look.nano, { it.title }, { listOf(it.body, it.wheel) }) { s -> controller.updateGlowSettings { it.copy(widgetNanoId = s.id) } }
+                WidgetKind.TAPE -> SwatchGrid(CassetteDesign.entries, look.tape, { it.title }, { it.swatches }) { t -> controller.updateGlowSettings { it.copy(widgetTapeId = t.id) } }
+                WidgetKind.RECORD -> SwatchGrid(TurntableDesign.entries, look.turntable, { it.title }, { listOf(it.plinth, it.accent) }) { t -> controller.updateGlowSettings { it.copy(widgetTurntableId = t.id) } }
+            }
+            ButtonsRow {
+                PillButton("Add to home screen", Modifier.weight(1f), AuraIcons.Plus) {
+                    if (!WidgetSync.offer(context, WidgetSync.all.first { it.kind == kind })) Toast.makeText(context, "Hold an empty spot on your home screen, then pick Widgets and Aura", Toast.LENGTH_LONG).show()
                 }
             }
         }

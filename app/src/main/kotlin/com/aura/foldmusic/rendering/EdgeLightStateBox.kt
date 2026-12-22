@@ -32,5 +32,22 @@ class EdgeLightStateBox {
     @Volatile var onlyGlowWhilePlaying: Boolean = false
     @Volatile var ecoModeActive: Boolean = false
 
+    /** Where the light is: nowhere, along the bottom, or all around. The view moves it from one to the other. */
+    @Volatile var place: Int = FULL
+        set(value) { field = value; watchers.forEach { it() } }
+
+    /** Standing like a laptop, Aura draws the lights around the upper half itself and the full-screen layer rests. */
+    @Volatile var isLaptop: Boolean = false
+        set(value) { field = value; watchers.forEach { it() } }
+
+    /** Views that rest while nothing is lit, and need to hear when the light moves again. */
+    val watchers = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
+
+    companion object {
+        const val HIDDEN = 0
+        const val BOTTOM = 1
+        const val FULL = 2
+    }
+
     fun shouldGlow(): Boolean = isEnabled && (isPlaying || !onlyGlowWhilePlaying)
 }

@@ -1,5 +1,6 @@
 package com.aura.foldmusic.ui.components
 
+import com.aura.foldmusic.services.LiveBeat
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -29,7 +30,6 @@ import kotlin.math.min
  */
 @Composable
 fun AudioSpectrumView(
-    bands: List<Float>,
     colors: List<RGBColor>,
     isPlaying: Boolean,
     barCount: Int = 6,
@@ -38,6 +38,7 @@ fun AudioSpectrumView(
     maxHeight: Dp = 18.dp,
     modifier: Modifier = Modifier
 ) {
+    val bands = LiveBeat.bands
     Row(
         horizontalArrangement = Arrangement.spacedBy(spacing),
         verticalAlignment = Alignment.CenterVertically,

@@ -1,5 +1,10 @@
 package com.aura.foldmusic.ui.components
 
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.LaunchedEffect
+import com.aura.foldmusic.services.LiveBeat
 import android.graphics.Bitmap
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.scaleIn
@@ -49,7 +54,6 @@ fun MotionArtworkView(
     imageUrl: String? = null,
     fallbackColors: List<RGBColor>,
     isPlaying: Boolean,
-    bassEnergy: Float = 0f,
     enableMotion: Boolean = true,
     cornerRadius: Dp = 16.dp,
     modifier: Modifier = Modifier
@@ -63,7 +67,10 @@ fun MotionArtworkView(
         label = "drift_phase"
     )
     val moving = animateFloatAsState(if (enableMotion && isPlaying) 1f else 0f, tween(1400), label = "moving")
-    val bass = animateFloatAsState(if (isPlaying) bassEnergy else 0f, spring(dampingRatio = 1f, stiffness = 220f), label = "bass")
+    val bass = remember { Animatable(0f) }
+    LaunchedEffect(isPlaying) {
+        snapshotFlow { if (isPlaying) LiveBeat.bass else 0f }.collectLatest { bass.animateTo(it, spring(dampingRatio = 1f, stiffness = 220f)) }
+    }
     val drift = Modifier.fillMaxSize().graphicsLayer {
         val m = moving.value
         val s = 1.045f + m * (0.022f * sin(phase.value * 3f) + bass.value * 0.022f)

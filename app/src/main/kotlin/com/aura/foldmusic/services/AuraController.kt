@@ -5,43 +5,45 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.view.KeyEvent
-import androidx.core.content.ContextCompat
+import android.widget.Toast
 import com.aura.foldmusic.models.ArtistProfile
-import com.aura.foldmusic.models.AudioOutputDevice
 import com.aura.foldmusic.models.ColorMix
 import com.aura.foldmusic.models.CuratedWallpaper
 import com.aura.foldmusic.models.BeatReactivityMode
 import com.aura.foldmusic.models.GlowColorMode
 import com.aura.foldmusic.models.GlowColorPreset
+import com.aura.foldmusic.models.CoverDeckStyle
+import com.aura.foldmusic.ui.components.AuraImageCache
 import com.aura.foldmusic.models.GlowSettings
-import com.aura.foldmusic.models.IslandAccessory
 import com.aura.foldmusic.models.LyricLine
 import com.aura.foldmusic.models.MusicSourceKind
-import com.aura.foldmusic.models.NotchIslandStage
 import com.aura.foldmusic.models.PaletteExtractor
-import com.aura.foldmusic.models.PlayerDisplayMode
 import com.aura.foldmusic.models.RGBColor
 import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.models.StageBackgroundMode
 import com.aura.foldmusic.models.StageRightPanel
 import com.aura.foldmusic.models.Track
-import com.aura.foldmusic.models.WallpaperCatalog
 import com.aura.foldmusic.overlay.AuraOverlayService
+import com.aura.foldmusic.overlay.OverlayHost
+import com.aura.foldmusic.TroubleLog
 import com.aura.foldmusic.rendering.EdgeLightStateBox
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -56,6 +58,9 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.min
 import kotlin.math.sin
+
+/** An album or playlist taken off the shelf, waiting for the phone to be closed or Play to be pressed. */
+data class ShelfPick(val uri: String, val title: String, val subtitle: String, val artworkUrl: String?)
 
 data class AuraUiState(
     val tracks: List<Track> = emptyList(),
@@ -77,26 +82,16 @@ data class AuraUiState(
     val areLyricsTimed: Boolean = true,
     val isFetchingLyrics: Boolean = false,
     val lyricOffset: Double = 0.0,
-    val spectrumBands: List<Float> = List(24) { 0.05f },
-    val audioEnergy: Float = 0f,
-    val bassEnergy: Float = 0f,
-    val beatPulse: Float = 0f,
-    val snareHit: Float = 0f,
-    val estimatedBPM: Float = 120f,
-    val isLiveBeatTapActive: Boolean = false,
     val batteryStatus: BatteryStatus = BatteryStatus.pluggedIn,
-    val notchStage: NotchIslandStage = NotchIslandStage.PEEKING,
-    val islandAccessory: IslandAccessory = IslandAccessory.NONE,
-    val islandSwipeDirection: Int = 0,
     val trackTransitionToken: String = UUID.randomUUID().toString(),
     val isAppMinimized: Boolean = false,
-    val floatingMode: PlayerDisplayMode = PlayerDisplayMode.EXPANDED,
     val showSettingsSheet: Boolean = false,
     val showLibrary: Boolean = false,
+    /** The covers the open phone starts with. */
+    val showShelf: Boolean = false,
+    val picked: ShelfPick? = null,
     val selectedSettingsCategory: SettingsCategory? = null,
-    val showFullScreenStage: Boolean = true,
     val stageRightPanel: StageRightPanel = StageRightPanel.LYRICS,
-    val outputDevices: List<AudioOutputDevice> = emptyList(),
     val glowSettings: GlowSettings = GlowSettings(),
     val canDrawOverlays: Boolean = false,
     val isNotificationAccessEnabled: Boolean = false,
@@ -141,9 +136,6 @@ data class AuraUiState(
             GlowColorMode.CUSTOM -> glowSettings.customColors
         }
 
-    val activeOutputDeviceName: String
-        get() = outputDevices.firstOrNull { it.isDefault }?.name ?: "Galaxy Z Fold Speakers"
-
     val effectiveLyricTime: Double
         get() = max(0.0, currentTime + lyricOffset + glowSettings.lyricDelay)
 
@@ -163,16 +155,22 @@ data class AuraUiState(
  * Shared across MainActivity, AuraMediaListenerService, and AuraOverlayService.
  */
 class AuraController(private val context: Context) {
+    private companion object {
+        const val PICK_ID = "pick:"
+    }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + TroubleLog.catcher)
     private val prefs = context.getSharedPreferences("aura_fold_prefs_v1", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     private val _uiState = MutableStateFlow(AuraUiState(glowSettings = loadSavedSettings()))
     val uiState: StateFlow<AuraUiState> = _uiState.asStateFlow()
+    /** The same, without the clock: for screens that don't show the time and shouldn't be redrawn for it. */
+    val calmState: StateFlow<AuraUiState> = _uiState.map { it.copy(currentTime = 0.0) }.stateIn(scope, SharingStarted.Eagerly, _uiState.value)
 
     val edgeLightState = EdgeLightStateBox()
+    private val overlays = OverlayHost(context, this)
     val offlineVault = OfflineAuraVault(context)
     val spotify = SpotifyLibrary(context)
     val haptics = AuraHaptics(context).apply { strength = _uiState.value.glowSettings.hapticStrength.scale }
@@ -188,6 +186,10 @@ class AuraController(private val context: Context) {
     private var clockSetMs = 0L
     private var clockSpeed = 1f
     private var ignorePlayerUntilMs = 0L
+    /** The song that was on when something else was picked, and how long its reports are ignored. */
+    private var waitingPast: String? = null
+    private var waitingUntilMs = 0L
+    private var waitingFrom = 0.0
     private var lyricsLookedUpWithLength = false
     private val lyricOffsets = context.getSharedPreferences("aura_lyric_offsets", Context.MODE_PRIVATE)
 
@@ -263,7 +265,6 @@ class AuraController(private val context: Context) {
             )
         }
         refreshPermissions()
-        refreshOutputDevices()
         syncEdgeLightState()
         startLoops()
     }
@@ -335,9 +336,7 @@ class AuraController(private val context: Context) {
     private fun handleBeatSnapshot(snap: BeatSnapshot) {
         val now = SystemClock.elapsedRealtime()
         if (!snap.hasAudioSignal) {
-            if (now - lastLiveTapMs > 1500L && _uiState.value.isLiveBeatTapActive) {
-                _uiState.update { it.copy(isLiveBeatTapActive = false) }
-            }
+            if (now - lastLiveTapMs > 1500L) LiveBeat.lost()
             return
         }
 
@@ -365,17 +364,8 @@ class AuraController(private val context: Context) {
                 lastHapticKickMs = now
                 haptics.beatKickTick(true)
             }
-            _uiState.update {
-                it.copy(
-                    isLiveBeatTapActive = true,
-                    spectrumBands = snap.bands.toList(),
-                    audioEnergy = snap.overallEnergy,
-                    bassEnergy = snap.bassEnergy,
-                    snareHit = snap.snareHit,
-                    beatPulse = effectivePulse,
-                    estimatedBPM = snap.estimatedBPM
-                )
-            }
+            LiveBeat.set(snap.bands.toList(), snap.overallEnergy, snap.bassEnergy, effectivePulse, snap.snareHit)
+            LiveBeat.heard(snap.estimatedBPM)
         }
     }
 
@@ -404,41 +394,15 @@ class AuraController(private val context: Context) {
         edgeLightState.beatPulse = kickEnv
         edgeLightState.beatPhase = fallbackBeatPhase
 
-        _uiState.update {
-            it.copy(
-                spectrumBands = bands.toList(),
-                bassEnergy = bass,
-                audioEnergy = energy,
-                beatPulse = kickEnv,
-                snareHit = (sin(t * 7.5) * 0.5 + 0.5).toFloat() * 0.4f
-            )
-        }
+        LiveBeat.set(bands.toList(), energy, bass, kickEnv, (sin(t * 7.5) * 0.5 + 0.5).toFloat() * 0.4f)
     }
 
     private fun decaySpectrum() {
-        val s = _uiState.value
-        if (s.audioEnergy > 0.01f || s.bassEnergy > 0.01f || s.beatPulse > 0.01f) {
-            val newBands = s.spectrumBands.map { max(0.05f, it * 0.72f) }
-            val newEnergy = if (s.audioEnergy < 0.02f) 0f else s.audioEnergy * 0.72f
-            val newBass = if (s.bassEnergy < 0.02f) 0f else s.bassEnergy * 0.72f
-            val newPulse = if (s.beatPulse < 0.02f) 0f else s.beatPulse * 0.70f
-            val newSnare = if (s.snareHit < 0.02f) 0f else s.snareHit * 0.70f
-
-            edgeLightState.audioEnergy = newEnergy
-            edgeLightState.bassEnergy = newBass
-            edgeLightState.beatPulse = newPulse
-            edgeLightState.spectrumBands = newBands.toFloatArray()
-
-            _uiState.update {
-                it.copy(
-                    spectrumBands = newBands,
-                    audioEnergy = newEnergy,
-                    bassEnergy = newBass,
-                    beatPulse = newPulse,
-                    snareHit = newSnare
-                )
-            }
-        }
+        if (!LiveBeat.fade()) return
+        edgeLightState.audioEnergy = LiveBeat.energy
+        edgeLightState.bassEnergy = LiveBeat.bass
+        edgeLightState.beatPulse = LiveBeat.pulse
+        edgeLightState.spectrumBands = LiveBeat.bands.toFloatArray()
     }
 
     // MARK: - Live External System Media Sync
@@ -449,6 +413,12 @@ class AuraController(private val context: Context) {
                 localPlayer.stop()
             }
             val key = "${info.source.name}|${info.title}|${info.artist}|${info.album}"
+            // The old song keeps reporting for a moment after another album was picked
+            if (key == waitingPast) {
+                val restarted = info.isPlaying && info.elapsed < 3.0 && waitingFrom > 5.0 && info.source == MusicSourceKind.SPOTIFY
+                if (SystemClock.elapsedRealtime() < waitingUntilMs && !restarted) return@launch
+            }
+            waitingPast = null
             val isNewTrack = key != lastExternalTrackKey
 
             if (isNewTrack) {
@@ -467,7 +437,7 @@ class AuraController(private val context: Context) {
                 val updatedTracks = buildList {
                     add(newTrack)
                     addAll(_uiState.value.tracks.filterNot {
-                        it.title == newTrack.title && it.artist == newTrack.artist && it.source == newTrack.source
+                        it.id.startsWith(PICK_ID) || it.title == newTrack.title && it.artist == newTrack.artist && it.source == newTrack.source
                     })
                 }.take(25)
 
@@ -560,8 +530,6 @@ class AuraController(private val context: Context) {
         syncEdgeLightState()
     }
 
-    private fun triggerSubtleBeatHaptic() = haptics.beatKickTick()
-
     private fun loadRemoteArtwork(urlStr: String, track: Track) {
         scope.launch {
             val bmp = withContext(Dispatchers.IO) {
@@ -580,6 +548,9 @@ class AuraController(private val context: Context) {
             }
         }
     }
+
+    /** One odd answer from the internet costs that answer, nothing more. */
+    private suspend fun <T> safely(work: suspend () -> T?): T? = try { work() } catch (e: CancellationException) { throw e } catch (e: Exception) { TroubleLog.note(e); null }
 
     private fun fetchOnlineMetadata(track: Track) {
         _uiState.update { it.copy(isFetchingLyrics = true, isLyricsOfflineCached = false) }
@@ -608,7 +579,7 @@ class AuraController(private val context: Context) {
 
             // 2. Look online when nothing good is saved. Keep what we have unless the new find is better.
             if (saved == null || !saved.keep) {
-                val found = LyricsService.fetchLyrics(track.title, track.artist, track.album, track.duration)
+                val found = safely { LyricsService.fetchLyrics(track.title, track.artist, track.album, track.duration) }
                 val better = found != null && !found.isEmpty && (saved == null || found.timed || !saved.lyrics.timed)
                 if (better) offlineVault.saveLyrics(track.title, track.artist, found)
                 if (stillPlaying()) _uiState.update {
@@ -616,7 +587,7 @@ class AuraController(private val context: Context) {
                     else it.copy(isFetchingLyrics = false)
                 }
             }
-            val profile = cachedProfile ?: LyricsService.fetchArtistProfile(track.artist)?.also { fetched ->
+            val profile = cachedProfile ?: safely { LyricsService.fetchArtistProfile(track.artist) }?.also { fetched ->
                 offlineVault.saveArtistProfile(track.artist, fetched)
             }
 
@@ -682,8 +653,7 @@ class AuraController(private val context: Context) {
         beatEngine.startIfNeeded(localPlayer.audioSessionId)
     }
 
-    fun nextTrack(fromIslandSwipe: Boolean = false) {
-        if (fromIslandSwipe) triggerIslandSwipeAnimation(1)
+    fun nextTrack() {
         val s = _uiState.value
         if (s.activeSource == MusicSourceKind.LOCAL_FILES) {
             if (s.tracks.size > 1) {
@@ -696,8 +666,7 @@ class AuraController(private val context: Context) {
         if (listener != null) listener.skipNext() else dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
     }
 
-    fun previousTrack(fromIslandSwipe: Boolean = false) {
-        if (fromIslandSwipe) triggerIslandSwipeAnimation(-1)
+    fun previousTrack() {
         val s = _uiState.value
         if (s.activeSource == MusicSourceKind.LOCAL_FILES) {
             if (s.tracks.size > 1) {
@@ -778,7 +747,6 @@ class AuraController(private val context: Context) {
         lyricOffsets.edit().apply { if (value == 0.0) remove(offsetKey(track)) else putFloat(offsetKey(track), value.toFloat()) }.apply()
         _uiState.update { it.copy(lyricOffset = value) }
     }
-    fun resetLyricSync() = adjustLyricOffset(-_uiState.value.lyricOffset)
 
     // MARK: - Local Audio Import & Queue
 
@@ -830,7 +798,12 @@ class AuraController(private val context: Context) {
             selectLocalTrack(idx)
         } else if (idx >= 0) {
             val t = _uiState.value.tracks[idx]
-            AuraMediaListenerService.instance?.playFromSearch("${t.title} ${t.artist}")
+            // A song from your library can be asked for by its address; anything else only by name
+            val known = spotify.state.value.tracks.entries.firstNotNullOfOrNull { (from, songs) ->
+                songs.firstOrNull { it.title.equals(t.title, true) && it.mainArtist.isNotBlank() && t.artist.contains(it.mainArtist, true) }?.let { from to it.uri }
+            }
+            if (known != null) playFromLibrary(known.first, known.second)
+            else AuraMediaListenerService.instance?.playFromSearch("${t.title} ${t.artist}")
         }
     }
 
@@ -878,66 +851,7 @@ class AuraController(private val context: Context) {
 
     // MARK: - Audio Output Devices
 
-    fun refreshOutputDevices() {
-        val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .filter {
-                it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
-                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                    it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
-                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET
-            }
-            .distinctBy { it.productName.toString() + it.type }
-
-        val hasBluetooth = devices.any {
-            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
-        }
-
-        val mapped = devices.map { d ->
-            val label = when (d.type) {
-                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Galaxy Z Fold Speakers"
-                AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET -> "USB-C / Wired Audio"
-                else -> d.productName?.toString()?.takeIf { it.isNotBlank() } ?: "Bluetooth Audio"
-            }
-            val isActive = if (hasBluetooth) {
-                d.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || d.type == AudioDeviceInfo.TYPE_BLE_HEADSET
-            } else {
-                d.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-            }
-            AudioOutputDevice(id = d.id, name = label, type = d.type, isDefault = isActive)
-        }.ifEmpty {
-            listOf(AudioOutputDevice(0, "Galaxy Z Fold Speakers", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, true))
-        }
-
-        _uiState.update { it.copy(outputDevices = mapped) }
-    }
-
-    // MARK: - UI Navigation, Studio, Settings, Wallpapers & Dynamic Island
-
-    fun setFloatingMode(mode: PlayerDisplayMode) {
-        _uiState.update { it.copy(floatingMode = mode) }
-    }
-
-    fun openFullScreenStage(panel: StageRightPanel? = null) {
-        _uiState.update {
-            it.copy(
-                isAppMinimized = false,
-                showFullScreenStage = true,
-                stageRightPanel = panel ?: it.stageRightPanel,
-                notchStage = NotchIslandStage.HIDDEN,
-                islandAccessory = IslandAccessory.NONE
-            )
-        }
-        syncEdgeLightState()
-    }
-
-    fun closeFullScreenStage() {
-        _uiState.update { it.copy(showFullScreenStage = false) }
-        syncEdgeLightState()
-    }
+    // MARK: - UI Navigation, Studio, Settings, Wallpapers
 
     fun setStageRightPanel(panel: StageRightPanel) {
         _uiState.update { it.copy(stageRightPanel = panel) }
@@ -951,47 +865,132 @@ class AuraController(private val context: Context) {
     fun openLibrary() = _uiState.update { it.copy(showLibrary = true, showSettingsSheet = false) }
     fun closeLibrary() = _uiState.update { it.copy(showLibrary = false) }
 
+    // MARK: - The shelf: pick a cover, then close the phone or press play
+
+    fun openShelf() {
+        _uiState.update { it.copy(showShelf = true, showLibrary = false, picked = null) }
+        spotify.refreshIfOld()
+        placeLights()
+    }
+
+    fun closeShelf() {
+        _uiState.update { it.copy(showShelf = false, picked = null) }
+        placeLights()
+    }
+
+    fun pick(choice: ShelfPick?) {
+        if (_uiState.value.picked == choice) return
+        _uiState.update { it.copy(picked = choice) }
+        if (choice != null) spotify.wake() // so Spotify is ready by the time the phone is closed
+    }
+
+    /** Starts what was picked. Does nothing without a pick, so it is safe to call each time the phone closes. */
+    fun playPicked(closing: Boolean) {
+        val choice = _uiState.value.picked ?: return
+        val s = _uiState.value
+        if (closing) when (s.glowSettings.coverDeckStyle) {
+            CoverDeckStyle.VINYL -> haptics.needleDrop(s.glowSettings.hapticControls)
+            CoverDeckStyle.CASSETTE -> haptics.heavyDeckKey(s.glowSettings.hapticControls)
+            CoverDeckStyle.IPOD -> haptics.mechanicalClick(s.glowSettings.hapticControls)
+        }
+        start(
+            Track(
+                id = PICK_ID + choice.uri, title = choice.title, artist = choice.subtitle, album = "", duration = 0.0,
+                source = MusicSourceKind.SPOTIFY, remoteArtworkUrl = choice.artworkUrl, fallbackColors = GlowSettings.generateHarmoniousRandomPalette()
+            ), choice.uri
+        )
+    }
+
+    /** Plays something from the user's Spotify library, over whatever is on. */
+    fun playFromLibrary(collection: String, track: String? = null, shuffle: Boolean = false) {
+        val library = spotify.state.value
+        val song = track?.let { t -> library.tracks[collection]?.firstOrNull { it.uri == t } }
+        val from = (library.playlists.asSequence() + library.albums + library.artists + library.artistAlbums.values.asSequence().flatten()).firstOrNull { it.uri == collection }
+        start(
+            Track(
+                id = PICK_ID + (track ?: collection), title = song?.title ?: from?.title ?: "Liked Songs", artist = song?.artist ?: from?.subtitle.orEmpty(),
+                album = song?.album.orEmpty(), duration = song?.duration ?: 0.0, source = MusicSourceKind.SPOTIFY,
+                remoteArtworkUrl = song?.artworkUrl ?: from?.artworkUrl, fallbackColors = GlowSettings.generateHarmoniousRandomPalette()
+            ), collection, track, shuffle
+        )
+    }
+
+    /** Shows [stand] at once, resting; it starts moving when Spotify really plays. */
+    private fun start(stand: Track, collection: String, track: String? = null, shuffle: Boolean = false) {
+        if (_uiState.value.activeSource == MusicSourceKind.LOCAL_FILES) localPlayer.stop()
+        waitingPast = lastExternalTrackKey.takeIf { it.isNotEmpty() } ?: waitingPast
+        waitingFrom = clockNow()
+        waitingUntilMs = SystemClock.elapsedRealtime() + 40_000L // Spotify's answer normally ends the wait long before this
+        lastExternalTrackKey = ""
+        setClock(0.0, 0f)
+        _uiState.update {
+            it.copy(
+                picked = null, showShelf = false, activeSource = MusicSourceKind.SPOTIFY, activeAppDisplayName = "Spotify",
+                tracks = listOf(stand) + it.tracks.filterNot { t -> t.id.startsWith(PICK_ID) }, currentIndex = 0, isPlaying = false,
+                currentTime = 0.0, duration = stand.duration, currentLyrics = emptyList(), currentArtistProfile = null, currentArtwork = AuraImageCache.peek(stand.remoteArtworkUrl),
+                isFetchingLyrics = true, externalQueue = emptyList(), trackTransitionToken = UUID.randomUUID().toString()
+            )
+        }
+        scope.launch {
+            val art = stand.remoteArtworkUrl?.let { AuraImageCache.load(context, it) } ?: return@launch
+            if (_uiState.value.currentTrack?.id != stand.id) return@launch
+            val palette = PaletteExtractor.extract(art, _uiState.value.glowSettings.albumColorMood, stand.fallbackColors)
+            _uiState.update { it.copy(currentArtwork = art, albumPalette = palette) }
+            syncEdgeLightState()
+        }
+        spotify.play(collection, track, shuffle) { started ->
+            // Either way the wait is over: the new song shows, or the old one comes back with a word about why
+            waitingPast = null
+            if (!started) Toast.makeText(context, spotify.state.value.error ?: "Spotify didn't start the music.", Toast.LENGTH_LONG).show()
+            AuraMediaListenerService.instance?.refreshSessions()
+        }
+        placeLights()
+        syncEdgeLightState()
+    }
+
+    // MARK: - Where the edge lights are
+
+    private var inFront = false
+    private var halfFolded = false
+
+    init { placeLights() } // woken in the background, the lights start where they belong there
+
+    fun setInFront(front: Boolean) {
+        inFront = front
+        if (front) AuraOverlayService.forgive()
+        placeLights()
+    }
+    fun setHalfFolded(half: Boolean, laptop: Boolean) {
+        halfFolded = half
+        edgeLightState.isLaptop = laptop
+        placeLights()
+    }
+
+    /** Dark over the shelf, all around the player, and only along the bottom once you leave Aura. */
+    private fun placeLights() {
+        val s = _uiState.value
+        val next = when {
+            inFront -> if (s.showShelf && !halfFolded) EdgeLightStateBox.HIDDEN else EdgeLightStateBox.FULL
+            !s.glowSettings.showAcrossAllApps -> edgeLightState.place
+            s.glowSettings.outsideBottomOnly -> EdgeLightStateBox.BOTTOM
+            else -> EdgeLightStateBox.FULL
+        }
+        if (edgeLightState.place == next) return
+        edgeLightState.place = next
+        syncOverlays()
+    }
+
     fun closeSettings() = _uiState.update { it.copy(showSettingsSheet = false, selectedSettingsCategory = null) }
 
     fun selectSettingsCategory(category: SettingsCategory?) = _uiState.update { it.copy(selectedSettingsCategory = category) }
 
-    fun setNotchStage(stage: NotchIslandStage) {
-        _uiState.update {
-            it.copy(
-                notchStage = stage,
-                islandAccessory = if (stage != NotchIslandStage.EXPANDED) IslandAccessory.NONE else it.islandAccessory
-            )
-        }
-    }
-
-    fun toggleIslandAccessory(accessory: IslandAccessory) {
-        if (accessory == IslandAccessory.AUDIO_OUTPUTS) refreshOutputDevices()
-        _uiState.update {
-            val next = if (it.notchStage != NotchIslandStage.EXPANDED) {
-                accessory
-            } else if (it.islandAccessory == accessory) {
-                IslandAccessory.NONE
-            } else {
-                accessory
-            }
-            it.copy(notchStage = NotchIslandStage.EXPANDED, islandAccessory = next)
-        }
-    }
-
-    fun triggerIslandSwipeAnimation(direction: Int) {
-        _uiState.update { it.copy(islandSwipeDirection = direction) }
-        scope.launch {
-            delay(420)
-            _uiState.update { it.copy(islandSwipeDirection = 0) }
-        }
-    }
-
     fun minimizeWholeApp() {
-        _uiState.update { it.copy(isAppMinimized = true, showFullScreenStage = false) }
+        _uiState.update { it.copy(isAppMinimized = true) }
         syncEdgeLightState()
     }
 
     fun restoreFromMinimized() {
+        if (!_uiState.value.isAppMinimized) return
         _uiState.update { it.copy(isAppMinimized = false) }
         syncEdgeLightState()
     }
@@ -1011,6 +1010,7 @@ class AuraController(private val context: Context) {
         }
         haptics.strength = updated.hapticStrength.scale
         _uiState.update { it.copy(glowSettings = updated, albumPalette = newPalette) }
+        if (old.outsideBottomOnly != updated.outsideBottomOnly || old.showAcrossAllApps != updated.showAcrossAllApps) placeLights()
         syncEdgeLightState()
     }
 
@@ -1053,18 +1053,6 @@ class AuraController(private val context: Context) {
         }
     }
 
-    fun nextCuratedWallpaper() {
-        val list = WallpaperCatalog.all
-        val idx = list.indexOfFirst { it.id == _uiState.value.glowSettings.selectedCuratedWallpaperId }.coerceAtLeast(0)
-        selectCuratedWallpaper(list[(idx + 1) % list.size])
-    }
-
-    fun previousCuratedWallpaper() {
-        val list = WallpaperCatalog.all
-        val idx = list.indexOfFirst { it.id == _uiState.value.glowSettings.selectedCuratedWallpaperId }.coerceAtLeast(0)
-        selectCuratedWallpaper(list[(idx - 1 + list.size) % list.size])
-    }
-
     fun setCustomWallpaperUri(uri: Uri) {
         runCatching {
             context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -1101,25 +1089,23 @@ class AuraController(private val context: Context) {
             resumeSpotifyWhenAllowed = false
             startSpotifyPlayback()
         }
-        if (canOverlay && _uiState.value.glowSettings.showAcrossAllApps) {
-            ensureOverlayServiceRunning()
-        }
+        syncOverlays()
     }
 
     fun setOverlayServiceRunning(running: Boolean) {
         _uiState.update { it.copy(overlayServiceRunning = running) }
     }
 
-    fun ensureOverlayServiceRunning() {
-        if (!Settings.canDrawOverlays(context)) return
-        val gs = _uiState.value.glowSettings
-        val wantsAnyOverlay = (gs.isEnabled && gs.showAcrossAllApps) || gs.showFloatingLyricsBar
-        val intent = Intent(context, AuraOverlayService::class.java)
-        if (wantsAnyOverlay && !_uiState.value.isAppMinimized) {
-            ContextCompat.startForegroundService(context, intent)
-        } else {
-            context.stopService(intent)
-        }
+    internal fun wantsOverlayService(): Boolean {
+        val s = _uiState.value
+        val gs = s.glowSettings
+        return Settings.canDrawOverlays(context) && !s.isAppMinimized && ((gs.isEnabled && gs.showAcrossAllApps) || gs.showFloatingLyricsBar)
+    }
+
+    /** The layers first: with one of them on screen, Android also lets the service start from the background. */
+    private fun syncOverlays() {
+        overlays.sync()
+        AuraOverlayService.follow(context, wantsOverlayService())
     }
 
     fun updateFoldUnfoldedState(unfolded: Boolean) {
@@ -1193,7 +1179,7 @@ class AuraController(private val context: Context) {
             repeat(8) {
                 delay(400)
                 val listener = AuraMediaListenerService.instance
-                if (listener?.hasSessionFor(pkg) == true) {
+                if (listener?.hasSession(pkg) == true) {
                     listener.refreshSessions()
                     return@launch
                 }
@@ -1236,10 +1222,7 @@ class AuraController(private val context: Context) {
         edgeLightState.audioReactive = gs.audioReactive
         edgeLightState.isPlaying = s.isPlaying
 
-        AuraOverlayService.instance?.syncOverlays()
-        if (Settings.canDrawOverlays(context)) {
-            ensureOverlayServiceRunning()
-        }
+        syncOverlays()
     }
 
     private fun isNotificationListenerEnabled(): Boolean {

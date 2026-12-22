@@ -34,7 +34,7 @@ data class ExternalNowPlaying(
  * Live Android Media Session listener that syncs with Spotify, Apple Music, YouTube Music,
  * Samsung Music, Tidal, and any other Android music app on the Galaxy Z Fold 8!
  */
-class AuraMediaListenerService : NotificationListenerService() {
+class AuraMediaListenerService : NotificationListenerService(), SpotifyOnPhone {
 
     private var mediaSessionManager: MediaSessionManager? = null
     private var activeController: MediaController? = null
@@ -260,22 +260,40 @@ class AuraMediaListenerService : NotificationListenerService() {
         activeController?.transportControls?.playFromSearch(query, null)
     }
 
-    /** Asks the running Spotify app to play a spotify: address; false when Spotify has no session to ask. */
-    fun playUri(uri: String): Boolean = runCatching {
-        val spotify = mediaSessionManager
-            ?.getActiveSessions(ComponentName(this, AuraMediaListenerService::class.java))
-            .orEmpty()
-            .firstOrNull { it.packageName == SPOTIFY_PACKAGE } ?: return false
-        spotify.transportControls.playFromUri(android.net.Uri.parse(uri), null)
+    private fun sessions(): List<MediaController> = runCatching {
+        mediaSessionManager?.getActiveSessions(ComponentName(this, AuraMediaListenerService::class.java)).orEmpty()
+    }.getOrDefault(emptyList())
+
+    fun hasSession(pkg: String) = sessions().any { it.packageName == pkg }
+
+    private fun spotify() = sessions().firstOrNull { it.packageName == SPOTIFY_PACKAGE }
+
+    override fun heard(): SpotifyOnPhone.Heard? {
+        val c = spotify() ?: return null
+        val s = c.playbackState
+        var at = s?.position ?: 0L
+        if (s?.state == PlaybackState.STATE_PLAYING && s.lastPositionUpdateTime > 0) {
+            at += ((SystemClock.elapsedRealtime() - s.lastPositionUpdateTime) * s.playbackSpeed).toLong()
+        }
+        val m = c.metadata
+        return SpotifyOnPhone.Heard(
+            song = listOf(MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_ARTIST, MediaMetadata.METADATA_KEY_ALBUM).joinToString("|") { m?.getString(it).orEmpty() },
+            atMs = at,
+            playing = isPlayingState(s),
+            onThisPhone = c.playbackInfo.playbackType != MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE
+        )
+    }
+
+    override fun ask(uri: String, asItem: Boolean): Boolean = runCatching {
+        val controls = spotify()?.transportControls ?: return false
+        if (asItem) controls.playFromMediaId(uri, null) else controls.playFromUri(android.net.Uri.parse(uri), null)
         true
     }.getOrDefault(false)
 
-    fun hasSessionFor(pkg: String): Boolean = runCatching {
-        mediaSessionManager
-            ?.getActiveSessions(ComponentName(this, AuraMediaListenerService::class.java))
-            .orEmpty()
-            .any { it.packageName == pkg }
-    }.getOrDefault(false)
+    /** Silences whatever other app is playing, so the music that was picked has the phone to itself. */
+    override fun hushOthers() {
+        sessions().filter { it.packageName != SPOTIFY_PACKAGE && isPlayingState(it.playbackState) }.forEach { runCatching { it.transportControls.pause() } }
+    }
 
     private fun classifyPackage(pkg: String): Pair<MusicSourceKind, String> = when {
         pkg.contains("spotify", ignoreCase = true) -> MusicSourceKind.SPOTIFY to "Spotify"

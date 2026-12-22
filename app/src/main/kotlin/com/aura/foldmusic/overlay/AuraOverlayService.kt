@@ -8,205 +8,45 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.content.res.Configuration
-import android.graphics.PixelFormat
 import android.os.IBinder
-import android.provider.Settings
-import android.view.Gravity
-import android.view.View
-import android.view.WindowManager
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.platform.ComposeView
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
-import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.lifecycle.setViewTreeViewModelStoreOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.aura.foldmusic.AuraApplication
 import com.aura.foldmusic.MainActivity
-import com.aura.foldmusic.rendering.EdgeLightOverlayView
-import com.aura.foldmusic.ui.overlays.FloatingLyricsBarOverlayContent
 
 /**
- * Clean, Z Fold 8-native System Overlay Service (NO Dynamic Island, NO desktop clutter):
- * 1) True 100% Full-Screen Click-Through AGSL Edge Lighting across all apps — UNFOLDED ONLY
- *    (automatically turns off when closed onto the cover screen, and uses fitInsetsTypes = 0
- *    so it reaches every single physical corner behind status & navigation bars!).
- * 2) Optional Floating Native Synced Lyrics Bar over Spotify / Apple Music / Home Screen.
+ * Keeps Aura awake while its lights or lyrics are shown over other apps, and carries the notification that controls
+ * them. The layers themselves live in [OverlayHost], so nothing is lost when Android won't let this start.
  */
 class AuraOverlayService : Service() {
-
-    private lateinit var windowManager: WindowManager
-    private lateinit var lifecycleOwner: OverlayLifecycleOwner
-
-    private var edgeLightView: EdgeLightOverlayView? = null
-    private var floatingLyricsBarView: ComposeView? = null
-    private var lyricsBarParams: WindowManager.LayoutParams? = null
 
     private val controller get() = AuraApplication.instance.controller
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onCreate() {
-        super.onCreate()
-        instance = this
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        lifecycleOwner = OverlayLifecycleOwner().apply { onCreate() }
-
-        createNotificationChannel()
-        startForeground(
-            NOTIFICATION_ID,
-            buildNotification(),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-        )
-        controller.setOverlayServiceRunning(true)
-        syncOverlays()
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_TOGGLE_PLAY -> controller.togglePlayPause()
             ACTION_TOGGLE_LIGHTS -> controller.updateGlowSettings { it.copy(isEnabled = !it.isEnabled) }
-            ACTION_SLEEP -> {
-                controller.minimizeWholeApp()
-                stopSelf()
-                return START_NOT_STICKY
-            }
+            ACTION_SLEEP -> controller.minimizeWholeApp()
         }
-        syncOverlays()
-        return START_STICKY
-    }
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        // Automatically detect unfolded vs closed cover screen even while another app is open!
-        val unfolded = newConfig.screenWidthDp >= 580
-        controller.updateFoldUnfoldedState(unfolded)
-        edgeLightView?.let { v ->
-            runCatching { windowManager.updateViewLayout(v, buildFullScreenEdgeOverlayParams()) }
-        }
-        syncOverlays()
+        // Said on every start: Android closes an app that was allowed to start this and then stays silent
+        val shown = runCatching {
+            createNotificationChannel()
+            startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        }.isSuccess
+        isStarting = false
+        isRunning = shown
+        if (shown && controller.wantsOverlayService()) return START_STICKY
+        isRunning = false
+        stopSelf()
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        removeAllOverlays()
-        lifecycleOwner.onDestroy()
-        controller.setOverlayServiceRunning(false)
-        if (instance === this) instance = null
+        isRunning = false
         super.onDestroy()
     }
-
-    fun syncOverlays() {
-        if (!Settings.canDrawOverlays(this)) {
-            removeAllOverlays()
-            return
-        }
-        val state = controller.uiState.value
-        val gs = state.glowSettings
-
-        // Check live configuration width so edge lights NEVER show on the closed cover screen,
-        // and completely detach overlay whenever music isn't playing (so it never appears over movies!)
-        val isUnfoldedNow = resources.configuration.screenWidthDp >= 580
-        val hasActiveMusic = !gs.onlyGlowWhilePlaying || state.isPlaying
-        val showEdge = gs.isEnabled && gs.showAcrossAllApps && hasActiveMusic && !state.isAppMinimized && isUnfoldedNow
-
-        if (showEdge) {
-            if (edgeLightView == null) {
-                val view = EdgeLightOverlayView(this, controller.edgeLightState)
-                runCatching { windowManager.addView(view, buildFullScreenEdgeOverlayParams()) }
-                edgeLightView = view
-            } else {
-                edgeLightView?.wakeUpIfNeeded()
-            }
-        } else {
-            removeViewSafely(edgeLightView)
-            edgeLightView = null
-        }
-
-        // Optional System-Wide Floating Native Synced Lyrics Bar
-        val showLyricsBar = gs.showFloatingLyricsBar && !state.isAppMinimized
-        if (showLyricsBar) {
-            if (floatingLyricsBarView == null) {
-                val defaultY = dpToPx(86)
-                val params = WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                    PixelFormat.TRANSLUCENT
-                ).apply {
-                    gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                    y = gs.lyricsBarY ?: defaultY
-                }
-                lyricsBarParams = params
-                val cv = makeOverlayComposeView {
-                    val ui by controller.uiState.collectAsState()
-                    FloatingLyricsBarOverlayContent(
-                        state = ui,
-                        controller = controller,
-                        onDragDeltaY = { dy ->
-                            params.y = (params.y - dy.toInt()).coerceIn(dpToPx(24), dpToPx(620))
-                            runCatching { windowManager.updateViewLayout(floatingLyricsBarView, params) }
-                        },
-                        onDragEnd = {
-                            controller.updateGlowSettings { it.copy(lyricsBarY = params.y) }
-                        }
-                    )
-                }
-                runCatching { windowManager.addView(cv, params) }
-                floatingLyricsBarView = cv
-            }
-        } else {
-            removeViewSafely(floatingLyricsBarView)
-            floatingLyricsBarView = null
-        }
-    }
-
-    /**
-     * Crucial Android 13-16 fix: fitInsetsTypes = 0 + FLAG_LAYOUT_IN_SCREEN + FLAG_LAYOUT_NO_LIMITS
-     * + LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS ensures the edge light draws 100% flush to ALL 4 physical
-     * edges behind both the status bar and the gesture navigation bar!
-     */
-    private fun buildFullScreenEdgeOverlayParams(): WindowManager.LayoutParams {
-        val bounds = windowManager.maximumWindowMetrics.bounds
-        return WindowManager.LayoutParams(
-            bounds.width(),
-            bounds.height(),
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 0
-            y = 0
-            fitInsetsTypes = 0
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        }
-    }
-
-    private fun makeOverlayComposeView(content: @androidx.compose.runtime.Composable () -> Unit): ComposeView {
-        return ComposeView(this).apply {
-            setViewTreeLifecycleOwner(lifecycleOwner)
-            setViewTreeSavedStateRegistryOwner(lifecycleOwner)
-            setViewTreeViewModelStoreOwner(lifecycleOwner)
-            setContent(content)
-        }
-    }
-
-    private fun removeAllOverlays() {
-        removeViewSafely(edgeLightView); edgeLightView = null
-        removeViewSafely(floatingLyricsBarView); floatingLyricsBarView = null
-    }
-
-    private fun removeViewSafely(v: View?) {
-        if (v != null) runCatching { windowManager.removeView(v) }
-    }
-
-    private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).toInt()
 
     private fun createNotificationChannel() {
         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -263,8 +103,26 @@ class AuraOverlayService : Service() {
         private const val ACTION_TOGGLE_LIGHTS = "com.aura.foldmusic.ACTION_TOGGLE_LIGHTS"
         private const val ACTION_SLEEP = "com.aura.foldmusic.ACTION_SLEEP"
 
-        @Volatile
-        var instance: AuraOverlayService? = null
-            private set
+        /** Asked for, but Android hasn't called it yet. Stopping it in between would crash the app. */
+        private var isStarting = false
+        private var isRunning = false
+        private var refusedAt = 0L
+
+        /** Starts or stops the service to match [wanted]. Being refused is normal in the background: it is tried again later. */
+        fun follow(context: Context, wanted: Boolean) {
+            val intent = Intent(context, AuraOverlayService::class.java)
+            if (!wanted) {
+                if (isRunning) { isRunning = false; runCatching { context.stopService(intent) } }
+                return // one that is still starting sees for itself that it isn't needed
+            }
+            if (isRunning || isStarting) return
+            val now = SystemClock.elapsedRealtime()
+            if (refusedAt != 0L && now - refusedAt < 15_000L) return
+            runCatching { context.startForegroundService(intent) }
+                .onSuccess { isStarting = true; refusedAt = 0L }.onFailure { refusedAt = now }
+        }
+
+        /** Aura is on screen now, so Android allows it again. */
+        fun forgive() { refusedAt = 0L }
     }
 }

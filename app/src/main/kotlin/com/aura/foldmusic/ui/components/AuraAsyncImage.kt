@@ -31,7 +31,8 @@ import java.security.MessageDigest
  * Automatically persists downloaded images into Aura's Offline Vault so wallpapers & covers work offline!
  */
 object AuraImageCache {
-    private val memCache = object : LruCache<String, Bitmap>(28 * 1024) {
+    // A shelf of covers has to fit, or they are read from storage again while you scroll
+    private val memCache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 1024 / 5).coerceIn(28L * 1024, 96L * 1024).toInt()) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
     }
 
@@ -40,8 +41,16 @@ object AuraImageCache {
         return md.take(12).joinToString("") { "%02x".format(it) }
     }
 
+    /** The picture if it is at hand right now. */
+    fun peek(model: String?): Bitmap? = if (model.isNullOrBlank()) null else memCache.get(model)?.takeIf { !it.isRecycled }
+
+    private fun keep(model: String, bitmap: Bitmap) {
+        bitmap.prepareToDraw() // on its way to the graphics chip before anyone has to draw it
+        memCache.put(model, bitmap)
+    }
+
     suspend fun load(context: Context, model: String): Bitmap? {
-        memCache.get(model)?.takeIf { !it.isRecycled }?.let { return it }
+        peek(model)?.let { return it }
 
         return withContext(Dispatchers.IO) {
             if (model.startsWith("content://")) {
@@ -50,7 +59,7 @@ object AuraImageCache {
                         BitmapFactory.decodeStream(it)
                     }
                 }.getOrNull()
-                if (bmp != null) memCache.put(model, bmp)
+                if (bmp != null) keep(model, bmp)
                 return@withContext bmp
             }
 
@@ -61,7 +70,7 @@ object AuraImageCache {
             if (diskFile.exists()) {
                 val cached = runCatching { BitmapFactory.decodeFile(diskFile.absolutePath) }.getOrNull()
                 if (cached != null) {
-                    memCache.put(model, cached)
+                    keep(model, cached)
                     return@withContext cached
                 }
             }
@@ -86,7 +95,7 @@ object AuraImageCache {
                 }
             }.getOrNull()
 
-            if (downloaded != null) memCache.put(model, downloaded)
+            if (downloaded != null) keep(model, downloaded)
             downloaded
         }
     }
@@ -100,10 +109,10 @@ fun AuraAsyncImage(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var bitmap by remember(model) { mutableStateOf<Bitmap?>(null) }
+    var bitmap by remember(model) { mutableStateOf(AuraImageCache.peek(model)) }
 
     LaunchedEffect(model) {
-        bitmap = if (!model.isNullOrBlank()) AuraImageCache.load(context, model) else null
+        if (bitmap == null && !model.isNullOrBlank()) bitmap = AuraImageCache.load(context, model)
     }
 
     val bmp = bitmap

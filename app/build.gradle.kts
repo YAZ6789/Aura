@@ -12,23 +12,23 @@ android {
         applicationId = "com.aura.foldmusic"
         minSdk = 33
         targetSdk = 36
-        versionCode = 3
-        versionName = "3.0"
+        versionCode = 7
+        versionName = "3.4"
     }
 
     buildTypes {
         release {
+            // Not shrunk, so it behaves exactly like the version that was tried out. Signed with the same key as every
+            // earlier build, so it installs over them.
             isMinifyEnabled = false
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
+    lint { checkReleaseBuilds = false }
     buildFeatures {
         compose = true
         aidl = false

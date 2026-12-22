@@ -1,18 +1,11 @@
 package com.aura.foldmusic.ui.components
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 
 /** Aura's logo: half a record, half the sound leaving it, folded at the hinge. */
 object AuraMark {
@@ -90,13 +83,3 @@ object AuraMark {
     }
 }
 
-/** The logo as a small rounded tile, like the app's icon. */
-@Composable
-fun AuraLogoBadge(size: Dp = 28.dp, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(size)) {
-        drawRoundRect(AuraMark.Ink, cornerRadius = CornerRadius(this.size.width * 0.26f))
-        val r = this.size.width * 0.375f
-        drawPath(AuraMark.halfRecord(center, r), AuraMark.Record)
-        with(AuraMark) { for (i in 0..2) wave(i, center, r, 1f) }
-    }
-}

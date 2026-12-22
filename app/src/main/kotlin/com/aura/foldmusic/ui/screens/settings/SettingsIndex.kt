@@ -104,7 +104,9 @@ internal object SettingsIndex {
             Triple("backlight", "iPod screen light", "backlight timeout dim always on seconds"),
             Triple("turntable", "Record player design", "vinyl walnut turntable"),
             Triple("record", "Record", "vinyl black splatter picture disc album color"),
-            Triple("tape", "Tape player design", "cassette deck theme")
+            Triple("recordButtons", "Record player buttons", "vinyl controls keys hi-fi switch volume knob lever glass"),
+            Triple("tape", "Tape player design", "cassette deck theme"),
+            Triple("widgets", "Widgets", "home screen widget nano tape recorder record add color")
         )
         add(
             SettingsCategory.COLORS,
@@ -132,7 +134,7 @@ internal object SettingsIndex {
             Triple("speed", "Speed", "fast slow motion"),
             Triple("beat", "Move with the beat", "music react bass drum kick audio"),
             Triple("sensitivity", "Beat sensitivity", "drum kick bass"),
-            Triple("everyApp", "Show over other apps", "overlay everywhere system"),
+            Triple("everyApp", "Show over other apps", "overlay everywhere system bottom edge only outside"),
             Triple("whilePlaying", "Only while music plays", "pause glow"),
             Triple("reverse", "Turn the other way", "reverse direction clockwise"),
             Triple("corners", "Corner roundness", "curve radius"),
@@ -157,7 +159,8 @@ internal object SettingsIndex {
         )
         add(
             SettingsCategory.FOLD_POWER,
-            Triple("flex", "Half-folded mode", "flex tabletop hinge laptop"),
+            Triple("flex", "Half-folded mode", "flex tabletop hinge laptop book"),
+            Triple("stayOpen", "Stay open when I close the phone", "fold close cover continue swipe lock"),
             Triple("opening", "Opening animation", "intro logo start splash launch"),
             Triple("awake", "Keep the screen on", "sleep timeout awake"),
             Triple("eco", "Save power on battery", "eco battery saver"),

@@ -1,11 +1,16 @@
 package com.aura.foldmusic.services
 
+import android.content.ComponentName
+import android.media.browse.MediaBrowser
+import android.service.media.MediaBrowserService
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.provider.Settings
+import com.aura.foldmusic.MainActivity
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -91,8 +96,29 @@ data class SpotifyLibraryState(
     /** Collections whose songs are still arriving. */
     val loading: Set<String> = emptySet(),
     /** Why a collection could not be read, in words for the user. */
-    val notes: Map<String, String> = emptyMap()
+    val notes: Map<String, String> = emptyMap(),
+    /** How the last pick was started, or why it wasn't; shown in settings. */
+    val lastStart: String? = null
 )
+
+/** The Spotify app on this phone, as far as Android lets another app hear and steer it. */
+interface SpotifyOnPhone {
+    data class Heard(val song: String, val atMs: Long, val playing: Boolean, val onThisPhone: Boolean = true)
+
+    /** What Spotify is doing now; null when it isn't running. */
+    fun heard(): Heard?
+    /** Passes a request on. True only means it was delivered: Spotify is free to ignore it. */
+    fun ask(uri: String, asItem: Boolean): Boolean
+    fun hushOthers()
+}
+
+/** Whether Spotify has really moved to something new since [before]. */
+internal fun hasSwitched(before: SpotifyOnPhone.Heard?, now: SpotifyOnPhone.Heard?): Boolean = when {
+    now == null || !now.playing -> false
+    before == null || now.song != before.song -> true
+    now.atMs < before.atMs - 1_500 -> true // the same song, from the top
+    else -> !before.playing && now.atMs < 5_000
+}
 
 /** Login helpers without any Android or network code, so they can be tested on their own. */
 internal object SpotifyAuth {
@@ -222,14 +248,19 @@ internal object SpotifyJson {
         return Page(raw.mapNotNull(read), raw.size, o.int("total"), o.str("next") != null && raw.isNotEmpty())
     }
 
-    /** This phone among the user's Spotify devices, or null when Spotify isn't running here. */
-    fun phoneDevice(reply: JsonObject, phoneNames: List<String>): String? {
-        val phones = reply.arr("devices").filter {
-            it.str("type").equals("smartphone", true) && !it.bool("is_restricted") && it.str("id") != null
-        }
-        return (phones.firstOrNull { d -> phoneNames.any { it.isNotBlank() && d.str("name").equals(it, true) } }
-            ?: phones.firstOrNull { it.bool("is_active") }
-            ?: phones.singleOrNull()).str("id")
+    /**
+     * This phone among the user's Spotify devices, or null when Spotify isn't running here. A phone that folds open
+     * may call itself a tablet. [playingHere] means the active device can only be this one, whatever its name.
+     */
+    fun phoneDevice(reply: JsonObject, phoneNames: List<String>, playingHere: Boolean = false): String? {
+        val all = reply.arr("devices").filter { !it.bool("is_restricted") && it.str("id") != null }
+        val handheld = all.filter { d -> listOf("smartphone", "tablet").any { d.str("type").equals(it, true) } }
+        fun plain(s: String?) = s.orEmpty().lowercase().filter(Char::isLetterOrDigit)
+        val names = phoneNames.map(::plain).filter { it.length > 2 }
+        return (handheld.firstOrNull { plain(it.str("name")) in names }
+            ?: all.firstOrNull { playingHere && it.bool("is_active") }
+            ?: handheld.firstOrNull { it.bool("is_active") }
+            ?: handheld.singleOrNull()).str("id")
     }
 }
 
@@ -350,7 +381,7 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
     private val _state = MutableStateFlow(SpotifyLibraryState())
     val state: StateFlow<SpotifyLibraryState> = _state.asStateFlow()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + com.aura.foldmusic.TroubleLog.catcher)
     private val prefs = context.getSharedPreferences("aura_spotify", Context.MODE_PRIVATE)
     private val dir = File(context.noBackupFilesDir, "spotify")
     private val secrets = testSecrets ?: SecretFiles(dir)
@@ -740,40 +771,112 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
 
     // ---- Playing ---------------------------------------------------------------------------------------------------
 
-    /** Plays a collection, optionally starting at one of its songs. */
-    fun play(collectionUri: String, trackUri: String? = null, shuffle: Boolean = false) {
+    /** Replaced in tests. */
+    internal var phone: () -> SpotifyOnPhone? = { AuraMediaListenerService.instance }
+
+    /**
+     * Plays a collection, optionally starting at one of its songs, over whatever is on now. Each way of asking is
+     * checked by listening whether the music really changed; if not, the next way is tried. [done] hears the outcome.
+     */
+    fun play(collectionUri: String, trackUri: String? = null, shuffle: Boolean = false, done: (Boolean) -> Unit = {}) {
         jobs.remove("play")?.cancel()
         jobs["play"] = scope.launch {
-            opening.join()
             _state.update { it.copy(error = null) }
-            if (session != null && playHere(collectionUri, trackUri, shuffle)) return@launch
-            // Spotify isn't running on this phone yet, or the request was refused: ask the app itself
-            val uri = trackUri ?: if (collectionUri == LIKED) "spotify:user:$userId:collection" else collectionUri
-            if (AuraMediaListenerService.instance?.playUri(uri) == true) return@launch
-            if (!openInSpotify(uri)) _state.update { it.copy(error = "Couldn't start Spotify. Is the Spotify app installed?") }
+            val how = start(collectionUri, trackUri, shuffle)
+            _state.update { it.copy(lastStart = how ?: "Spotify didn't start it.${refusal?.let { r -> " $r" }.orEmpty()}") }
+            if (how == null) _state.update { it.copy(error = refusal ?: "Spotify didn't start the music. Open the Spotify app once, then try again.") }
+            done(how != null)
         }
+    }
+
+    /** Why the account couldn't be used, from the latest try. */
+    private var refusal: String? = null
+
+    private suspend fun start(collection: String, track: String?, shuffle: Boolean): String? {
+        refusal = null
+        val before = phone()?.heard()
+        phone()?.hushOthers()
+        // Without music access there's nothing to listen with, so a yes from Spotify has to do
+        suspend fun switched(ms: Long, unheard: Boolean = false): Boolean {
+            var waited = 0L
+            while (waited < ms) {
+                val p = phone() ?: return unheard
+                if (hasSwitched(before, p.heard())) return true
+                delay(150)
+                waited += 150
+            }
+            return false
+        }
+        suspend fun account() = session != null && playHere(collection, track, shuffle) && switched(5_000, unheard = true)
+
+        opening.join()
+        if (account()) return "Started through your Spotify account."
+        // Spotify isn't awake on this phone yet, or said no: ask the app itself
+        val uri = track ?: if (collection == LIKED) "spotify:user:$userId:collection" else collection
+        suspend fun app() = listOf(false, true).any { asItem -> phone()?.ask(uri, asItem) == true && switched(1_200) }
+        if (app()) return "Started by the Spotify app."
+        // Wake Spotify quietly and give it a few seconds before showing its window
+        if (wake()) repeat(if (before == null) 5 else 2) {
+            delay(900)
+            if (account()) return "Started through your Spotify account, after waking Spotify."
+        }
+        if (before == null && app()) return "Started by the Spotify app, after waking it."
+        for (intent in listOf(Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH, Uri.parse(uri)), Intent(Intent.ACTION_VIEW, Uri.parse("$uri:play")))) {
+            if (!open(intent)) continue
+            if (phone() == null) return "Opened in Spotify."
+            if (switched(4_500)) {
+                open(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), null)
+                return "Started by opening Spotify for a moment."
+            }
+        }
+        return null
+    }
+
+    private var browser: MediaBrowser? = null
+
+    /** Starts the Spotify app without showing it, the way a car or watch does. False when that isn't possible. */
+    fun wake(): Boolean {
+        if (browser != null) return true
+        val service = runCatching {
+            context.packageManager.queryIntentServices(Intent(MediaBrowserService.SERVICE_INTERFACE).setPackage(AuraMediaListenerService.SPOTIFY_PACKAGE), 0)
+        }.getOrNull()?.firstOrNull()?.serviceInfo ?: return false
+        return runCatching {
+            var mine: MediaBrowser? = null
+            fun drop() { runCatching { mine?.disconnect() }; if (browser === mine) browser = null }
+            mine = MediaBrowser(context, ComponentName(service.packageName, service.name), object : MediaBrowser.ConnectionCallback() {
+                override fun onConnectionFailed() = drop()
+                override fun onConnectionSuspended() = drop()
+            }, null)
+            browser = mine
+            mine.connect()
+            scope.launch { delay(60_000); drop() }
+        }.onFailure { browser = null }.isSuccess
     }
 
     private suspend fun playHere(collection: String, track: String?, shuffle: Boolean): Boolean = try {
         val names = listOf(Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME).orEmpty(), Build.MODEL.orEmpty())
-        val device = api("/me/player/devices")?.let { SpotifyJson.phoneDevice(it, names) }
+        val now = phone()?.heard()
+        // Straight through: a song shouldn't wait in line behind playlists that are still loading
+        val device = request("/me/player/devices", "GET", null)?.let { SpotifyJson.phoneDevice(it, names, now?.playing == true && now.onThisPhone) }
         if (device == null) false else {
             val on = "device_id=" + URLEncoder.encode(device, "UTF-8")
-            if (shuffle) runCatching { api("/me/player/shuffle?state=true&$on", "PUT") }.onFailure { if (it is CancellationException) throw it }
-            api("/me/player/play?$on", "PUT", playBody(collection, track, shuffle, _state.value.tracks[LIKED].orEmpty()))
+            if (shuffle) runCatching { request("/me/player/shuffle?state=true&$on", "PUT", null) }.onFailure { if (it is CancellationException) throw it }
+            request("/me/player/play?$on", "PUT", playBody(collection, track, shuffle, _state.value.tracks[LIKED].orEmpty()))
             true
         }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
+        refusal = words(e)
         false
     }
 
     /** Opens a playlist, album, artist or song in the Spotify app. */
-    fun openInSpotify(uri: String): Boolean = runCatching {
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(AuraMediaListenerService.SPOTIFY_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+    fun openInSpotify(uri: String): Boolean = open(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
+
+    private fun open(intent: Intent, app: String? = AuraMediaListenerService.SPOTIFY_PACKAGE): Boolean = runCatching {
+        if (app != null) intent.setPackage(app)
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }.isSuccess
 }
 

@@ -1,4 +1,13 @@
 <resources>
     <string name="app_name">Aura</string>
     <string name="media_listener_label">Aura Live Music Sync</string>
+    <string name="widget_record">Record player</string>
+    <string name="widget_nano">iPod nano</string>
+    <string name="widget_tape">Cassette</string>
+    <string name="widget_record_about">Your album on a small turntable</string>
+    <string name="widget_nano_about">A nano with the cover on its screen</string>
+    <string name="widget_tape_about">The song written on a tape</string>
+    <string name="widget_previous">Previous song</string>
+    <string name="widget_play">Play or pause</string>
+    <string name="widget_next">Next song</string>
 </resources>

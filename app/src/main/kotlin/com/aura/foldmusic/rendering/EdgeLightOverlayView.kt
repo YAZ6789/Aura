@@ -19,7 +19,9 @@ import androidx.compose.ui.viewinterop.AndroidView
  */
 class EdgeLightOverlayView(
     context: Context,
-    private val state: EdgeLightStateBox
+    private val state: EdgeLightStateBox,
+    /** The full-screen layer over every app, as opposed to the one inside Aura. */
+    private val overApps: Boolean = false
 ) : View(context) {
 
     private val shader = RuntimeShader(AuraAgslShaders.EDGE_LIGHTS_AGSL)
@@ -39,6 +41,28 @@ class EdgeLightOverlayView(
     private val smoothedBands = FloatArray(24) { 0.05f }
     private var currentIntensity = 0f
 
+    // How far up the light reaches (0 = only the bottom, 1 = all the way to the top middle) and how strong it is
+    private var fill = if (state.place == EdgeLightStateBox.FULL) 1f else 0f
+    private var level = if (state.place == EdgeLightStateBox.HIDDEN) 0f else 1f
+    private var movedAt = 0L
+
+    private fun hidden() = state.place == EdgeLightStateBox.HIDDEN || (overApps && state.isLaptop)
+    private fun dark() = hidden() && level <= 0f
+    private fun needsFrames() = !dark() && (state.shouldGlow() || currentIntensity >= 0.004f)
+
+    private fun moveLight() {
+        val now = SystemClock.elapsedRealtime()
+        val dt = if (movedAt == 0L) 0f else (now - movedAt).coerceAtMost(60L) / 1000f
+        movedAt = now
+        fun toward(v: Float, to: Float, seconds: Float) = if (v < to) minOf(to, v + dt / seconds) else maxOf(to, v - dt / seconds)
+        when {
+            hidden() -> { level = toward(level, 0f, 0.35f); if (level <= 0f) fill = 0f }
+            state.place == EdgeLightStateBox.BOTTOM -> { level = toward(level, 1f, 0.6f); fill = toward(fill, 0f, 2.6f) }
+            else -> { level = toward(level, 1f, 0.5f); fill = toward(fill, 1f, 1.5f) }
+        }
+    }
+
+    private val wake: () -> Unit = { post { wakeUpIfNeeded() } }
     private var frameLoopActive = false
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -51,10 +75,11 @@ class EdgeLightOverlayView(
                 lastFrameNanos = frameTimeNanos
                 invalidate()
             }
-            if (state.shouldGlow() || currentIntensity >= 0.004f) {
+            if (needsFrames()) {
                 Choreographer.getInstance().postFrameCallback(this)
             } else {
                 frameLoopActive = false
+                movedAt = 0L
                 invalidate() // Clear final frame
             }
         }
@@ -67,7 +92,7 @@ class EdgeLightOverlayView(
     }
 
     fun wakeUpIfNeeded() {
-        if (!frameLoopActive && isAttachedToWindow && (state.shouldGlow() || currentIntensity >= 0.004f)) {
+        if (!frameLoopActive && isAttachedToWindow && needsFrames()) {
             frameLoopActive = true
             Choreographer.getInstance().postFrameCallback(frameCallback)
         }
@@ -75,11 +100,13 @@ class EdgeLightOverlayView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        state.watchers.add(wake)
         frameLoopActive = true
         Choreographer.getInstance().postFrameCallback(frameCallback)
     }
 
     override fun onDetachedFromWindow() {
+        state.watchers.remove(wake)
         frameLoopActive = false
         Choreographer.getInstance().removeFrameCallback(frameCallback)
         super.onDetachedFromWindow()
@@ -90,6 +117,8 @@ class EdgeLightOverlayView(
         val h = height.toFloat()
         if (w <= 1f || h <= 1f) return
 
+        moveLight()
+        if (dark()) return
         val shouldGlow = state.shouldGlow()
         if (!shouldGlow && currentIntensity < 0.004f) {
             currentIntensity = 0f
@@ -132,7 +161,8 @@ class EdgeLightOverlayView(
 
         shader.setFloatUniform("uResolution", w, h)
         shader.setFloatUniform("uTime", elapsed)
-        shader.setFloatUniform("uIntensity", currentIntensity)
+        shader.setFloatUniform("uIntensity", currentIntensity * level)
+        shader.setFloatUniform("uFill", fill * fill * (3f - 2f * fill))
         shader.setFloatUniform("uThickness", state.thickness)
         shader.setFloatUniform("uSpeed", state.speed)
         shader.setFloatUniform("uAudioEnergy", smoothedEnergy)

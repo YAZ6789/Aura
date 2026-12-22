@@ -90,7 +90,7 @@ fun ArtistDrawerView(
                 }
                 !profile?.heroArtworkUrl.isNullOrBlank() -> {
                     AuraAsyncImage(
-                        model = profile?.heroArtworkUrl,
+                        model = profile.heroArtworkUrl,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -249,7 +249,7 @@ fun ArtistDrawerView(
             if (!profile?.topSongs.isNullOrEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Top Songs", color = Color.White.copy(alpha = 0.92f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    profile!!.topSongs.forEach { song ->
+                    profile.topSongs.forEach { song ->
                         val isCurrent = song.title.equals(state.currentTrack?.title, ignoreCase = true)
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -288,7 +288,6 @@ fun ArtistDrawerView(
                             }
                             if (isCurrent) {
                                 AudioSpectrumView(
-                                    bands = state.spectrumBands,
                                     colors = state.activeGlowColors,
                                     isPlaying = state.isPlaying,
                                     barCount = 4,
@@ -310,7 +309,7 @@ fun ArtistDrawerView(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.horizontalScroll(rememberScrollState())
                     ) {
-                        profile!!.albums.forEach { album ->
+                        profile.albums.forEach { album ->
                             Column(modifier = Modifier.width(86.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 AuraAsyncImage(
                                     model = album.artworkUrl,

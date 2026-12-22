@@ -39,7 +39,10 @@ enum class IpodEra(
     val screenWidth: Float,
     val wheelWidth: Float,
     val lcdPaper: Color,
-    val skins: List<IpodSkin>
+    val skins: List<IpodSkin>,
+    /** Height of the screen for a width of 1, and how many units wide its canvas is. */
+    val screenRatio: Float = 0.76f,
+    val canvas: Float = 320f
 ) {
     ORIGINAL(
         "Original iPod", "2001", IpodMaterial.ACRYLIC, IpodControls.RING_BUTTONS, false, 0.80f, 0.73f, Color(0xFFC3CDC4),
@@ -75,7 +78,7 @@ enum class IpodEra(
         )
     ),
     NANO(
-        "iPod nano", "2008", IpodMaterial.ANODIZED_TUBE, IpodControls.CLICK_WHEEL, true, 0.84f, 0.60f, Color(0xFFF7F9FC),
+        "iPod nano", "2008", IpodMaterial.ANODIZED_TUBE, IpodControls.CLICK_WHEEL, true, 0.63f, 0.455f, Color(0xFFF7F9FC),
         listOf(
             IpodSkin("nano_purple", "Purple", Color(0xFF6D3FA8), Color(0xFFF4F4F6), Color(0xFF8E9197), Color(0xFF6D3FA8)),
             IpodSkin("nano_blue", "Blue", Color(0xFF1787C9), Color(0xFFF4F4F6), Color(0xFF8E9197), Color(0xFF1787C9)),
@@ -83,6 +86,7 @@ enum class IpodEra(
             IpodSkin("nano_orange", "Orange", Color(0xFFEF7A1A), Color(0xFFF4F4F6), Color(0xFF8E9197), Color(0xFFEF7A1A)),
             IpodSkin("nano_pink", "Pink", Color(0xFFDD3C86), Color(0xFFF4F4F6), Color(0xFF8E9197), Color(0xFFDD3C86)),
             IpodSkin("nano_red", "Red", Color(0xFFBE1626), Color(0xFFF4F4F6), Color(0xFF8E9197), Color(0xFFBE1626))
-        )
+        ),
+        screenRatio = 1.36f, canvas = 240f
     )
 }

@@ -1,5 +1,6 @@
 package com.aura.foldmusic.rendering
 
+import com.aura.foldmusic.services.LiveBeat
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -7,13 +8,9 @@ import android.graphics.RuntimeShader
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.View
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.viewinterop.AndroidView
 import com.aura.foldmusic.models.RGBColor
 
@@ -37,8 +34,6 @@ class MotionBackdropView(context: Context) : View(context) {
             shader = RuntimeShader(MotionWallpaperShaders.source(value))
             paint.shader = shader
         }
-    var audioEnergy: Float = 0f
-    var bassEnergy: Float = 0f
     var ecoMode: Boolean = false
 
     private val currentColors = Array(4) { i -> RGBColor.defaultPalette[i].floatArray.copyOf() }
@@ -78,8 +73,8 @@ class MotionBackdropView(context: Context) : View(context) {
             currentColors[i][1] += (t[1] - currentColors[i][1]) * 0.035f
             currentColors[i][2] += (t[2] - currentColors[i][2]) * 0.035f
         }
-        smoothedEnergy += (audioEnergy - smoothedEnergy) * 0.12f
-        smoothedBass += (bassEnergy - smoothedBass) * 0.16f
+        smoothedEnergy += (LiveBeat.energy - smoothedEnergy) * 0.12f
+        smoothedBass += (LiveBeat.bass - smoothedBass) * 0.16f
 
         val elapsed = 40f + (SystemClock.elapsedRealtime() - startMs) / 1000f
         shader.setFloatUniform("uResolution", w, h)
@@ -99,8 +94,6 @@ class MotionBackdropView(context: Context) : View(context) {
 fun AgslMotionBackdrop(
     colors: List<RGBColor>,
     preset: Int,
-    audioEnergy: Float,
-    bassEnergy: Float,
     ecoMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -112,31 +105,8 @@ fun AgslMotionBackdrop(
             }
             view.targetColors = arr
             view.preset = preset
-            view.audioEnergy = audioEnergy
-            view.bassEnergy = bassEnergy
             view.ecoMode = ecoMode
         },
         modifier = modifier.fillMaxSize()
     )
-}
-
-/** One still frame of a moving wallpaper, cheap enough for a page full of thumbnails. */
-@Composable
-fun MotionBackdropStill(colors: List<RGBColor>, preset: Int, modifier: Modifier = Modifier, seconds: Float = 46f) {
-    val brush = remember(colors, preset, seconds) {
-        RuntimeShader(MotionWallpaperShaders.source(preset)).also { shader ->
-            shader.setFloatUniform("uTime", seconds)
-            shader.setFloatUniform("uAudioEnergy", 0.3f)
-            shader.setFloatUniform("uBassEnergy", 0.2f)
-            for (i in 0 until 4) {
-                val c = colors.getOrElse(i) { RGBColor.defaultPalette[i] }.floatArray
-                shader.setFloatUniform("uColor$i", c[0], c[1], c[2], 1f)
-            }
-        }
-    }
-    Spacer(modifier.drawWithCache {
-        brush.setFloatUniform("uResolution", size.width, size.height)
-        val fill = ShaderBrush(brush)
-        onDrawBehind { drawRect(fill) }
-    })
 }

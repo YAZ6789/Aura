@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
@@ -101,11 +102,16 @@ import com.aura.foldmusic.models.formatPlaybackTime
 import com.aura.foldmusic.rendering.AgslMotionBackdrop
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.ui.components.ArtSpots
 import com.aura.foldmusic.ui.components.AudioSpectrumView
 import com.aura.foldmusic.ui.components.AuraIcons
 import com.aura.foldmusic.ui.components.GlassCircleButton
 import com.aura.foldmusic.ui.components.LiquidScrubber
 import com.aura.foldmusic.ui.components.MotionArtworkView
+import com.aura.foldmusic.ui.components.artSpot
+import com.aura.foldmusic.ui.screens.decks.CassetteTapeDeck
+import com.aura.foldmusic.ui.screens.decks.VinylTurntableDeck
+import com.aura.foldmusic.models.LaptopPlayer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -155,7 +161,8 @@ fun FullScreenStageView(
 
         // Layer 2: Unfolded Split / Cinema OR Flex Tabletop Stage
         val layout = when {
-            foldInfo.posture == FoldPosture.FLEX_TABLETOP && state.glowSettings.flexModeEnabled -> StageLayout.TABLETOP
+            foldInfo.posture == FoldPosture.FLEX_TABLETOP -> StageLayout.TABLETOP
+            foldInfo.posture == FoldPosture.FLEX_BOOK && showingRightPanel -> StageLayout.BOOK
             showingRightPanel && isPortrait -> StageLayout.STACKED
             showingRightPanel -> StageLayout.SPLIT
             else -> StageLayout.COVER
@@ -174,8 +181,9 @@ fun FullScreenStageView(
                 state = state,
                 controller = controller,
                 accent = accent,
-                hingeTopPx = foldInfo.hingeBoundsTopPx,
-                hingeBottomPx = foldInfo.hingeBoundsBottomPx,
+                hingeTopPx = foldInfo.hingeStartPx,
+                hingeBottomPx = foldInfo.hingeEndPx,
+                turned = foldInfo.turn != 0,
                 modifier = Modifier.fillMaxSize()
             )
         } else if (shown == StageLayout.STACKED) {
@@ -201,6 +209,37 @@ fun FullScreenStageView(
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .padding(start = 32.dp, end = 32.dp, top = 8.dp, bottom = 76.dp)
+                )
+            }
+        } else if (shown == StageLayout.BOOK) {
+            // Two pages, with nothing near the crease
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val density = LocalDensity.current
+                val start = with(density) { foldInfo.hingeStartPx.toDp() }
+                val end = with(density) { foldInfo.hingeEndPx.toDp() }
+                val known = start > maxWidth * 0.25f && end < maxWidth * 0.75f
+                val left = if (known) start else maxWidth / 2
+                val right = maxWidth - (if (known) end else maxWidth / 2)
+                val page = Modifier.fillMaxHeight().padding(vertical = 12.dp)
+                Box(Modifier.fillMaxSize().drawWithContent {
+                    val at = left.toPx() / size.width
+                    val reach = 46.dp.toPx() / size.width
+                    drawRect(Brush.horizontalGradient(at - reach to Color.Transparent, at to Color.Black.copy(alpha = 0.55f), at + reach to Color.Transparent))
+                })
+                LeftSplitPlayerStage(
+                    state = state,
+                    controller = controller,
+                    accent = accent,
+                    asPage = true,
+                    onOpenArtist = { controller.setStageRightPanel(StageRightPanel.ARTIST) },
+                    modifier = page.width(left).padding(start = 12.dp, end = 14.dp).stagePage()
+                )
+                RightContentStage(
+                    state = state,
+                    controller = controller,
+                    onImportLocalAudio = onImportLocalAudio,
+                    modifier = page.align(Alignment.TopEnd).width(right).padding(start = 14.dp, end = 12.dp).stagePage()
+                        .statusBarsPadding().padding(top = 56.dp, bottom = 72.dp, start = 20.dp, end = 18.dp)
                 )
             }
         } else if (shown == StageLayout.SPLIT) {
@@ -260,12 +299,12 @@ fun FullScreenStageView(
             Spacer(Modifier.width(10.dp))
             GlassCircleButton(
                 icon = AuraIcons.Playlist.vector,
-                contentDescription = "Your library",
+                contentDescription = "Your covers",
                 size = 38.dp,
                 iconSize = 18.dp,
                 onClick = {
                     controller.triggerControlHaptic()
-                    controller.openLibrary()
+                    controller.openShelf()
                 }
             )
 
@@ -316,7 +355,7 @@ fun FullScreenStageView(
         }
 
         // Layer 4: Bottom-Right Panel Switcher Dock (Click active Lyrics/Queue/Artist again -> Centered Cinema!)
-        if (!(foldInfo.posture == FoldPosture.FLEX_TABLETOP && state.glowSettings.flexModeEnabled)) {
+        if (foldInfo.posture != FoldPosture.FLEX_TABLETOP) {
             BottomRightPanelDock(
                 showingRightPanel = showingRightPanel,
                 activePanel = state.stageRightPanel,
@@ -341,7 +380,10 @@ fun FullScreenStageView(
     }
 }
 
-private enum class StageLayout { SPLIT, STACKED, COVER, TABLETOP }
+private enum class StageLayout { SPLIT, BOOK, STACKED, COVER, TABLETOP }
+
+private fun Modifier.stagePage() = clip(RoundedCornerShape(28.dp)).background(Color.Black.copy(alpha = 0.26f))
+    .border(0.8.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(28.dp))
 
 @Composable
 private fun StageBackdropLayer(state: AuraUiState, accent: Color) {
@@ -355,8 +397,6 @@ private fun StageBackdropLayer(state: AuraUiState, accent: Color) {
                 AgslMotionBackdrop(
                     colors = state.activeGlowColors,
                     preset = 4,
-                    audioEnergy = state.audioEnergy,
-                    bassEnergy = state.bassEnergy,
                     ecoMode = eco
                 )
                 Crossfade(state.currentArtwork, animationSpec = tween(900), label = "backdrop_art") { bmp ->
@@ -385,8 +425,6 @@ private fun StageBackdropLayer(state: AuraUiState, accent: Color) {
                 AgslMotionBackdrop(
                     colors = colors,
                     preset = gs.motionWallpaper.presetIndex,
-                    audioEnergy = state.audioEnergy,
-                    bassEnergy = state.bassEnergy,
                     ecoMode = eco
                 )
                 Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.18f)))
@@ -409,7 +447,6 @@ private fun WallpaperBackdrop(url: String?, state: AuraUiState, accent: Color) {
                 imageUrl = url,
                 fallbackColors = state.activeGlowColors,
                 isPlaying = state.isPlaying,
-                bassEnergy = state.bassEnergy * 0.5f,
                 enableMotion = true,
                 cornerRadius = 0.dp,
                 modifier = Modifier.fillMaxSize()
@@ -417,9 +454,7 @@ private fun WallpaperBackdrop(url: String?, state: AuraUiState, accent: Color) {
         } else {
             AgslMotionBackdrop(
                 colors = state.activeGlowColors,
-                preset = 0,
-                audioEnergy = state.audioEnergy,
-                bassEnergy = state.bassEnergy
+                preset = 0
             )
         }
         if (state.glowSettings.wallpaperTintWithGlowColors) {
@@ -449,7 +484,8 @@ private fun LeftSplitPlayerStage(
     accent: Color,
     onOpenArtist: () -> Unit,
     modifier: Modifier = Modifier,
-    fadeDown: Boolean = false
+    fadeDown: Boolean = false,
+    asPage: Boolean = false
 ) {
     var swipeAccum by remember { mutableFloatStateOf(0f) }
 
@@ -466,10 +502,11 @@ private fun LeftSplitPlayerStage(
             )
         }
     ) {
-        if (state.glowSettings.backgroundMode == StageBackgroundMode.ALBUM_ART_MOTION) {
+        if (state.glowSettings.backgroundMode == StageBackgroundMode.ALBUM_ART_MOTION && !asPage) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .artSpot(ArtSpots.STAGE)
                     .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                     .drawWithContent {
                         drawContent()
@@ -491,7 +528,6 @@ private fun LeftSplitPlayerStage(
                     bitmap = state.currentArtwork,
                     fallbackColors = state.activeGlowColors,
                     isPlaying = state.isPlaying,
-                    bassEnergy = state.bassEnergy,
                     enableMotion = true,
                     cornerRadius = 0.dp,
                     modifier = Modifier.fillMaxSize()
@@ -517,12 +553,12 @@ private fun LeftSplitPlayerStage(
                     bitmap = state.currentArtwork,
                     fallbackColors = state.activeGlowColors,
                     isPlaying = state.isPlaying,
-                    bassEnergy = state.bassEnergy,
                     enableMotion = true,
                     cornerRadius = 28.dp,
                     modifier = Modifier
                         .sizeIn(maxWidth = 380.dp, maxHeight = 380.dp)
                         .aspectRatio(1f)
+                        .artSpot(ArtSpots.STAGE)
                         .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(28.dp))
                 )
             }
@@ -558,7 +594,6 @@ private fun CenteredCinemaAlbumStage(
             bitmap = state.currentArtwork,
             fallbackColors = state.activeGlowColors,
             isPlaying = state.isPlaying,
-            bassEnergy = state.bassEnergy,
             enableMotion = true,
             cornerRadius = 30.dp,
             modifier = Modifier
@@ -579,6 +614,7 @@ private fun CenteredCinemaAlbumStage(
     }
 }
 
+/** Standing like a laptop: cover and lyrics on the half that faces you, something to touch on the half that lies flat. */
 @Composable
 private fun FlexTabletopStage(
     state: AuraUiState,
@@ -586,59 +622,75 @@ private fun FlexTabletopStage(
     accent: Color,
     hingeTopPx: Int,
     hingeBottomPx: Int,
+    turned: Boolean,
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(modifier = modifier) {
-    // Upper half ends exactly at the hinge; controls sit flat on the lower half
-    val density = LocalDensity.current
-    val hingeTop = with(density) { hingeTopPx.toDp() }
-    val hingeGap = with(density) { (hingeBottomPx - hingeTopPx).coerceAtLeast(0).toDp() }
-    val upperHeight = if (hingeTop > maxHeight * 0.25f && hingeTop < maxHeight * 0.75f) hingeTop else maxHeight / 2
-    Column(modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 18.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-            modifier = Modifier.height(upperHeight).fillMaxWidth().statusBarsPadding().padding(top = 60.dp, bottom = 16.dp)
-        ) {
-            MotionArtworkView(
-                bitmap = state.currentArtwork,
-                fallbackColors = state.activeGlowColors,
-                isPlaying = state.isPlaying,
-                bassEnergy = state.bassEnergy,
-                enableMotion = true,
-                cornerRadius = 24.dp,
-                modifier = Modifier
-                    .weight(0.8f)
-                    .aspectRatio(1f)
-                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
-            )
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                SyncedLyricsView(state = state, controller = controller, compactMode = true)
-            }
-        }
-
-        Spacer(Modifier.height(hingeGap + 16.dp))
-
-        Column(
-            verticalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterVertically),
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(Color.Black.copy(alpha = 0.44f))
-                .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
-                .padding(20.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(state.currentTrack?.title ?: "Nothing playing", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(state.currentTrack?.artist ?: "Start a song in Spotify or any music app", color = Color.White.copy(alpha = 0.70f), fontSize = 14.sp, maxLines = 1)
+        val density = LocalDensity.current
+        val hingeTop = with(density) { hingeTopPx.toDp() }
+        val hingeGap = with(density) { (hingeBottomPx - hingeTopPx).coerceAtLeast(0).toDp() }
+        val upperHeight = if (hingeTop > maxHeight * 0.25f && hingeTop < maxHeight * 0.75f) hingeTop else maxHeight / 2
+        val player = state.glowSettings.laptopPlayer
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.height(upperHeight).fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    modifier = Modifier.fillMaxSize().statusBarsPadding().padding(start = 28.dp, end = 28.dp, top = 68.dp, bottom = 20.dp)
+                ) {
+                    MotionArtworkView(
+                        bitmap = state.currentArtwork,
+                        fallbackColors = state.activeGlowColors,
+                        isPlaying = state.isPlaying,
+                        enableMotion = true,
+                        cornerRadius = 24.dp,
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+                    )
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        SyncedLyricsView(state = state, controller = controller, compactMode = true)
+                    }
                 }
-                AudioSpectrumView(bands = state.spectrumBands, colors = state.activeGlowColors, isPlaying = state.isPlaying, barCount = 10, maxHeight = 24.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 14.dp)) {
+                    if (turned) GlassCircleButton(
+                        icon = Icons.Rounded.ScreenRotation, contentDescription = "Turn upside down", size = 44.dp, iconSize = 20.dp,
+                        onClick = { controller.triggerControlHaptic(); controller.updateGlowSettings { it.copy(flexFlipped = !it.flexFlipped) } }
+                    )
+                    GlassCircleButton(
+                        icon = when (player.next) { LaptopPlayer.RECORD -> AuraIcons.RecordPlayer; LaptopPlayer.TAPE -> AuraIcons.Tape; LaptopPlayer.PLAIN -> AuraIcons.Sliders }.vector,
+                        contentDescription = "Show the ${player.next.title.lowercase()}", size = 44.dp, iconSize = 20.dp,
+                        onClick = { controller.triggerControlHaptic(); controller.updateGlowSettings { it.copy(laptopPlayer = it.laptopPlayer.next) } }
+                    )
+                }
             }
-            StageControlsBlock(state = state, controller = controller, accent = accent, showHeader = false, onArtistClick = {})
+            Spacer(Modifier.height(hingeGap))
+            Crossfade(player, animationSpec = tween(320), label = "flex_lower", modifier = Modifier.weight(1f).fillMaxWidth()) { shown ->
+                if (shown == LaptopPlayer.RECORD) VinylTurntableDeck(state = state, controller = controller, onTable = true)
+                else if (shown == LaptopPlayer.TAPE) CassetteTapeDeck(state = state, controller = controller, onTable = true)
+                else Column(
+                    verticalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterVertically),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding()
+                        .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 18.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color.Black.copy(alpha = 0.44f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(24.dp))
+                        .padding(24.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(state.currentTrack?.title ?: "Nothing playing", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(state.currentTrack?.artist ?: "Start a song in Spotify or any music app", color = Color.White.copy(alpha = 0.70f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        AudioSpectrumView(colors = state.activeGlowColors, isPlaying = state.isPlaying, barCount = 10, maxHeight = 24.dp)
+                    }
+                    StageControlsBlock(state = state, controller = controller, accent = accent, showHeader = false, onArtistClick = {})
+                }
+            }
         }
-    }
     }
 }
 

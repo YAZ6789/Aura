@@ -17,16 +17,6 @@ enum class MusicSourceKind(val title: String) {
     SYSTEM_MEDIA("Other Audio"),
     LOCAL_FILES("Local Files");
 
-    val badgeColor: Color
-        get() = when (this) {
-            AUTO -> Color(0xFF73ADFF)
-            SPOTIFY -> Color(0xFF1FD661)
-            APPLE_MUSIC -> Color(0xFFFA3D5C)
-            YOUTUBE_MUSIC -> Color(0xFFFF2424)
-            SAMSUNG_MUSIC -> Color(0xFF5288FF)
-            SYSTEM_MEDIA -> Color(0xFFA685FF)
-            LOCAL_FILES -> Color(0xFFF5AD47)
-        }
 }
 
 data class LyricWord(
@@ -118,8 +108,6 @@ data class Track(
     val artworkCacheKey: String? = null,
     val fallbackColors: List<RGBColor> = RGBColor.defaultPalette,
     val lyrics: List<LyricLine> = emptyList(),
-    val artistProfile: ArtistProfile? = null,
-    val isFavorite: Boolean = false
 )
 
 @Serializable
@@ -143,44 +131,12 @@ data class RGBColor(
             b.coerceIn(0.0, 1.0).toFloat()
         )
 
-    fun toHsv(): FloatArray {
-        val out = FloatArray(3)
-        android.graphics.Color.RGBToHSV(
-            (r.coerceIn(0.0, 1.0) * 255).toInt(),
-            (g.coerceIn(0.0, 1.0) * 255).toInt(),
-            (b.coerceIn(0.0, 1.0) * 255).toInt(),
-            out
-        )
-        return out
-    }
-
-    fun mixed(with: RGBColor, t: Double): RGBColor {
-        val clamped = min(max(t, 0.0), 1.0)
-        return RGBColor(
-            r = r + (with.r - r) * clamped,
-            g = g + (with.g - g) * clamped,
-            b = b + (with.b - b) * clamped
-        )
-    }
-
     companion object {
         fun fromHex(hex: Long): RGBColor = RGBColor(
             r = ((hex shr 16) and 0xFF) / 255.0,
             g = ((hex shr 8) and 0xFF) / 255.0,
             b = (hex and 0xFF) / 255.0
         )
-
-        fun fromHsv(hueDegrees: Float, saturation: Float, value: Float): RGBColor {
-            val h = ((hueDegrees % 360f) + 360f) % 360f
-            val argb = android.graphics.Color.HSVToColor(
-                floatArrayOf(h, saturation.coerceIn(0f, 1f), value.coerceIn(0f, 1f))
-            )
-            return RGBColor(
-                r = android.graphics.Color.red(argb) / 255.0,
-                g = android.graphics.Color.green(argb) / 255.0,
-                b = android.graphics.Color.blue(argb) / 255.0
-            )
-        }
 
         val defaultPalette: List<RGBColor> = listOf(
             fromHex(0x38BDF8),
@@ -190,13 +146,6 @@ data class RGBColor(
         )
     }
 }
-
-data class AudioOutputDevice(
-    val id: Int,
-    val name: String,
-    val type: Int,
-    val isDefault: Boolean
-)
 
 fun formatPlaybackTime(seconds: Double): String {
     val clamped = max(0, seconds.toInt())

@@ -164,6 +164,7 @@ private fun Playlists(controller: AuraController) {
             val found = listOf(library.playlists.size to "playlists", library.albums.size to "albums").filter { it.first > 0 }.joinToString(", ") { "${it.first} ${it.second}" }
             ActionRow("Open your library", found.ifEmpty { if (library.isLoading) "Loading" else null }, AuraIcons.Playlist) { controller.openLibrary() }
             Line()
+            library.lastStart?.let { Note("Last pick: $it", Modifier.padding(horizontal = Edge, vertical = 12.dp)); Line() }
             ActionRow("Log out", library.userName.takeIf { it.isNotBlank() }?.let { "Logged in as $it" }, ending = null) { controller.spotify.logOut() }
         } else {
             library.error?.let { Note(it, Modifier.padding(horizontal = Edge).padding(bottom = 10.dp), color = Paper.Ink) }

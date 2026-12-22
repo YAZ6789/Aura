@@ -208,7 +208,7 @@ fun CoverScreenDecksView(
             // A player that is out of sight rests, and starts up again as it comes into view
             val inView by remember { derivedStateOf { abs(pagerState.currentPage - page + pagerState.currentPageOffsetFraction) < 0.999f } }
             var resting by remember { mutableStateOf<AuraUiState?>(null) }
-            val shown = if (inView) { resting = null; state } else resting ?: state.copy(isPlaying = false, audioEnergy = 0f, bassEnergy = 0f).also { resting = it }
+            val shown = if (inView) { resting = null; state } else resting ?: state.copy(isPlaying = false).also { resting = it }
 
             Box(
                 modifier = Modifier

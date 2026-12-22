@@ -96,7 +96,7 @@ internal fun WallpapersPage(state: AuraUiState, controller: AuraController, onPi
                 else -> when (val w = everyWallpaper.firstOrNull { it.id == id }) {
                     is Paperlike.Moving -> AgslMotionBackdrop(
                         if (gs.wallpaperTintWithGlowColors) state.activeGlowColors else w.preset.previewColors,
-                        w.preset.presetIndex, state.audioEnergy, state.bassEnergy, modifier = Modifier.fillMaxSize()
+                        w.preset.presetIndex, modifier = Modifier.fillMaxSize()
                     )
                     is Paperlike.Photo -> AuraAsyncImage(w.photo.thumbnailUrl, null, modifier = Modifier.fillMaxSize())
                     null -> Unit

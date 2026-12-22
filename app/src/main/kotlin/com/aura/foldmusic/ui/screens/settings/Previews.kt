@@ -1,5 +1,8 @@
 package com.aura.foldmusic.ui.screens.settings
 
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.LaunchedEffect
+import com.aura.foldmusic.services.LiveBeat
 import android.graphics.Bitmap
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -110,10 +113,14 @@ internal fun GlowPreview(state: AuraUiState, colors: List<RGBColor>, modifier: M
     box.cornerRadiusDp = max(24f, gs.unfoldedCornerRadius.toFloat())
     box.audioReactive = gs.audioReactive
     box.isPlaying = state.isPlaying
-    box.audioEnergy = state.audioEnergy
-    box.bassEnergy = state.bassEnergy
-    box.beatPulse = state.beatPulse
-    box.spectrumBands = state.spectrumBands.toFloatArray()
+    LaunchedEffect(box) {
+        snapshotFlow { LiveBeat.bands }.collect {
+            box.audioEnergy = LiveBeat.energy
+            box.bassEnergy = LiveBeat.bass
+            box.beatPulse = LiveBeat.pulse
+            box.spectrumBands = it.toFloatArray()
+        }
+    }
     Box(modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xFF0B0B0C)), contentAlignment = Alignment.Center) {
         InAppEdgeLightOverlay(box, Triple(gs, state.isPlaying, colors))
     }
@@ -142,6 +149,7 @@ internal fun IpodDrawing(skin: IpodSkin, art: Bitmap?, palette: List<Color>, mod
     val wheelW by animateFloatAsState(skin.era.wheelWidth, tween(320), label = "wheelw")
     val image = rememberArt(art)
     val era = skin.era
+    val tallness by animateFloatAsState(era.screenRatio, tween(320), label = "tallness")
     Canvas(modifier) {
         val h = size.height
         val w = h * 0.597f
@@ -151,7 +159,7 @@ internal fun IpodDrawing(skin: IpodSkin, art: Bitmap?, palette: List<Color>, mod
         drawRoundRect(Color.White.copy(alpha = 0.28f), Offset(x0, 0f), Size(w, h), r, style = Stroke(1.dp.toPx()))
         // Screen
         val sw = w * screenW
-        val sh = sw * 0.75f
+        val sh = sw * tallness
         val sx = x0 + (w - sw) / 2
         val sy = w * 0.09f
         val glass = Path().apply { addRoundRect(RoundRect(Rect(Offset(sx, sy), Size(sw, sh)), CornerRadius(w * 0.02f))) }
@@ -160,6 +168,14 @@ internal fun IpodDrawing(skin: IpodSkin, art: Bitmap?, palette: List<Color>, mod
             val inset = w * 0.02f
             drawRect(era.lcdPaper, Offset(sx + inset, sy + inset), Size(sw - inset * 2, sh - inset * 2))
             val ink = if (era.colorScreen) Color(0xFF23262B) else Color(0xFF39423E)
+            if (era.screenRatio > 1f) {
+                art(image, Offset(sx + inset, sy + inset + sh * 0.07f), Size(sw - inset * 2, sw - inset * 2), palette)
+                listOf(0.80f to 0.56f, 0.87f to 0.36f).forEach { (y, len) ->
+                    drawLine(ink.copy(alpha = if (y < 0.85f) 1f else 0.6f), Offset(sx + sw * (1 - len) / 2, sy + sh * y), Offset(sx + sw * (1 + len) / 2, sy + sh * y), sw * 0.035f, StrokeCap.Round)
+                }
+                drawLine(ink.copy(alpha = 0.3f), Offset(sx + sw * 0.12f, sy + sh * 0.94f), Offset(sx + sw * 0.88f, sy + sh * 0.94f), sw * 0.03f, StrokeCap.Round)
+                return@clipPath
+            }
             val side = sh * 0.46f
             val ax = sx + sw * 0.08f
             val ay = sy + sh * 0.25f
