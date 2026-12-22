@@ -1,0 +1,29 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.62"
+        android:scaleY="0.62"
+        android:translateX="23"
+        android:translateY="23">
+        <!-- Center radiant 4-point geometric aperture star -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M50,14 Q56,44 86,50 Q56,56 50,86 Q44,56 14,50 Q44,44 50,14 Z" />
+        <!-- Four architectural corner crescents -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M10,42 C10,18 18,10 42,10 Q26,26 10,42 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M58,10 C82,10 90,18 90,42 Q74,26 58,10 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M90,58 C90,82 82,90 58,90 Q74,74 90,58 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M42,90 C18,90 10,82 10,58 Q26,74 42,90 Z" />
+    </group>
+</vector>
