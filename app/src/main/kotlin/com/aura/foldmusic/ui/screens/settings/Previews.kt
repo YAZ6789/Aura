@@ -1,16 +1,13 @@
 package com.aura.foldmusic.ui.screens.settings
 
+import com.aura.foldmusic.ui.components.paced
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import com.aura.foldmusic.services.LiveBeat
 import android.graphics.Bitmap
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -79,13 +76,12 @@ internal fun ArtThumb(art: Bitmap?, size: Dp, radius: Dp = 12.dp) {
 
 /** Four colors melting into each other: how a set of colors feels, not just what it contains. */
 @Composable
-internal fun ColorField(colors: List<RGBColor>, modifier: Modifier = Modifier) {
+internal fun ColorField(colors: List<RGBColor>, playing: Boolean, modifier: Modifier = Modifier) {
     val base by animateColorAsState(ColorLab.backdrop(colors.first()).composeColor, tween(500), label = "field")
     val spots = List(4) { i -> animateColorAsState(colors[i % colors.size].composeColor, tween(500), label = "field$i").value }
-    val drift by rememberInfiniteTransition(label = "field").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Reverse), label = "drift"
-    )
+    val turn = rememberTurn(playing, 18f)
     Canvas(modifier) {
+        val drift = (turn() / 180f).let { if (it <= 1f) it else 2f - it } // there and back
         drawRect(base)
         val reach = size.width * 0.52f
         val at = listOf(
@@ -226,7 +222,7 @@ internal fun TurntableDrawing(design: TurntableDesign, record: RecordStyle, art:
     val plinth by animateColorAsState(design.plinth, tween(320), label = "plinth")
     val accent by animateColorAsState(design.accent, tween(320), label = "accent")
     val platter by animateColorAsState(design.platter, tween(320), label = "platter")
-    val spin by rememberInfiniteTransition(label = "spin").animateFloat(0f, 360f, infiniteRepeatable(tween(3600, easing = LinearEasing)), label = "spin")
+    val spin = rememberTurn(playing, 3.6f)
     val image = rememberArt(art)
     val shades = record.swatches(palette)
     Canvas(modifier) {
@@ -240,7 +236,7 @@ internal fun TurntableDrawing(design: TurntableDesign, record: RecordStyle, art:
         val r = h * 0.42f
         drawCircle(Color.Black.copy(alpha = 0.22f), r + 3.dp.toPx(), c + Offset(0f, 2.dp.toPx()))
         drawCircle(platter, r + 1.5.dp.toPx(), c)
-        rotate(if (playing) spin else 0f, c) {
+        rotate(spin(), c) {
             val disc = Path().apply { addOval(Rect(c, r * 0.96f)) }
             when (record) {
                 RecordStyle.PICTURE -> clipPath(disc) { art(image, c - Offset(r, r), Size(r * 2, r * 2), palette) }
@@ -284,7 +280,7 @@ internal fun TapeDrawing(design: CassetteDesign, art: Bitmap?, palette: List<Col
     val shell by animateColorAsState(design.shell, tween(320), label = "shell")
     val accent by animateColorAsState(design.accent, tween(320), label = "accent")
     val key by animateColorAsState(design.key, tween(320), label = "key")
-    val spin by rememberInfiniteTransition(label = "reels").animateFloat(0f, 360f, infiniteRepeatable(tween(4200, easing = LinearEasing)), label = "reels")
+    val spin = rememberTurn(playing, 4.2f)
     val image = rememberArt(art)
     Canvas(modifier) {
         // The player
@@ -333,7 +329,7 @@ internal fun TapeDrawing(design: CassetteDesign, art: Bitmap?, palette: List<Col
             val c = win + Offset(ws.width * x, ws.height / 2)
             drawCircle(Color(0xFF4B3A30), ws.height * (0.42f + pack * 0.1f), c)
             drawCircle(Color(0xFFF2EDE1), ws.height * 0.34f, c)
-            rotate(if (playing) spin else 0f, c) {
+            rotate(spin(), c) {
                 repeat(6) { i -> rotate(i * 60f, c) { drawLine(Color(0xFF17161A), c + Offset(0f, -ws.height * 0.30f), c + Offset(0f, -ws.height * 0.19f), h * 0.022f, StrokeCap.Round) } }
             }
         }
@@ -347,4 +343,12 @@ internal fun TapeDrawing(design: CassetteDesign, art: Bitmap?, palette: List<Col
             door, doorSize, CornerRadius(ph * 0.04f)
         )
     }
+}
+
+/** Degrees gone round, once in [seconds] while [on]. It stays where it got to, and costs nothing standing still. */
+@Composable
+private fun rememberTurn(on: Boolean, seconds: Float): () -> Float {
+    val angle = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(on) { if (on) paced { dt -> angle.floatValue = (angle.floatValue + dt * 360f / seconds) % 360f; true } }
+    return { angle.floatValue }
 }

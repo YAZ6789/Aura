@@ -90,7 +90,7 @@ internal fun MixEditor(state: AuraUiState, controller: AuraController, editing: 
     val tone = tones[chosen]
 
     Box(Modifier.padding(horizontal = Edge).padding(top = 8.dp).fillMaxWidth().height(130.dp).clip(RoundedCornerShape(24.dp))) {
-        ColorField(colors, Modifier.fillMaxSize())
+        ColorField(colors, state.isPlaying, Modifier.fillMaxSize())
         PillButton("Surprise me", Modifier.align(Alignment.BottomStart).padding(14.dp), AuraIcons.Surprise, strong = false) {
             ColorLab.harmony(Random.nextFloat() * 360f).forEachIndexed { i, c -> tones[i] = c.tone() }
         }

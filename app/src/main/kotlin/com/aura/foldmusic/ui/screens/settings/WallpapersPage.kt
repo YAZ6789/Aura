@@ -92,7 +92,7 @@ internal fun WallpapersPage(state: AuraUiState, controller: AuraController, onPi
     Box(Modifier.findable("wallpaper").padding(horizontal = Edge).padding(top = 8.dp).fillMaxWidth().aspectRatio(1.55f).clip(RoundedCornerShape(24.dp)).background(Paper.Raised)) {
         Crossfade(Triple(gs.backgroundMode, selected?.id, gs.customWallpaperUri), animationSpec = tween(350), label = "wallpaper") { (mode, id, uri) ->
             when (mode) {
-                StageBackgroundMode.ALBUM_ART_MOTION -> ColorField(state.albumPalette, Modifier.fillMaxSize())
+                StageBackgroundMode.ALBUM_ART_MOTION -> ColorField(state.albumPalette, state.isPlaying, Modifier.fillMaxSize())
                 StageBackgroundMode.CUSTOM_IMAGE -> AuraAsyncImage(uri, null, modifier = Modifier.fillMaxSize())
                 else -> when (val w = everyWallpaper.firstOrNull { it.id == id }) {
                     is Paperlike.Moving -> AgslMotionBackdrop(

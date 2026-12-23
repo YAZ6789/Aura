@@ -1,8 +1,11 @@
 package com.aura.foldmusic.services
 
+import java.nio.ByteBuffer
+import com.aura.foldmusic.ui.components.readPicture
+import com.aura.foldmusic.TroubleLog
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.media.AudioAttributes
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
@@ -29,8 +32,10 @@ class LocalAudioPlayer(
 
     fun loadAndPlay(uri: Uri, autoplay: Boolean = true): Double? {
         stop()
+        var made: MediaPlayer? = null
         return runCatching {
             val mp = MediaPlayer().apply {
+                made = this
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -40,11 +45,12 @@ class LocalAudioPlayer(
                 setDataSource(context, uri)
                 prepare()
                 setOnCompletionListener { onTrackFinished() }
+                setOnErrorListener { _, what, extra -> TroubleLog.note(IllegalStateException("Player error $what/$extra")); true }
                 if (autoplay) start()
             }
             mediaPlayer = mp
             (mp.duration / 1000.0).coerceAtLeast(1.0)
-        }.getOrNull()
+        }.onFailure { runCatching { made?.release() } }.getOrNull()
     }
 
     fun play() {
@@ -90,7 +96,7 @@ class LocalAudioPlayer(
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()?.let { durationSec = (it / 1000.0).coerceAtLeast(1.0) }
             retriever.embeddedPicture?.let { bytes ->
-                artwork = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                artwork = readPicture(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), 900)
             }
         } catch (_: Exception) {
         } finally {

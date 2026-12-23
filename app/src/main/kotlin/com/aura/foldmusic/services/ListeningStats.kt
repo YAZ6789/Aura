@@ -98,7 +98,7 @@ class ListeningStats(private val dir: File, private val zone: () -> ZoneId = { Z
 
     private fun file(month: String) = File(dir, "$month.json")
 
-    private fun read(month: String): HeardMonth = runCatching { json.decodeFromString<HeardMonth>(file(month).readText()) }.getOrNull() ?: HeardMonth(month)
+    private fun read(month: String): HeardMonth = runCatching { json.decodeFromString<HeardMonth>(file(month).readText()) }.getOrElse { TroubleLog.keepUnreadable(file(month), it); HeardMonth(month) }
 
     suspend fun load(month: String): HeardMonth = if (month == id) snapshot() else withContext(Dispatchers.IO) { read(month) }
 

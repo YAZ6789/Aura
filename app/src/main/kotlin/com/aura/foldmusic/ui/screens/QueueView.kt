@@ -1,5 +1,7 @@
 package com.aura.foldmusic.ui.screens
 
+import com.aura.foldmusic.ui.components.Symbols
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,11 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -52,15 +49,17 @@ internal fun Modifier.softEnd(from: Float = 0.90f): Modifier = graphicsLayer(com
 fun QueueView(state: AuraUiState, controller: AuraController, onImportLocalAudio: () -> Unit, modifier: Modifier = Modifier) {
     val songs = state.upcomingTracks
     val mine = state.activeSource == MusicSourceKind.LOCAL_FILES
+    // A player may give two songs in its queue the same number, and a list can't have the same key twice
+    val keys = remember(songs) { val seen = HashMap<String, Int>(); songs.map { "${it.id}#${seen.merge(it.id, 1, Int::plus)}" } }
     fun play(t: Track) { controller.haptics.mechanicalClick(state.glowSettings.hapticControls); controller.selectTrack(t.id) }
 
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Text(state.upcomingTitle, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            if (state.canShuffle) GlassCircleButton(Icons.Rounded.Shuffle, "Shuffle", 44.dp, 19.dp, isActive = state.isShuffleEnabled, onClick = { controller.toggleShuffle() })
-            if (state.canShuffle) GlassCircleButton(Icons.Rounded.Repeat, "Repeat", 44.dp, 19.dp, isActive = state.isRepeatEnabled, onClick = { controller.toggleRepeat() })
+            if (state.canShuffle) GlassCircleButton(Symbols.Shuffle, "Shuffle", 44.dp, 19.dp, isActive = state.isShuffleEnabled, onClick = { controller.toggleShuffle() })
+            if (state.canShuffle) GlassCircleButton(Symbols.Repeat, "Repeat", 44.dp, 19.dp, isActive = state.isRepeatEnabled, onClick = { controller.toggleRepeat() })
             // Adding files only makes sense when your own files are playing, or when there is nothing else here
-            if (mine || songs.isEmpty()) GlassCircleButton(Icons.Rounded.Add, "Add music files", 44.dp, 20.dp, onClick = onImportLocalAudio)
+            if (mine || songs.isEmpty()) GlassCircleButton(Symbols.Add, "Add music files", 44.dp, 20.dp, onClick = onImportLocalAudio)
         }
 
         if (songs.isEmpty()) {
@@ -71,7 +70,7 @@ fun QueueView(state: AuraUiState, controller: AuraController, onImportLocalAudio
         }
 
         LazyColumn(Modifier.weight(1f).fillMaxWidth().softEnd(), contentPadding = PaddingValues(bottom = 40.dp)) {
-            itemsIndexed(songs, key = { _, t -> t.id }) { i, track ->
+            itemsIndexed(songs, key = { i, _ -> keys[i] }) { i, track ->
                 if (i == 0 && state.upcomingTitle == "Up Next") Row(
                     Modifier.animateItem().fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(18.dp)).clickable { play(track) }.padding(6.dp),
                     Arrangement.spacedBy(18.dp), Alignment.CenterVertically
@@ -84,7 +83,7 @@ fun QueueView(state: AuraUiState, controller: AuraController, onImportLocalAudio
                 } else SongRow(
                     track.title, track.artist, { play(track) }, Modifier.animateItem(), cover = { SongCover(controller, track, 54.dp) },
                     end = {
-                        if (i > 0 && mine) GlassCircleButton(Icons.Rounded.ArrowUpward, "Play this sooner", 44.dp, 18.dp, onClick = { controller.moveUpcomingTrackUp(track.id) })
+                        if (i > 0 && mine) GlassCircleButton(Symbols.ArrowUpward, "Play this sooner", 44.dp, 18.dp, onClick = { controller.moveUpcomingTrackUp(track.id) })
                     }
                 )
             }

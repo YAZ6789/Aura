@@ -261,13 +261,15 @@ object LyricsService {
         }.getOrNull()
     }
 
+    // Made once: names are cleaned up thousands of times while a library is gone through
+    private val titleExtras = listOf(
+        Regex("""\s*[(\[](feat\.?|ft\.?|with |remaster|\d{4} remaster|deluxe|radio edit|single|explicit|bonus|from )[^)\]]*[)\]]""", RegexOption.IGNORE_CASE),
+        Regex("""\s+-\s+(\d{4}\s+)?(remaster|single|radio edit|deluxe|mono|stereo|from |bonus|feat|with ).*$""", RegexOption.IGNORE_CASE)
+    )
+
     fun normalizeTitle(title: String): String {
         var s = title
-        val patterns = listOf(
-            Regex("""\s*[(\[](feat\.?|ft\.?|with |remaster|\d{4} remaster|deluxe|radio edit|single|explicit|bonus|from )[^)\]]*[)\]]""", RegexOption.IGNORE_CASE),
-            Regex("""\s+-\s+(\d{4}\s+)?(remaster|single|radio edit|deluxe|mono|stereo|from |bonus|feat|with ).*$""", RegexOption.IGNORE_CASE)
-        )
-        for (p in patterns) s = p.replace(s, "")
+        for (p in titleExtras) s = p.replace(s, "")
         return s.trim()
     }
 

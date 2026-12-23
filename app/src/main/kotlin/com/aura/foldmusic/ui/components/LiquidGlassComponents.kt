@@ -1,5 +1,7 @@
 package com.aura.foldmusic.ui.components
 
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -74,11 +76,15 @@ fun LiquidScrubber(
     onScrubBegan: () -> Unit = {},
     onScrubChanged: (Float) -> Unit,
     onScrubEnded: (Float) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** The bar left the screen while a finger was still dragging it. */
+    onScrubCancelled: () -> Unit = {}
 ) {
     var widthPx by remember { mutableFloatStateOf(1f) }
     var isDragging by remember { mutableStateOf(false) }
     var dragRatio by remember { mutableFloatStateOf(progress) }
+    val cancelled by rememberUpdatedState(onScrubCancelled)
+    DisposableEffect(Unit) { onDispose { if (isDragging) cancelled() } }
 
     val displayed = (if (isDragging) dragRatio else progress).coerceIn(0f, 1f)
     val animatedHeight by animateDpAsState(

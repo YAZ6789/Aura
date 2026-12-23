@@ -1,5 +1,10 @@
 package com.aura.foldmusic.ui.screens.settings
 
+import androidx.core.content.ContextCompat
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.content.pm.PackageManager
+import android.Manifest
 import com.aura.foldmusic.TroubleLog
 import androidx.compose.ui.platform.LocalContext
 import android.content.ClipboardManager
@@ -28,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import com.aura.foldmusic.models.HapticStrength
 import com.aura.foldmusic.models.OpenTo
@@ -114,7 +118,6 @@ internal fun TouchPage(state: AuraUiState, controller: AuraController) {
     val gs = state.glowSettings
     val haptics = controller.haptics
     val on = gs.hapticControls
-    val view = LocalView.current
 
     SwitchRow("vibration", "Vibration", "Small taps you feel when you turn, press and slide things", on) { v -> controller.updateGlowSettings { it.copy(hapticControls = v) } }
 
@@ -123,16 +126,16 @@ internal fun TouchPage(state: AuraUiState, controller: AuraController) {
             Box(Modifier.findable("strength")) {
                 Segments(HapticStrength.entries.map { it to it.title }, gs.hapticStrength) { s ->
                     controller.updateGlowSettings { it.copy(hapticStrength = s) }
-                    haptics.heavyDeckKey(on, view)
+                    haptics.heavyDeckKey(on)
                 }
             }
         }
         Group("Feel it", if (on) "Tap one to try it." else "Turn vibration on to try these.") {
             Row(Modifier.padding(horizontal = Edge).fillMaxWidth().height(116.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FeelTile("Wheel", AuraIcons.CoverScreen, Modifier.weight(1f)) { repeat(7) { haptics.clickWheelTick(on, view); delay(55) } }
-                FeelTile("Key", AuraIcons.Play, Modifier.weight(1f)) { haptics.heavyDeckKey(on, view); delay(260); haptics.keyPop(on) }
-                FeelTile("Needle", AuraIcons.RecordPlayer, Modifier.weight(1f)) { haptics.needleDrop(on, view) }
-                FeelTile("Tape", AuraIcons.Tape, Modifier.weight(1f)) { haptics.tapeFlipLatch(on, view) }
+                FeelTile("Wheel", AuraIcons.CoverScreen, Modifier.weight(1f)) { repeat(7) { haptics.clickWheelTick(on); delay(55) } }
+                FeelTile("Key", AuraIcons.Play, Modifier.weight(1f)) { haptics.heavyDeckKey(on); delay(260); haptics.keyPop(on) }
+                FeelTile("Needle", AuraIcons.RecordPlayer, Modifier.weight(1f)) { haptics.needleDrop(on) }
+                FeelTile("Tape", AuraIcons.Tape, Modifier.weight(1f)) { haptics.tapeFlipLatch(on) }
             }
         }
     }
@@ -177,6 +180,15 @@ private fun FeelTile(name: String, glyph: AuraGlyph, modifier: Modifier, play: s
 internal fun FoldPage(state: AuraUiState, controller: AuraController) {
     val gs = state.glowSettings
     val battery = state.batteryStatus
+    val context = LocalContext.current
+    // Without this the alert has no way to show
+    var testNext by remember { mutableStateOf(false) }
+    val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed -> if (allowed && testNext) controller.testBatteryNotification() }
+    fun notifying(test: Boolean): Boolean {
+        val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (!allowed) { testNext = test; askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        return allowed
+    }
 
     Group("What you see first") {
         Label("When I open the phone", Modifier.padding(horizontal = Edge).padding(bottom = 10.dp))
@@ -223,14 +235,14 @@ internal fun FoldPage(state: AuraUiState, controller: AuraController) {
     Group("Battery", "${battery.percentage}%, ${if (battery.isOnBattery) "not charging" else "plugged in"}") {
         SwitchRow("eco", "Save power on battery", "Edge lights move a little less smoothly and use about half the power", gs.ecoModeOnBattery) { v -> controller.updateGlowSettings { it.copy(ecoModeOnBattery = v) } }
         Line()
-        SwitchRow("lowBattery", "Low battery alert", on = gs.lowBatteryAlertEnabled) { v -> controller.updateGlowSettings { it.copy(lowBatteryAlertEnabled = v) } }
+        SwitchRow("lowBattery", "Low battery alert", on = gs.lowBatteryAlertEnabled) { v -> if (v) notifying(test = false); controller.updateGlowSettings { it.copy(lowBatteryAlertEnabled = v) } }
         if (gs.lowBatteryAlertEnabled) {
             SliderRow("alertAt", "Tell me at", gs.lowBatteryThreshold.toFloat(), 5f..50f, shown = "${gs.lowBatteryThreshold}%", marks = 9, snap = true) { v ->
                 controller.updateGlowSettings { it.copy(lowBatteryThreshold = (v / 5f).roundToInt() * 5) }
             }
-            ActionRow("Send a test alert", ending = null) { controller.testBatteryNotification() }
+            ActionRow("Send a test alert", ending = null) { if (notifying(test = true)) controller.testBatteryNotification() }
             Line()
-            SwitchRow("sleepLights", "Turn lights off below ${gs.lowBatteryThreshold}%", on = gs.autoSleepOnLowBattery) { v -> controller.updateGlowSettings { it.copy(autoSleepOnLowBattery = v) } }
+            SwitchRow("sleepLights", "Turn lights off below ${gs.lowBatteryThreshold}%", "They come back when you charge", gs.autoSleepOnLowBattery) { v -> controller.updateGlowSettings { it.copy(autoSleepOnLowBattery = v) } }
         }
     }
 
@@ -239,7 +251,6 @@ internal fun FoldPage(state: AuraUiState, controller: AuraController) {
     }
 
     // Only there when something did go wrong
-    val context = LocalContext.current
     val trouble = remember { TroubleLog.report(context) }
     if (trouble != null) Group("If Aura closed by itself", "This stays on your phone until you paste it somewhere.") {
         ActionRow("Copy the report", "What went wrong and when", key = "report", ending = null) {

@@ -1,5 +1,6 @@
 package com.aura.foldmusic.overlay
 
+import com.aura.foldmusic.TroubleLog
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -34,7 +35,7 @@ class AuraOverlayService : Service() {
         val shown = runCatching {
             createNotificationChannel()
             startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        }.isSuccess
+        }.onFailure { TroubleLog.note(it) }.isSuccess
         isStarting = false
         isRunning = shown
         if (shown && controller.wantsOverlayService()) return START_STICKY

@@ -1,5 +1,6 @@
 package com.aura.foldmusic.ui.overlays
 
+import com.aura.foldmusic.ui.components.Symbols
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,8 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -81,7 +80,7 @@ fun FloatingLyricsBarOverlayContent(
                     .background(Color.White.copy(alpha = 0.14f))
                     .clickable { controller.updateGlowSettings { it.copy(showFloatingLyricsBar = false) } }
             ) {
-                Icon(Icons.Rounded.Close, "Close Lyrics Bar", tint = Color.White, modifier = Modifier.size(13.dp))
+                Icon(Symbols.Close, "Close Lyrics Bar", tint = Color.White, modifier = Modifier.size(13.dp))
             }
         }
     }

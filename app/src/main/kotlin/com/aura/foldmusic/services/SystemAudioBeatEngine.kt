@@ -45,7 +45,6 @@ class SystemAudioBeatEngine(
     private var avgSnare = 0.10f
     private var estimatedBpm = 120f
     private var lastKickMs = 0L
-    private var lastFrameMs = SystemClock.elapsedRealtime()
     private val kickIntervals = ArrayDeque<Long>(8)
 
     fun hasPermission(): Boolean =
@@ -137,8 +136,6 @@ class SystemAudioBeatEngine(
         val snareHit = (max(0f, snareLevel - avgSnare * 1.25f) * 3.8f).coerceIn(0f, 1f)
 
         val nowMs = SystemClock.elapsedRealtime()
-        val dt = ((nowMs - lastFrameMs).coerceIn(1L, 250L)) / 1000f
-        lastFrameMs = nowMs
 
         if (drumKick > 0.48f && (nowMs - lastKickMs) > 260L) {
             val interval = nowMs - lastKickMs

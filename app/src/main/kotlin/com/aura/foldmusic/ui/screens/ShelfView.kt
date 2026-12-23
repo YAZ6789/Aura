@@ -1,5 +1,6 @@
 package com.aura.foldmusic.ui.screens
 
+import com.aura.foldmusic.ui.components.Symbols
 import com.aura.foldmusic.services.HeardMonth
 import com.aura.foldmusic.models.ShelfTab
 import android.graphics.Bitmap
@@ -50,8 +51,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -92,7 +91,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -197,7 +195,6 @@ internal fun ShelfContent(
     onSettings: () -> Unit,
     onConnect: () -> Unit
 ) {
-    val view = LocalView.current
     val on = state.glowSettings.hapticControls
     val tab = state.glowSettings.shelf
     val playlists = tab == ShelfTab.PLAYLISTS
@@ -217,14 +214,14 @@ internal fun ShelfContent(
             if (covers.isNotEmpty()) key(playlists) {
                 Carousel(
                     covers, motion, side, top, picked?.uri,
-                    onTick = { speed -> haptics?.clickWheelTick(on, view, speed) },
-                    onEnd = { haptics?.menuBoundaryBump(on, view) },
+                    onTick = { speed -> haptics?.clickWheelTick(on, speed) },
+                    onEnd = { haptics?.menuBoundaryBump(on) },
                     onLeave = { if (picked != null) onPick(null) },
                     onTap = { s ->
-                        if (s.isNow) { haptics?.mechanicalClick(on, view); onNow() }
-                        else if (s.key == MONTH) { haptics?.mechanicalClick(on, view); onMonth() }
-                        else if (picked?.uri == s.key) { haptics?.buttonReleaseTick(on, view); onPick(null) }
-                        else { haptics?.deckSwitchThump(on, view); onPick(ShelfPick(s.key, s.title, s.subtitle, s.artworkUrl)) }
+                        if (s.isNow) { haptics?.mechanicalClick(on); onNow() }
+                        else if (s.key == MONTH) { haptics?.mechanicalClick(on); onMonth() }
+                        else if (picked?.uri == s.key) { haptics?.buttonReleaseTick(on); onPick(null) }
+                        else { haptics?.deckSwitchThump(on); onPick(ShelfPick(s.key, s.title, s.subtitle, s.artworkUrl)) }
                     }
                 )
             }
@@ -233,13 +230,13 @@ internal fun ShelfContent(
                 Modifier.align(Alignment.TopCenter).offset(y = top + side + 34.dp).fillMaxWidth().padding(horizontal = 40.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (covers.isNotEmpty()) Words(covers, motion, picked?.uri, state.isPlaying, onNow = { haptics?.mechanicalClick(on, view); onNow() }, onPlay = { haptics?.mechanicalClick(on, view); onPlay() })
+                if (covers.isNotEmpty()) Words(covers, motion, picked?.uri, state.isPlaying, onNow = { haptics?.mechanicalClick(on); onNow() }, onPlay = { haptics?.mechanicalClick(on); onPlay() })
                 val empty = if (playlists) library.playlists.isEmpty() else library.albums.isEmpty()
                 if (empty && !library.isLoggedIn) {
                     Spacer(Modifier.height(if (covers.isEmpty()) 0.dp else 14.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text("Your albums show up here once Spotify is connected.", color = InkSoft, fontSize = 15.sp)
-                        Pill("Connect") { haptics?.mechanicalClick(on, view); onConnect() }
+                        Pill("Connect") { haptics?.mechanicalClick(on); onConnect() }
                     }
                 } else if (empty) Text(
                     when {
@@ -253,13 +250,13 @@ internal fun ShelfContent(
 
         // The only choices on the screen: what stands on the shelf, the iTunes window, and settings
         Box(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 24.dp, vertical = 16.dp)) {
-            GlassCircleButton(Icons.Rounded.Settings, "Aura Settings", 44.dp, 20.dp, onClick = { haptics?.mechanicalClick(on, view); onSettings() }, modifier = Modifier.align(Alignment.CenterStart))
+            GlassCircleButton(Symbols.Settings, "Aura Settings", 44.dp, 20.dp, onClick = { haptics?.mechanicalClick(on); onSettings() }, modifier = Modifier.align(Alignment.CenterStart))
             Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                ShelfTab.entries.forEach { t -> Tab(t.title, t == tab) { if (t != tab) { haptics?.faderDetent(on, view); onPick(null); onTab(t) } } }
+                ShelfTab.entries.forEach { t -> Tab(t.title, t == tab) { if (t != tab) { haptics?.faderDetent(on); onPick(null); onTab(t) } } }
             }
             Row(
                 Modifier.align(Alignment.CenterEnd).spillSource().clip(CircleShape).background(Color.White.copy(alpha = 0.13f))
-                    .clickable(role = Role.Button) { haptics?.mechanicalClick(on, view); onLibrary() }.height(44.dp).padding(horizontal = 18.dp),
+                    .clickable(role = Role.Button) { haptics?.mechanicalClick(on); onLibrary() }.height(44.dp).padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
                 Icon(AuraIcons.Music.vector, null, Modifier.size(18.dp), tint = Ink)

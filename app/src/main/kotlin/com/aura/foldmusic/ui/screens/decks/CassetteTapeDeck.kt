@@ -1,5 +1,7 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import com.aura.foldmusic.ui.components.LocalSeen
+import androidx.compose.runtime.DisposableEffect
 import com.aura.foldmusic.ui.components.paced
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.runtime.collectAsState
@@ -140,16 +142,23 @@ fun CassetteTapeDeck(state: AuraUiState, controller: AuraController, onTable: Bo
     var wind by remember { mutableIntStateOf(0) }        // -1 rewinding, 1 fast forward
     var reelHeld by remember { mutableStateOf(false) }
     val flip = remember { Animatable(0f) }               // 0 = side A, 180 = side B
+    // A wind or a held reel belongs to the song it started on
+    fun letGo() { if (wind != 0 || reelHeld) { wind = 0; reelHeld = false; controller.cancelScrubbing() } }
+    LaunchedEffect(state.currentTrack?.id) { letGo() }
+    DisposableEffect(Unit) { onDispose { letGo() } }
     val sideB = flip.targetValue > 90f
 
     var notice by remember { mutableStateOf<String?>(null) }
     var noticeTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(noticeTick) { if (noticeTick > 0) { delay(1600); notice = null } }
 
-    val moving by rememberUpdatedState((playing && !reelHeld) || wind != 0)
+    val seen = LocalSeen.current
+    val moving by rememberUpdatedState(seen && ((playing && !reelHeld) || wind != 0))
+    val visible by rememberUpdatedState(seen)
     LaunchedEffect(Unit) {
         // Runs only while something turns; when the tape has stopped and the needles rest, no frames are drawn
-        snapshotFlow { moving }.collectLatest { wanted ->
+        snapshotFlow { visible to moving }.collectLatest { (inSight, wanted) ->
+            if (!inSight) return@collectLatest
             var held = 0f
             var ratio = 0f
             var winding = 0
@@ -207,6 +216,7 @@ fun CassetteTapeDeck(state: AuraUiState, controller: AuraController, onTable: Bo
         val pad = width * 0.040f
         val cassetteW = width - pad * 2
         Box(Modifier.size(width, cassetteW * TapeGeometry.HEIGHT + pad * 2).door(design, motion), contentAlignment = Alignment.Center) {
+            val glass = remember { Modifier.doorGlass() }
             Box(
                 Modifier
                     .size(cassetteW, cassetteW * TapeGeometry.HEIGHT)
@@ -249,7 +259,7 @@ fun CassetteTapeDeck(state: AuraUiState, controller: AuraController, onTable: Bo
                     Cassette(tape?.let { CassetteDesign.byId(it.shell) } ?: design, state, cassetteW, progress, motion, back, tape)
                 }
             }
-            Box(Modifier.fillMaxSize().doorGlass(design))
+            Box(Modifier.fillMaxSize().then(glass))
         }
     }
 
@@ -555,7 +565,7 @@ private fun Modifier.door(design: CassetteDesign, motion: TapeMotion): Modifier 
 }
 
 /** Clear door in front of the cassette: one soft reflection, brighter top edge. */
-private fun Modifier.doorGlass(design: CassetteDesign): Modifier = drawWithCache {
+private fun Modifier.doorGlass(): Modifier = drawWithCache {
     val w = size.width
     val h = size.height
     val f = w * 0.014f
@@ -585,22 +595,33 @@ private fun Cassette(design: CassetteDesign, state: AuraUiState, width: Dp, prog
         // Printed ink on paper: never paler than the paper, never pure black
         List(3) { i -> ColorLab.toLch(p[i % p.size]).let { ColorLab.fromLch(it.l.coerceIn(0.42, 0.76), it.c, it.h).composeColor } }
     }
+    // The clock moves all the time: it is read while drawing, so the pictures of shell, label and window are kept
+    val at by rememberUpdatedState(progress)
     // Side B is the same tape seen from behind, so the packs swap places and turn the other way
-    val leftR = if (sideB) TapeGeometry.takeUp(progress) else TapeGeometry.supply(progress)
-    val rightR = if (sideB) TapeGeometry.supply(progress) else TapeGeometry.takeUp(progress)
-    val leftTurn = { if (sideB) motion.right.floatValue else -motion.left.floatValue }
-    val rightTurn = { if (sideB) motion.left.floatValue else -motion.right.floatValue }
+    val well = remember(clear, sideB, motion) {
+        Modifier.tapeWell(
+            clear,
+            { if (sideB) TapeGeometry.takeUp(at) else TapeGeometry.supply(at) },
+            { if (sideB) TapeGeometry.supply(at) else TapeGeometry.takeUp(at) },
+            { if (sideB) motion.right.floatValue else -motion.left.floatValue },
+            { if (sideB) motion.left.floatValue else -motion.right.floatValue }
+        )
+    }
+    val shell = remember(design) { Modifier.cassetteShell(design) }
+    val roomy = clear && tape != null
+    val label = remember(colors, clear, roomy) { Modifier.paperLabel(colors, clear, roomy) }
+    val written = remember(tape?.ink) { tape?.ink?.let { Modifier.ink(it) } }
 
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().cassetteShell(design))
+        Box(Modifier.fillMaxSize().then(shell))
         if (clear) {
-            Box(Modifier.fillMaxSize().tapeWell(true, leftR, rightR, leftTurn, rightTurn))
-            Box(Modifier.fillMaxSize().paperLabel(colors, clear, tape != null))
+            Box(Modifier.fillMaxSize().then(well))
+            Box(Modifier.fillMaxSize().then(label))
         } else {
-            Box(Modifier.fillMaxSize().paperLabel(colors, clear))
-            Box(Modifier.fillMaxSize().tapeWell(false, leftR, rightR, leftTurn, rightTurn))
+            Box(Modifier.fillMaxSize().then(label))
+            Box(Modifier.fillMaxSize().then(well))
         }
-        if (tape != null && !sideB && tape.ink.isNotEmpty()) Box(Modifier.fillMaxSize().ink(tape.ink))
+        if (tape != null && !sideB && tape.ink.isNotEmpty() && written != null) Box(Modifier.fillMaxSize().then(written))
         LabelWriting(state, width, colors, art, sideB, clear, tape)
     }
 }
@@ -637,7 +658,7 @@ internal fun MixtapeFace(tape: Mixtape, width: Dp, modifier: Modifier = Modifier
     fun at(f: Float) = with(density) { (width * f).toSp() }
     Box(modifier.size(width, width * TapeGeometry.HEIGHT)) {
         Box(Modifier.fillMaxSize().cassetteShell(design))
-        val well = Modifier.fillMaxSize().tapeWell(clear, TapeGeometry.FULL, TapeGeometry.EMPTY, { 12f }, { -20f })
+        val well = Modifier.fillMaxSize().tapeWell(clear, { TapeGeometry.FULL }, { TapeGeometry.EMPTY }, { 12f }, { -20f })
         if (clear) Box(well)
         Box(Modifier.fillMaxSize().paperLabel(colors, clear, true))
         if (!clear) Box(well)
@@ -698,11 +719,11 @@ private fun Modifier.cassetteShell(design: CassetteDesign): Modifier = drawWithC
             val s = w * 0.022f
             drawRoundRect(Color.Black.copy(alpha = 0.85f), Offset(w * x - s / 2, h * 0.905f - s / 2), Size(s, s), CornerRadius(s * 0.15f))
         }
-        screw(Offset(w * 0.5f, h * 0.905f), w * 0.0135f, 25f, base)
-        screw(Offset(w * 0.034f, h * 0.055f), w * 0.0135f, 70f, base)
-        screw(Offset(w * 0.966f, h * 0.055f), w * 0.0135f, 10f, base)
-        screw(Offset(w * 0.034f, h * 0.945f), w * 0.0135f, -20f, base)
-        screw(Offset(w * 0.966f, h * 0.945f), w * 0.0135f, 48f, base)
+        screw(Offset(w * 0.5f, h * 0.905f), w * 0.0135f, 25f)
+        screw(Offset(w * 0.034f, h * 0.055f), w * 0.0135f, 70f)
+        screw(Offset(w * 0.966f, h * 0.055f), w * 0.0135f, 10f)
+        screw(Offset(w * 0.034f, h * 0.945f), w * 0.0135f, -20f)
+        screw(Offset(w * 0.966f, h * 0.945f), w * 0.0135f, 48f)
         drawRoundRect(Color.White.copy(alpha = if (dark) 0.26f else 0.6f), Offset(w * 0.0015f, w * 0.0015f), Size(w - w * 0.003f, h - w * 0.003f), r, Stroke(w * 0.003f))
         drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f)), h * 0.97f, h), Offset(w * 0.02f, h * 0.97f), Size(w * 0.96f, h * 0.03f))
     }
@@ -713,7 +734,7 @@ private fun DrawScope.hole(c: Offset, r: Float) {
     drawCircle(Color(0xFF050506), r, c)
 }
 
-private fun DrawScope.screw(c: Offset, r: Float, turn: Float, shell: Color) {
+private fun DrawScope.screw(c: Offset, r: Float, turn: Float) {
     drawCircle(Color.Black.copy(alpha = 0.45f), r * 1.22f, c)
     drawCircle(Brush.verticalGradient(listOf(Color(0xFFF1F2F4), Color(0xFF7F858D)), c.y - r, c.y + r), r, c)
     rotate(turn, c) {
@@ -752,7 +773,7 @@ private fun Modifier.paperLabel(colors: List<Color>, clear: Boolean, roomy: Bool
 }
 
 /** The two tape packs and hubs, through the label window or, on the clear cassette, the whole shell. */
-private fun Modifier.tapeWell(clear: Boolean, leftR: Float, rightR: Float, leftTurn: () -> Float, rightTurn: () -> Float): Modifier = drawWithCache {
+private fun Modifier.tapeWell(clear: Boolean, leftSize: () -> Float, rightSize: () -> Float, leftTurn: () -> Float, rightTurn: () -> Float): Modifier = drawWithCache {
     val w = size.width
     val cy = TapeGeometry.REEL_Y * w
     val l = Offset(TapeGeometry.LEFT_X * w, cy)
@@ -764,13 +785,25 @@ private fun Modifier.tapeWell(clear: Boolean, leftR: Float, rightR: Float, leftT
     val rollerY = size.height - w * 0.052f
     val rollerL = Offset(w * 0.060f, rollerY)
     val rollerR = Offset(w * 0.940f, rollerY)
+    val floor = Brush.verticalGradient(listOf(Color(0xFF1B1D20), Color(0xFF34373C)), window.top, window.bottom)
+    val shade = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent), window.top, window.top + w * 0.035f)
+    val woundL = wound(l)
+    val woundR = wound(r)
+    val core = TapeGeometry.CORE * w
+    val face = Brush.verticalGradient(listOf(Color(0xFFFFFDF6), Color(0xFFD6D0C2)), cy - core, cy + core)
+    val s = w * 0.020f
+    fun cap(c: Offset) = Brush.radialGradient(listOf(Color(0xFFF4F5F7), Color(0xFF8D939C), Color(0xFF50555D)), c - Offset(s * 0.35f, s * 0.4f), s * 1.5f)
+    val capL = cap(l)
+    val capR = cap(r)
     onDrawBehind {
+        val leftR = leftSize()
+        val rightR = rightSize()
         if (!clear) {
             drawRoundRect(Color.White.copy(alpha = 0.75f), window.topLeft + Offset(0f, w * 0.003f), window.size, corner)
             drawRoundRect(Color.Black.copy(alpha = 0.55f), window.topLeft - Offset(0f, w * 0.002f), window.size, corner)
         }
         clipPath(clip) {
-            if (!clear) drawRect(Brush.verticalGradient(listOf(Color(0xFF1B1D20), Color(0xFF34373C)), window.top, window.bottom), window.topLeft, window.size)
+            if (!clear) drawRect(floor, window.topLeft, window.size)
             else {
                 // Tape runs from the left pack round the rollers to the right pack
                 val brown = Color(0xFF3A2820)
@@ -783,12 +816,12 @@ private fun Modifier.tapeWell(clear: Boolean, leftR: Float, rightR: Float, leftT
                     drawCircle(Color(0xFF9FA5AD), w * 0.005f, c)
                 }
             }
-            pack(l, leftR * w, w)
-            pack(r, rightR * w, w)
-            hub(l, w, leftTurn())
-            hub(r, w, rightTurn())
+            pack(l, leftR * w, w, woundL)
+            pack(r, rightR * w, w, woundR)
+            hub(l, w, leftTurn(), face, capL)
+            hub(r, w, rightTurn(), face, capR)
             if (!clear) {
-                drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent), window.top, window.top + w * 0.035f), window.topLeft, Size(window.width, w * 0.035f))
+                drawRect(shade, window.topLeft, Size(window.width, w * 0.035f))
                 drawRect(Color.White.copy(alpha = 0.05f), window.topLeft, Size(window.width, half * 0.9f))
             }
         }
@@ -803,16 +836,16 @@ private fun Modifier.tapeWell(clear: Boolean, leftR: Float, rightR: Float, leftT
     }
 }
 
-private fun DrawScope.pack(c: Offset, r: Float, w: Float) {
+/** Wound layers catch the light in two soft wedges that stay still as the reel turns. */
+private fun wound(c: Offset) = Brush.sweepGradient(
+    0f to Color(0xFF3A2820), 0.12f to Color(0xFF7C5B49), 0.22f to Color(0xFF3A2820), 0.50f to Color(0xFF2B1C16),
+    0.62f to Color(0xFF6B4D3D), 0.74f to Color(0xFF33231C), 1f to Color(0xFF3A2820), center = c
+)
+
+private fun DrawScope.pack(c: Offset, r: Float, w: Float, layers: Brush) {
     drawCircle(Color.Black.copy(alpha = 0.45f), r + w * 0.004f, c + Offset(0f, w * 0.004f))
     drawCircle(Color(0xFF33231C), r, c)
-    // Wound layers catch the light in two soft wedges that stay still as the reel turns
-    drawCircle(
-        Brush.sweepGradient(
-            0f to Color(0xFF3A2820), 0.12f to Color(0xFF7C5B49), 0.22f to Color(0xFF3A2820), 0.50f to Color(0xFF2B1C16),
-            0.62f to Color(0xFF6B4D3D), 0.74f to Color(0xFF33231C), 1f to Color(0xFF3A2820), center = c
-        ), r - w * 0.0015f, c
-    )
+    drawCircle(layers, r - w * 0.0015f, c)
     var g = TapeGeometry.CORE * w + w * 0.008f
     var i = 0
     while (g < r) {
@@ -823,10 +856,10 @@ private fun DrawScope.pack(c: Offset, r: Float, w: Float) {
     drawCircle(Color.White.copy(alpha = 0.16f), r - w * 0.001f, c, style = Stroke(w * 0.0018f))
 }
 
-private fun DrawScope.hub(c: Offset, w: Float, turn: Float) {
+private fun DrawScope.hub(c: Offset, w: Float, turn: Float, face: Brush, cap: Brush) {
     val core = TapeGeometry.CORE * w
     val hole = TapeGeometry.HOLE * w
-    drawCircle(Brush.verticalGradient(listOf(Color(0xFFFFFDF6), Color(0xFFD6D0C2)), c.y - core, c.y + core), core, c)
+    drawCircle(face, core, c)
     drawCircle(Color.Black.copy(alpha = 0.30f), core, c, style = Stroke(w * 0.002f))
     rotate(turn, c) {
         // Clamp where the tape is fixed, so you can see the hub turning
@@ -842,7 +875,7 @@ private fun DrawScope.hub(c: Offset, w: Float, turn: Float) {
         }
     }
     val s = w * 0.020f
-    drawCircle(Brush.radialGradient(listOf(Color(0xFFF4F5F7), Color(0xFF8D939C), Color(0xFF50555D)), c - Offset(s * 0.35f, s * 0.4f), s * 1.5f), s, c)
+    drawCircle(cap, s, c)
     drawCircle(Color.Black.copy(alpha = 0.40f), hole, c, style = Stroke(w * 0.003f))
 }
 
@@ -886,7 +919,7 @@ private fun LabelWriting(state: AuraUiState, width: Dp, colors: List<Color>, art
         Modifier.offset(width * 0.785f, width * 0.040f).size(width * 0.143f)
             .drawBehind { drawRect(Color.Black.copy(alpha = 0.35f), Offset(0f, size.height * 0.02f)) }
             .background(Color.White).padding(width * 0.004f)
-    ) { Image(art!!, "Album cover", Modifier.fillMaxSize().artSpot(CoverDeckStyle.CASSETTE.name), contentScale = ContentScale.Crop) }
+    ) { Image(art, "Album cover", Modifier.fillMaxSize().artSpot(CoverDeckStyle.CASSETTE.name), contentScale = ContentScale.Crop) }
 
     if (!clear) Row(
         Modifier.offset(width * 0.080f, width * 0.428f).size(width * 0.84f, width * 0.076f),
@@ -974,8 +1007,10 @@ private fun NeedleMeter(design: CassetteDesign, name: String, level: () -> Float
         val label = measurer.measure(name, TextStyle(color = ink.copy(alpha = 0.75f), fontSize = (h * 0.17f).toSp(), fontWeight = FontWeight.Bold))
         val clip = Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), CornerRadius(corner))) }
         fun ray(angle: Float, r: Float) = pivot + Offset(sin(angle * PI / 180).toFloat(), -cos(angle * PI / 180).toFloat()) * r
+        val paper = Brush.verticalGradient(face)
+        val glint = Path().apply { moveTo(w * 0.62f, 0f); lineTo(w * 0.86f, 0f); lineTo(w * 0.60f, h); lineTo(w * 0.36f, h); close() }
         onDrawBehind {
-            inset(Brush.verticalGradient(face), corner)
+            inset(paper, corner)
             val box = Rect(pivot - Offset(reach, reach), Size(reach * 2, reach * 2))
             drawArc(ink, -90f - sweep, sweep * 1.36f, false, box.topLeft, box.size, style = Stroke(h * 0.014f))
             drawArc(Color(0xFFCB2B1C), -90f + sweep * 0.36f, sweep * 0.64f, false, box.topLeft, box.size, style = Stroke(h * 0.050f))
@@ -991,7 +1026,7 @@ private fun NeedleMeter(design: CassetteDesign, name: String, level: () -> Float
                 if (!warm) drawCircle(Color(0xFF2B2622), h * 0.44f, Offset(w / 2, h * 1.32f))
             }
             innerShade(corner, 0.30f)
-            drawPath(Path().apply { moveTo(w * 0.62f, 0f); lineTo(w * 0.86f, 0f); lineTo(w * 0.60f, h); lineTo(w * 0.36f, h); close() }, Color.White.copy(alpha = 0.16f))
+            drawPath(glint, Color.White.copy(alpha = 0.16f))
         }
     })
 }
@@ -1003,23 +1038,27 @@ private fun LightMeter(design: CassetteDesign, motion: TapeMotion, modifier: Mod
         val h = size.height
         val corner = h * 0.14f
         val names = listOf("L", "R").map { measurer.measure(it, TextStyle(color = Color(0xFFC9CDD3), fontSize = (h * 0.17f).toSp(), fontWeight = FontWeight.Bold)) }
+        val back = Brush.verticalGradient(listOf(Color(0xFF0C0D0F), Color(0xFF1E2024)))
+        val start = h * 0.42f
+        val count = 14
+        val tall = h * 0.26f
+        val top = floatArrayOf(h * 0.18f, h * 0.56f)
+        val colors = List(count) { i -> if (i >= 12) Color(0xFFF0472F) else if (i >= 9) Color(0xFFF6B838) else if (design == CassetteDesign.CLEAR) Color(0xFF57C2B2) else Color(0xFF7CC653) }
+        val lamps = top.map { y -> colors.map { c -> Brush.verticalGradient(listOf(c.lighter(0.35f), c), y, y + tall) } }
         onDrawBehind {
-            inset(Brush.verticalGradient(listOf(Color(0xFF0C0D0F), Color(0xFF1E2024))), corner, if (design == CassetteDesign.CLEAR) 0.2f else 0.5f)
-            val start = h * 0.42f
-            val count = 14
+            inset(back, corner, if (design == CassetteDesign.CLEAR) 0.2f else 0.5f)
             val gap = size.width * 0.010f
             val each = (size.width - start - h * 0.20f - gap * (count - 1)) / count
-            val tall = h * 0.26f
             for (row in 0..1) {
-                val y = h * if (row == 0) 0.18f else 0.56f
+                val y = top[row]
                 drawText(names[row], topLeft = Offset(h * 0.17f, y + tall / 2 - names[row].size.height / 2))
                 val lit = (if (row == 0) motion.levelLeft else motion.levelRight).floatValue * count
                 for (i in 0 until count) {
-                    val c = if (i >= 12) Color(0xFFF0472F) else if (i >= 9) Color(0xFFF6B838) else if (design == CassetteDesign.CLEAR) Color(0xFF57C2B2) else Color(0xFF7CC653)
+                    val c = colors[i]
                     val on = (lit - i).coerceIn(0f, 1f)
                     val at = Offset(start + i * (each + gap), y)
                     drawRoundRect(c.darker(0.76f), at, Size(each, tall), CornerRadius(each * 0.16f))
-                    if (on > 0.02f) drawRoundRect(Brush.verticalGradient(listOf(c.lighter(0.35f), c), y, y + tall), at, Size(each, tall), CornerRadius(each * 0.16f), alpha = on)
+                    if (on > 0.02f) drawRoundRect(lamps[row][i], at, Size(each, tall), CornerRadius(each * 0.16f), alpha = on)
                 }
             }
             innerShade(corner)

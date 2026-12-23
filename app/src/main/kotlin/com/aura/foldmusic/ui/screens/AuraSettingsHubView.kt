@@ -1,5 +1,7 @@
 package com.aura.foldmusic.ui.screens
 
+import com.aura.foldmusic.TroubleLog
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
@@ -134,7 +136,7 @@ fun AuraSettingsHubView(
     val category = state.selectedSettingsCategory
     val inEditor = editorOpen && category == SettingsCategory.COLORS
     fun open(c: SettingsCategory?, key: String? = null) {
-        found = key
+        found = key?.let { SettingsIndex.landing(it, state.glowSettings) }
         editorOpen = false
         controller.selectSettingsCategory(c)
     }
@@ -268,7 +270,9 @@ private fun Home(
     val kit = LocalKit.current
     val focus = LocalFocusManager.current
     val library by kit.controller.spotify.state.collectAsState()
-    val results = remember(query) { SettingsIndex.search(query) }
+    val context = LocalContext.current
+    // The report is only there when something did go wrong
+    val results = remember(query) { SettingsIndex.search(query).filter { it.key != "report" || TroubleLog.report(context) != null } }
     Column(Modifier.fillMaxSize()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

@@ -1,5 +1,6 @@
 package com.aura.foldmusic.ui.screens
 
+import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.ui.components.AuraIcons
 import com.aura.foldmusic.ui.components.AuraIcon
 import androidx.compose.foundation.layout.widthIn
@@ -94,7 +95,7 @@ fun SyncedLyricsView(
 
     val active = state.activeLyricIndex
     val list = rememberLazyListState((active ?: 0).coerceIn(lines.indices))
-    val time = rememberSmoothTime(state.effectiveLyricTime, state.isPlaying)
+    val time = rememberSmoothTime(state.effectiveLyricTime, state.isPlaying && state.areLyricsTimed && LocalSeen.current)
     val dragged by list.interactionSource.collectIsDraggedAsState()
     var reading by remember { mutableStateOf(false) }
     val size = if (compactMode) 20 else 29

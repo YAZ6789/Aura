@@ -259,6 +259,9 @@ private fun AuraFoldRoot(activity: MainActivity) {
     }
     LaunchedEffect(foldInfo.posture) { controller.setHalfFolded(foldInfo.isFlex, laptop = foldInfo.posture == FoldPosture.FLEX_TABLETOP) }
     val shelf = isUnfolded && !foldInfo.isFlex && (if (handledFold == true) state.showShelf else first == OpenTo.COVERS)
+    // The open screen keeps showing what it was showing while it leaves; nothing new is built just to be dropped
+    val wasShelf = remember { booleanArrayOf(shelf) }
+    if (isUnfolded) wasShelf[0] = shelf
     // Back leads to where you came in, and from there out of Aura
     BackHandler(enabled = isUnfolded && !foldInfo.isFlex && shelf != (home == OpenTo.COVERS)) { if (shelf) controller.closeShelf() else controller.openShelf() }
 
@@ -345,7 +348,7 @@ private fun AuraFoldRoot(activity: MainActivity) {
         ) { open ->
             if (open) {
                 AnimatedContent(
-                    targetState = shelf,
+                    targetState = if (isUnfolded) shelf else wasShelf[0],
                     transitionSpec = {
                         (fadeIn(tween(420)) + scaleIn(spring(0.90f, 240f), initialScale = if (targetState) 1.06f else 0.90f)) togetherWith
                             (fadeOut(tween(260)) + scaleOut(tween(320), targetScale = if (targetState) 0.94f else 1.10f))

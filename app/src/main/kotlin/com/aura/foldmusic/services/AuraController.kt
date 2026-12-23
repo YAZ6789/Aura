@@ -1,10 +1,13 @@
 package com.aura.foldmusic.services
 
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.Job
+import com.aura.foldmusic.ui.components.readPicture
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.media.AudioManager
 import android.net.Uri
 import android.os.SystemClock
@@ -53,8 +56,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.net.URL
-import java.util.UUID
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
@@ -86,7 +87,6 @@ data class AuraUiState(
     val isFetchingLyrics: Boolean = false,
     val lyricOffset: Double = 0.0,
     val batteryStatus: BatteryStatus = BatteryStatus.pluggedIn,
-    val trackTransitionToken: String = UUID.randomUUID().toString(),
     val isAppMinimized: Boolean = false,
     val showSettingsSheet: Boolean = false,
     val showLibrary: Boolean = false,
@@ -106,7 +106,6 @@ data class AuraUiState(
     val isNotificationAccessEnabled: Boolean = false,
     val hasAudioPermission: Boolean = false,
     val overlayServiceRunning: Boolean = false,
-    val isLyricsOfflineCached: Boolean = false,
     val vaultStats: VaultStats = VaultStats(),
     val isScreenOff: Boolean = false,
     val isCurrentlyUnfolded: Boolean = false
@@ -144,6 +143,10 @@ data class AuraUiState(
             GlowColorMode.RANDOM -> glowSettings.randomColors
             GlowColorMode.CUSTOM -> glowSettings.customColors
         }
+
+    /** The lights are off only for as long as the battery is under your level and nothing is charging it. */
+    val lightsRestingForBattery: Boolean
+        get() = glowSettings.lowBatteryAlertEnabled && glowSettings.autoSleepOnLowBattery && batteryStatus.isOnBattery && batteryStatus.percentage <= glowSettings.lowBatteryThreshold
 
     val effectiveLyricTime: Double
         get() = max(0.0, currentTime + lyricOffset + glowSettings.lyricDelay)
@@ -192,7 +195,14 @@ class AuraController(private val context: Context) {
     val mixtapes = Mixtapes(File(context.filesDir, "mixtapes.json"))
     val haptics = AuraHaptics(context).apply { strength = _uiState.value.glowSettings.hapticStrength.scale }
 
-    private val artworkCache = LinkedHashMap<String, Bitmap>()
+    private val artworkCache = object : android.util.LruCache<String, Bitmap>(48 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024
+    }
+    /** The picture on show is only a stand-in (a saved one, or the artist's), so the player's own may still replace it. */
+    private var standInArt = false
+    private var lookUp: Job? = null
+    /** Counts what was asked to be played, so an answer that comes back late gives way to a later choice. */
+    private var asked = 0
     private var lastHapticKickMs = 0L
     private var lastExternalTrackKey = ""
     private var isScrubbing = false
@@ -247,11 +257,7 @@ class AuraController(private val context: Context) {
             _uiState.update { it.copy(batteryStatus = status) }
             syncEdgeLightState()
             val gs = _uiState.value.glowSettings
-            batteryMonitor.checkLowBatteryAlert(gs.lowBatteryAlertEnabled, gs.lowBatteryThreshold) {
-                if (gs.autoSleepOnLowBattery) {
-                    updateGlowSettings { it.copy(isEnabled = false) }
-                }
-            }
+            batteryMonitor.checkLowBatteryAlert(gs.lowBatteryAlertEnabled, gs.lowBatteryThreshold)
         }
     }
 
@@ -279,13 +285,26 @@ class AuraController(private val context: Context) {
             it.copy(
                 volume = readSystemVolume(),
                 batteryStatus = batteryMonitor.status,
-                vaultStats = offlineVault.getStats(),
                 isCurrentlyUnfolded = overlays.isOpen()
             )
         }
         refreshPermissions()
         syncEdgeLightState()
         startLoops()
+        countVault()
+        tidyPictures()
+    }
+
+    /** Counting means listing folders, which is not for the thread that draws. */
+    private fun tidyPictures() {
+        scope.launch(Dispatchers.IO) { AuraImageCache.trim(context) }
+    }
+
+    private fun countVault() {
+        scope.launch {
+            val stats = withContext(Dispatchers.IO) { offlineVault.getStats() }
+            _uiState.update { it.copy(vaultStats = stats) }
+        }
     }
 
     /** Somebody can see the time or the lyrics move. */
@@ -321,11 +340,11 @@ class AuraController(private val context: Context) {
             while (isActive) {
                 val before = _uiState.value
                 val pausing = !before.isPlaying || !before.hasActiveTrack
+                val standInBeat = wantsBeat(before) && !before.isScreenOff && (!beatEngine.isRunning || SystemClock.elapsedRealtime() - lastLiveTapMs > 450L)
                 delay(
                     when {
-                        pausing -> 100L
-                        !isWatched(before) && !(wantsBeat(before) && !beatEngine.isRunning) -> 1000L
-                        wantsBeat(before) && SystemClock.elapsedRealtime() - lastLiveTapMs > 450L -> 100L
+                        pausing || standInBeat -> 100L
+                        !isWatched(before) -> 1000L
                         else -> untilNext(before)
                     }
                 )
@@ -350,7 +369,7 @@ class AuraController(private val context: Context) {
                     _uiState.update { it.copy(currentTime = if (own) at else at.coerceIn(0.0, it.duration)) }
                 }
                 if (wantsBeat(s)) {
-                    if (!beatEngine.isRunning) beatEngine.startIfNeeded(if (own) localPlayer.audioSessionId else 0)
+                    beatEngine.startIfNeeded(if (own) localPlayer.audioSessionId else 0) // nothing to do while it listens to the right one
                     runFallbackPulseIfNeeded(gone.coerceAtMost(0.5).toFloat())
                 } else {
                     if (beatEngine.isRunning) beatEngine.stop()
@@ -361,18 +380,19 @@ class AuraController(private val context: Context) {
 
         // Auto-cycle harmonious random colors every 10s when playing
         scope.launch {
-            fun cycles(s: AuraUiState) = s.glowSettings.colorMode == GlowColorMode.RANDOM && s.glowSettings.autoCycleRandomColors && s.glowSettings.isEnabled && s.isPlaying && !s.isScreenOff
+            fun cycles(s: AuraUiState, inFront: Boolean) = s.glowSettings.colorMode == GlowColorMode.RANDOM && s.glowSettings.autoCycleRandomColors && s.glowSettings.isEnabled && !s.lightsRestingForBattery && s.isPlaying && !s.isScreenOff &&
+                (inFront || (s.glowSettings.showAcrossAllApps && s.canDrawOverlays && s.isCurrentlyUnfolded && !s.isAppMinimized))
             while (isActive) {
-                uiState.first(::cycles)
+                combine(uiState, front, ::cycles).first { it }
                 delay(10_000)
-                if (cycles(_uiState.value)) updateGlowSettings { it.copy(randomColors = GlowSettings.generateHarmoniousRandomPalette()) }
+                if (cycles(_uiState.value, front.value)) updateGlowSettings { it.copy(randomColors = GlowSettings.generateHarmoniousRandomPalette()) }
             }
         }
 
         // The volume and the player are looked at now and then while Aura is open; otherwise the player reports by itself
         scope.launch {
             while (isActive) {
-                if (front.value) delay(2500) else withTimeoutOrNull(20_000) { front.first { it } } ?: uiState.first { it.isPlaying || front.value }
+                if (front.value) delay(2500) else withTimeoutOrNull(20_000) { front.first { it } } ?: combine(uiState, front) { s, f -> s.isPlaying || f }.first { it }
                 if (!isScrubbing) {
                     val sysVol = readSystemVolume()
                     if (kotlin.math.abs(_uiState.value.volume - sysVol) > 0.02f) {
@@ -520,7 +540,6 @@ class AuraController(private val context: Context) {
                         currentLyrics = emptyList(),
                         lyricOffset = 0.0,
                         currentArtistProfile = null,
-                        trackTransitionToken = UUID.randomUUID().toString(),
                         glowSettings = nextSettings
                     )
                 }
@@ -554,7 +573,7 @@ class AuraController(private val context: Context) {
                     lyricsLookedUpWithLength = true
                     _uiState.value.currentTrack?.let { fetchOnlineMetadata(it.copy(duration = info.duration)) }
                 }
-                if (_uiState.value.currentArtwork == null && info.artworkBitmap != null) {
+                if ((_uiState.value.currentArtwork == null || standInArt) && info.artworkBitmap != null) {
                     _uiState.value.currentTrack?.let { setResolvedArtwork(info.artworkBitmap, it) }
                 }
             }
@@ -568,6 +587,8 @@ class AuraController(private val context: Context) {
                 _uiState.update {
                     it.copy(
                         isPlaying = false,
+                        isFetchingLyrics = false,
+                        externalQueue = emptyList(),
                         activeAppDisplayName = if (!it.hasActiveTrack) "Waiting for Music" else it.activeAppDisplayName
                     )
                 }
@@ -576,39 +597,37 @@ class AuraController(private val context: Context) {
         }
     }
 
-    private fun setResolvedArtwork(bitmap: Bitmap, track: Track) {
-        val key = "track:${track.id}"
-        artworkCache[key] = bitmap
-        if (artworkCache.size > 20) {
-            artworkCache.entries.firstOrNull()?.let { artworkCache.remove(it.key) }
-        }
-        val palette = PaletteExtractor.extract(bitmap, _uiState.value.glowSettings.albumColorMood, track.fallbackColors)
-        _uiState.update {
-            it.copy(currentArtwork = bitmap, albumPalette = palette)
-        }
-        scope.launch {
+    /** Shows [bitmap] at once; its colors follow as soon as they are worked out. */
+    private fun setResolvedArtwork(bitmap: Bitmap, track: Track, standIn: Boolean = false) {
+        artworkCache.put("track:${track.id}", bitmap)
+        standInArt = standIn
+        _uiState.update { it.copy(currentArtwork = bitmap) }
+        takeColors(bitmap, track.fallbackColors)
+        if (!standIn) scope.launch {
             offlineVault.saveArtwork(track.title, track.artist, bitmap)
-            _uiState.update { it.copy(vaultStats = offlineVault.getStats()) }
+            countVault()
         }
         syncEdgeLightState()
     }
 
-    private fun loadRemoteArtwork(urlStr: String, track: Track) {
+    private fun takeColors(art: Bitmap, fallback: List<RGBColor>) {
+        val mood = _uiState.value.glowSettings.albumColorMood
         scope.launch {
-            val bmp = withContext(Dispatchers.IO) {
-                runCatching {
-                    if (urlStr.startsWith("content://")) {
-                        context.contentResolver.openInputStream(Uri.parse(urlStr))?.use {
-                            BitmapFactory.decodeStream(it)
-                        }
-                    } else {
-                        URL(urlStr).openStream().use { BitmapFactory.decodeStream(it) }
-                    }
-                }.getOrNull()
-            }
-            if (bmp != null && _uiState.value.currentTrack?.id == track.id) {
-                setResolvedArtwork(bmp, track)
-            }
+            val palette = withContext(Dispatchers.Default) { PaletteExtractor.extract(art, mood, fallback) }
+            if (_uiState.value.currentArtwork !== art) return@launch
+            _uiState.update { it.copy(albumPalette = palette) }
+            syncEdgeLightState()
+        }
+    }
+
+    private fun loadRemoteArtwork(url: String, track: Track, standIn: Boolean = false) {
+        scope.launch {
+            // A player's content:// address can be used again for the next song, so it is never remembered by address
+            val bmp = if (url.startsWith("content://")) withContext(Dispatchers.IO) { readPicture(ImageDecoder.createSource(context.contentResolver, Uri.parse(url))) }
+            else AuraImageCache.load(context, url) // gives up in time, and keeps it for offline
+            if (bmp == null || _uiState.value.currentTrack?.id != track.id) return@launch
+            if (standIn && _uiState.value.currentArtwork != null) return@launch
+            setResolvedArtwork(bmp, track, standIn)
         }
     }
 
@@ -616,14 +635,15 @@ class AuraController(private val context: Context) {
     private suspend fun <T> safely(work: suspend () -> T?): T? = try { work() } catch (e: CancellationException) { throw e } catch (e: Exception) { TroubleLog.note(e); null }
 
     private fun fetchOnlineMetadata(track: Track) {
-        _uiState.update { it.copy(isFetchingLyrics = true, isLyricsOfflineCached = false) }
-        scope.launch {
+        _uiState.update { it.copy(isFetchingLyrics = true) }
+        lookUp?.cancel()
+        lookUp = scope.launch {
             // 1. Instant Offline Vault lookup first (works 100% in Airplane Mode / zero latency!)
             val offlineArt = if (_uiState.value.currentArtwork == null) {
                 offlineVault.loadArtwork(track.title, track.artist)
             } else null
-            if (offlineArt != null && _uiState.value.currentTrack?.id == track.id) {
-                setResolvedArtwork(offlineArt, track)
+            if (offlineArt != null && _uiState.value.currentTrack?.id == track.id && _uiState.value.currentArtwork == null) {
+                setResolvedArtwork(offlineArt, track, standIn = true)
             }
 
             val saved = offlineVault.loadLyrics(track.title, track.artist, track.duration)
@@ -635,8 +655,7 @@ class AuraController(private val context: Context) {
                     currentLyrics = saved?.lyrics?.lines ?: it.currentLyrics,
                     areLyricsTimed = saved?.lyrics?.timed ?: it.areLyricsTimed,
                     lyricOffset = lyricOffsets.getFloat(offsetKey(track), 0f).toDouble(),
-                    currentArtistProfile = cachedProfile ?: it.currentArtistProfile,
-                    isLyricsOfflineCached = saved != null
+                    currentArtistProfile = cachedProfile ?: it.currentArtistProfile
                 )
             }
 
@@ -646,7 +665,7 @@ class AuraController(private val context: Context) {
                 val better = found != null && !found.isEmpty && (saved == null || found.timed || !saved.lyrics.timed)
                 if (better) offlineVault.saveLyrics(track.title, track.artist, found)
                 if (stillPlaying()) _uiState.update {
-                    if (better) it.copy(isFetchingLyrics = false, currentLyrics = found.lines, areLyricsTimed = found.timed, isLyricsOfflineCached = true)
+                    if (better) it.copy(isFetchingLyrics = false, currentLyrics = found.lines, areLyricsTimed = found.timed)
                     else it.copy(isFetchingLyrics = false)
                 }
             }
@@ -655,9 +674,10 @@ class AuraController(private val context: Context) {
             }
 
             if (!stillPlaying()) return@launch
-            _uiState.update { it.copy(currentArtistProfile = profile, vaultStats = offlineVault.getStats()) }
+            _uiState.update { it.copy(currentArtistProfile = profile) }
+            countVault()
             if (_uiState.value.currentArtwork == null && profile?.heroArtworkUrl != null) {
-                loadRemoteArtwork(profile.heroArtworkUrl, track)
+                loadRemoteArtwork(profile.heroArtworkUrl, track, standIn = true)
             }
         }
     }
@@ -667,21 +687,22 @@ class AuraController(private val context: Context) {
         scope.launch {
             val parsed = offlineVault.importLocalLrcUri(uri, track.title, track.artist, track.duration)
             if (!parsed.isEmpty && _uiState.value.currentTrack?.id == track.id) {
+                lookUp?.cancel() // your own file is not to be written over by one still on its way
                 _uiState.update {
                     it.copy(
                         currentLyrics = parsed.lines,
                         areLyricsTimed = true,
-                        isLyricsOfflineCached = true,
-                        vaultStats = offlineVault.getStats()
+                        isFetchingLyrics = false
                     )
                 }
+                countVault()
             }
         }
     }
 
     fun clearOfflineVault() {
         offlineVault.clearAll()
-        _uiState.update { it.copy(vaultStats = offlineVault.getStats(), isLyricsOfflineCached = false) }
+        countVault()
     }
 
     // MARK: - Playback Controls
@@ -756,6 +777,11 @@ class AuraController(private val context: Context) {
         _uiState.update { it.copy(currentTime = (ratio.coerceIn(0f, 1f) * dur)) }
     }
 
+    /** Whatever was being dragged is gone, or the song changed under it: let the clock run again, without moving. */
+    fun cancelScrubbing() {
+        isScrubbing = false
+    }
+
     fun endScrubbing(ratio: Float) {
         isScrubbing = false
         seekTo(ratio.coerceIn(0f, 1f) * _uiState.value.duration)
@@ -823,18 +849,15 @@ class AuraController(private val context: Context) {
                             uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
                         )
                     }
-                    localPlayer.extractMetadata(uri)
-                }
-            }
-            imported.forEach { item ->
-                if (item.artwork != null && item.track.artworkCacheKey != null) {
-                    artworkCache[item.track.artworkCacheKey] = item.artwork
+                    val item = localPlayer.extractMetadata(uri)
+                    if (item.artwork != null) item.track.artworkCacheKey?.let { artworkCache.put(it, item.artwork) }
+                    item.track
                 }
             }
             val startIdx = _uiState.value.tracks.size
             _uiState.update {
                 it.copy(
-                    tracks = it.tracks + imported.map { x -> x.track },
+                    tracks = it.tracks + imported,
                     activeSource = MusicSourceKind.LOCAL_FILES,
                     activeAppDisplayName = "Local Files"
                 )
@@ -870,8 +893,10 @@ class AuraController(private val context: Context) {
             songs.firstOrNull { it.title.equals(title, true) && it.mainArtist.isNotBlank() && artist.contains(it.mainArtist, true) }?.let { from to it.uri }
         }
         if (known != null) return playFromLibrary(known.first, known.second)
+        val mine = ++asked
         scope.launch {
             val song = if (title.isBlank()) null else spotify.findSong(title, artist)
+            if (mine != asked) return@launch // something else was picked meanwhile
             if (song == null) { AuraMediaListenerService.instance?.playFromSearch("$title $artist".trim()); return@launch }
             spotify.lists[SINGLE] = listOf(song)
             start(
@@ -886,11 +911,13 @@ class AuraController(private val context: Context) {
     /** The best songs of a month as one list, as far as they can be found; else the first of them. */
     fun playMonth(month: HeardMonth) {
         val best = month.topSongs(50)
+        val request = ++asked
         scope.launch {
             val mine = withContext(Dispatchers.Default) {
                 val all = spotify.state.value.tracks.values.flatten().groupBy { it.title.lowercase() }
                 best.mapNotNull { h -> all[h.title.lowercase()]?.firstOrNull { it.mainArtist.isNotBlank() && h.artist.contains(it.mainArtist, true) && it.uri.startsWith("spotify:track:") } }.distinctBy { it.uri }
             }
+            if (request != asked) return@launch
             val first = mine.firstOrNull() ?: return@launch best.firstOrNull()?.let { playByName(it.title, it.artist) } ?: Unit
             spotify.lists[MONTH] = mine
             start(
@@ -913,7 +940,7 @@ class AuraController(private val context: Context) {
     private fun selectLocalTrack(index: Int) {
         val track = _uiState.value.tracks.getOrNull(index) ?: return
         val dur = track.localUri?.let { localPlayer.loadAndPlay(it, autoplay = true) } ?: track.duration
-        val cachedArt = track.artworkCacheKey?.let { artworkCache[it] }
+        val cachedArt = track.artworkCacheKey?.let { artworkCache.get(it) }
 
         _uiState.update {
             it.copy(
@@ -925,14 +952,20 @@ class AuraController(private val context: Context) {
                 isPlaying = true,
                 currentLyrics = emptyList(),
                 lyricOffset = 0.0,
-                currentArtistProfile = null,
-                trackTransitionToken = UUID.randomUUID().toString()
+                currentArtistProfile = null
             )
         }
         if (cachedArt != null) {
             setResolvedArtwork(cachedArt, track)
         } else {
             _uiState.update { it.copy(currentArtwork = null, albumPalette = track.fallbackColors) }
+            // Let go to make room: read from the file again
+            val from = track.localUri
+            if (from != null && track.artworkCacheKey != null) scope.launch {
+                val art = withContext(Dispatchers.IO) { localPlayer.extractMetadata(from).artwork } ?: return@launch
+                artworkCache.put(track.artworkCacheKey, art)
+                if (_uiState.value.currentTrack?.id == track.id) setResolvedArtwork(art, track)
+            }
         }
         beatEngine.startIfNeeded(localPlayer.audioSessionId)
         fetchOnlineMetadata(track)
@@ -951,7 +984,7 @@ class AuraController(private val context: Context) {
     }
 
     /** A song's cover if it is at hand right now. */
-    fun peekCover(t: Track): Bitmap? = (artworkCache[t.artworkCacheKey] ?: artworkCache["track:${t.id}"])?.takeIf { !it.isRecycled }
+    fun peekCover(t: Track): Bitmap? = (t.artworkCacheKey?.let { artworkCache.get(it) } ?: artworkCache.get("track:${t.id}"))?.takeIf { !it.isRecycled }
         ?: covers.peek(t.title, t.artist) ?: AuraImageCache.peek(t.remoteArtworkUrl)
 
     /** A song's cover, wherever it can be found. */
@@ -1089,6 +1122,8 @@ class AuraController(private val context: Context) {
 
     /** Shows [stand] at once, resting; it starts moving when Spotify really plays. */
     private fun start(stand: Track, collection: String, track: String? = null, shuffle: Boolean = false) {
+        asked++
+        standInArt = false
         if (_uiState.value.activeSource == MusicSourceKind.LOCAL_FILES) localPlayer.stop()
         if (_uiState.value.glowSettings.tapeId.isNotEmpty()) eject()
         waitingPast = lastExternalTrackKey.takeIf { it.isNotEmpty() } ?: waitingPast
@@ -1101,19 +1136,19 @@ class AuraController(private val context: Context) {
                 picked = null, showShelf = false, activeSource = MusicSourceKind.SPOTIFY, activeAppDisplayName = "Spotify",
                 tracks = listOf(stand) + it.tracks.filterNot { t -> t.id.startsWith(PICK_ID) }, currentIndex = 0, isPlaying = false,
                 currentTime = 0.0, duration = stand.duration, currentLyrics = emptyList(), currentArtistProfile = null, currentArtwork = AuraImageCache.peek(stand.remoteArtworkUrl),
-                isFetchingLyrics = true, externalQueue = emptyList(), trackTransitionToken = UUID.randomUUID().toString()
+                isFetchingLyrics = true, externalQueue = emptyList()
             )
         }
         scope.launch {
             val art = stand.remoteArtworkUrl?.let { AuraImageCache.load(context, it) } ?: return@launch
             if (_uiState.value.currentTrack?.id != stand.id) return@launch
-            val palette = PaletteExtractor.extract(art, _uiState.value.glowSettings.albumColorMood, stand.fallbackColors)
-            _uiState.update { it.copy(currentArtwork = art, albumPalette = palette) }
-            syncEdgeLightState()
+            _uiState.update { it.copy(currentArtwork = art) }
+            takeColors(art, stand.fallbackColors)
         }
         spotify.play(collection, track, shuffle) { started ->
             // Either way the wait is over: the new song shows, or the old one comes back with a word about why
             waitingPast = null
+            if (!started) _uiState.update { it.copy(isFetchingLyrics = false) }
             if (!started) Toast.makeText(context, spotify.state.value.error ?: "Spotify didn't start the music.", Toast.LENGTH_LONG).show()
             AuraMediaListenerService.instance?.refreshSessions()
         }
@@ -1150,7 +1185,7 @@ class AuraController(private val context: Context) {
         if (front) {
             AuraOverlayService.forgive()
             // Aura is being looked at, so the screen is on, whatever was heard about it last
-            _uiState.update { it.copy(isScreenOff = false, currentTime = if (it.isPlaying && it.activeSource != MusicSourceKind.LOCAL_FILES) clockNow().coerceIn(0.0, it.duration) else it.currentTime) }
+            _uiState.update { it.copy(isScreenOff = false, volume = readSystemVolume(), currentTime = if (it.isPlaying && it.activeSource != MusicSourceKind.LOCAL_FILES) clockNow().coerceIn(0.0, it.duration) else it.currentTime) }
         } else _uiState.update { it.copy(isCurrentlyUnfolded = overlays.isOpen()) }
         placeLights()
         syncEdgeLightState()
@@ -1201,6 +1236,7 @@ class AuraController(private val context: Context) {
     fun updateGlowSettings(transform: (GlowSettings) -> GlowSettings) {
         val old = _uiState.value.glowSettings
         val updated = transform(old)
+        if (updated == old) return
         saveSettings(updated)
 
         var newPalette = _uiState.value.albumPalette
@@ -1300,7 +1336,7 @@ class AuraController(private val context: Context) {
     internal fun wantsOverlayService(): Boolean {
         val s = _uiState.value
         val gs = s.glowSettings
-        return Settings.canDrawOverlays(context) && !s.isAppMinimized && ((gs.isEnabled && gs.showAcrossAllApps) || gs.showFloatingLyricsBar)
+        return Settings.canDrawOverlays(context) && !s.isAppMinimized && ((gs.isEnabled && !s.lightsRestingForBattery && gs.showAcrossAllApps) || gs.showFloatingLyricsBar)
     }
 
     /** The layers first: with one of them on screen, Android also lets the service start from the background. */
@@ -1408,7 +1444,7 @@ class AuraController(private val context: Context) {
 
         val pausedForLock = gs.pauseLightsWhenScreenOff && s.isScreenOff
         // NEVER show edge lighting on the closed cover screen! Only when unfolded!
-        edgeLightState.isEnabled = gs.isEnabled && s.isCurrentlyUnfolded && !s.isAppMinimized && !pausedForLock
+        edgeLightState.isEnabled = gs.isEnabled && !s.lightsRestingForBattery && s.isCurrentlyUnfolded && !s.isAppMinimized && !pausedForLock
         edgeLightState.onlyGlowWhilePlaying = gs.onlyGlowWhilePlaying
         edgeLightState.ecoModeActive = eco
         val colors = s.activeGlowColors
@@ -1443,6 +1479,10 @@ class AuraController(private val context: Context) {
 
     private fun loadSavedSettings(): GlowSettings {
         val raw = prefs.getString("glow_settings_v3", null) ?: return GlowSettings()
-        return runCatching { json.decodeFromString<GlowSettings>(raw) }.getOrDefault(GlowSettings())
+        return runCatching { json.decodeFromString<GlowSettings>(raw) }.getOrElse { e ->
+            TroubleLog.note(e)
+            prefs.edit().putString("glow_settings_unreadable", raw).apply() // kept: the next change writes over the other
+            GlowSettings()
+        }
     }
 }

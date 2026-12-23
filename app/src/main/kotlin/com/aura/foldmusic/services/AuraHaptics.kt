@@ -12,7 +12,6 @@ import android.os.VibrationEffect.Composition.PRIMITIVE_THUD
 import android.os.VibrationEffect.Composition.PRIMITIVE_TICK
 import android.os.Vibrator
 import android.os.VibratorManager
-import android.view.View
 
 /**
  * Everything you feel in Aura.
@@ -49,26 +48,26 @@ class AuraHaptics(context: Context) {
      * One notch of the iPod wheel. [speed] is 0 (slow, deliberate) to 1 (spinning fast): slow notches are
      * crisp and separate, fast ones get lighter so they blur into a purr instead of a rattle.
      */
-    fun clickWheelTick(enabled: Boolean = true, view: View? = null, speed: Float = 0f) {
+    fun clickWheelTick(enabled: Boolean = true, speed: Float = 0f) {
         if (!enabled || !spaced(18)) return
         val s = 1f - 0.45f * speed.coerceIn(0f, 1f)
         play(VibrationEffect.EFFECT_TICK, Beat(PRIMITIVE_TICK, 0.95f * s, ms = 8, amp = (170 * s).toInt()))
     }
 
     /** A groove or a reel tooth passing under your finger. */
-    fun vinylScratchTick(enabled: Boolean = true, view: View? = null) {
+    fun vinylScratchTick(enabled: Boolean = true) {
         if (!enabled || !spaced(16)) return
         play(VibrationEffect.EFFECT_TICK, Beat(PRIMITIVE_LOW_TICK, 0.75f, ms = 9, amp = 110))
     }
 
     /** A slider or knob crossing a mark. */
-    fun faderDetent(enabled: Boolean = true, view: View? = null) {
+    fun faderDetent(enabled: Boolean = true) {
         if (!enabled || !spaced(22)) return
         play(VibrationEffect.EFFECT_TICK, Beat(PRIMITIVE_TICK, 0.70f, ms = 8, amp = 130))
     }
 
     /** The end of a list or a slider: soft, no snap. */
-    fun menuBoundaryBump(enabled: Boolean = true, view: View? = null) {
+    fun menuBoundaryBump(enabled: Boolean = true) {
         if (!enabled || !spaced(140)) return
         play(VibrationEffect.EFFECT_CLICK, Beat(PRIMITIVE_THUD, 0.55f, ms = 22, amp = 150))
     }
@@ -76,12 +75,12 @@ class AuraHaptics(context: Context) {
     // ---- Buttons: a press and a release, like a real switch ----------------------------------------------------------
 
     /** Finger goes down on a physical button. Pair with [buttonReleaseTick] when it lifts. */
-    fun mechanicalClick(enabled: Boolean = true, view: View? = null) {
+    fun mechanicalClick(enabled: Boolean = true) {
         if (enabled) play(VibrationEffect.EFFECT_CLICK, Beat(PRIMITIVE_CLICK, 0.90f, ms = 14, amp = 225))
     }
 
     /** The lighter click as a button springs back up. */
-    fun buttonReleaseTick(enabled: Boolean = true, view: View? = null) {
+    fun buttonReleaseTick(enabled: Boolean = true) {
         if (enabled) play(VibrationEffect.EFFECT_TICK, Beat(PRIMITIVE_TICK, 0.50f, ms = 7, amp = 95))
     }
 
@@ -99,7 +98,7 @@ class AuraHaptics(context: Context) {
     }
 
     /** Holding something until it gives way. */
-    fun settingsLongPress(enabled: Boolean = true, view: View? = null) {
+    fun settingsLongPress(enabled: Boolean = true) {
         if (enabled) play(
             VibrationEffect.EFFECT_HEAVY_CLICK,
             Beat(PRIMITIVE_QUICK_RISE, 0.55f, ms = 40, amp = 80), Beat(PRIMITIVE_CLICK, 1f, 8, ms = 16, amp = 255)
@@ -174,7 +173,7 @@ class AuraHaptics(context: Context) {
     // ---- Record player ----------------------------------------------------------------------------------------------
 
     /** Stylus touches vinyl: a small click, then the weight of the arm settling. */
-    fun needleDrop(enabled: Boolean = true, view: View? = null) {
+    fun needleDrop(enabled: Boolean = true) {
         if (enabled) play(
             VibrationEffect.EFFECT_CLICK,
             Beat(PRIMITIVE_CLICK, 0.65f, ms = 10, amp = 180), Beat(PRIMITIVE_THUD, 0.45f, 26, ms = 26, amp = 95),
@@ -185,7 +184,7 @@ class AuraHaptics(context: Context) {
     // ---- Cassette ---------------------------------------------------------------------------------------------------
 
     /** A piano key pushed down until it latches: travel, then the latch. */
-    fun heavyDeckKey(enabled: Boolean = true, view: View? = null) {
+    fun heavyDeckKey(enabled: Boolean = true) {
         if (enabled) play(
             VibrationEffect.EFFECT_HEAVY_CLICK,
             Beat(PRIMITIVE_LOW_TICK, 0.6f, ms = 10, amp = 90), Beat(PRIMITIVE_CLICK, 1f, 22, ms = 17, amp = 255),
@@ -202,7 +201,7 @@ class AuraHaptics(context: Context) {
     }
 
     /** Door opens, tape turns over, door shuts. About 0.4 seconds; start it with the flip animation. */
-    fun tapeFlipLatch(enabled: Boolean = true, view: View? = null) {
+    fun tapeFlipLatch(enabled: Boolean = true) {
         if (enabled) play(
             VibrationEffect.EFFECT_DOUBLE_CLICK,
             Beat(PRIMITIVE_CLICK, 0.7f, ms = 11, amp = 180), Beat(PRIMITIVE_LOW_TICK, 0.4f, 90, ms = 8, amp = 60),
@@ -214,7 +213,7 @@ class AuraHaptics(context: Context) {
     // ---- Moving between things --------------------------------------------------------------------------------------
 
     /** A new device slides into place and stops. */
-    fun deckSwitchThump(enabled: Boolean = true, view: View? = null) {
+    fun deckSwitchThump(enabled: Boolean = true) {
         if (enabled) play(
             VibrationEffect.EFFECT_CLICK,
             Beat(PRIMITIVE_CLICK, 0.60f, ms = 11, amp = 170), Beat(PRIMITIVE_THUD, 0.60f, 10, ms = 28, amp = 130)

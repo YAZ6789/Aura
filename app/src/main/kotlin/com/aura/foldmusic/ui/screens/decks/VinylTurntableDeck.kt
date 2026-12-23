@@ -1,5 +1,7 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import com.aura.foldmusic.ui.components.LocalSeen
+import androidx.compose.runtime.DisposableEffect
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.derivedStateOf
@@ -66,7 +68,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -201,7 +202,6 @@ internal object ArmGeometry {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: Boolean = false) {
-    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val haptics = state.glowSettings.hapticControls
     val design = TurntableDesign.byId(state.glowSettings.turntableDesignId)
@@ -219,14 +219,16 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
     val spin = remember { mutableFloatStateOf(0f) }
     var scratching by remember { mutableStateOf(false) }
     var draggedArm by remember { mutableStateOf<Float?>(null) }
+    DisposableEffect(Unit) { onDispose { if (scratching) controller.cancelScrubbing() } }
 
     val playing by rememberUpdatedState(state.isPlaying && state.hasActiveTrack)
     val held by rememberUpdatedState(scratching || !onPlatter)
+    val seen by rememberUpdatedState(LocalSeen.current)
     LaunchedEffect(Unit) {
         var speed = 0f
-        // Once the record has run out, nothing moves until it plays again
-        snapshotFlow { playing && !held }.collectLatest { turning ->
-            paced { dt ->
+        // Once the record has run out, nothing moves until it plays again; out of sight it stands still
+        snapshotFlow { seen to (playing && !held) }.collectLatest { (visible, turning) ->
+            if (visible) paced { dt ->
                 if (held) speed = 0f else {
                     speed += ((if (playing) 200f else 0f) - speed) * (dt * if (playing) 3.2f else 1.9f).coerceAtMost(1f) // 33⅓ rpm
                     if (speed > 0.3f) spin.floatValue = (spin.floatValue + speed * dt) % 360f
@@ -254,11 +256,11 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
     var turned by remember { mutableStateOf<Sleeve?>(null) }
     var facing by remember { mutableStateOf(false) }
 
-    fun putBack() = swap.land { controller.haptics.needleDrop(haptics, view) }
+    fun putBack() = swap.land { controller.haptics.needleDrop(haptics) }
     fun tuck() {
         controller.spotify.refreshIfOld()
         motion.glide(scope, 0)
-        swap.tuck { controller.haptics.buttonReleaseTick(haptics, view) }
+        swap.tuck { controller.haptics.buttonReleaseTick(haptics) }
     }
     fun take(s: Sleeve) = if (s.isNow) swap.pull(null) else swap.pull(s, s.art ?: AuraImageCache.peek(s.artworkUrl))
     fun play(s: Sleeve, track: LibraryTrack? = null) {
@@ -276,15 +278,15 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
                 .turntableGestures(
                     arm = arm,
                     loaded = onPlatter,
-                    onLift = { controller.haptics.settingsLongPress(haptics, view); swap.lift() },
+                    onLift = { controller.haptics.settingsLongPress(haptics); swap.lift() },
                     onCarry = swap::carry,
                     onPutDown = { near -> if (near) putBack() else tuck() },
-                    tick = { controller.haptics.vinylScratchTick(haptics, view) },
+                    tick = { controller.haptics.vinylScratchTick(haptics) },
                     onArm = { draggedArm = it },
                     onArmDropped = { angle ->
                         draggedArm = null
                         val at = ArmGeometry.progressAt(angle)
-                        controller.haptics.needleDrop(haptics, view)
+                        controller.haptics.needleDrop(haptics)
                         if (at != null && state.hasActiveTrack) {
                             controller.seekTo(at * controller.uiState.value.duration)
                             if (!controller.uiState.value.isPlaying) controller.togglePlayPause()
@@ -292,7 +294,7 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
                     },
                     onTap = {
                         if (!onPlatter) putBack() else {
-                        controller.haptics.needleDrop(haptics, view)
+                        controller.haptics.needleDrop(haptics)
                         if (state.hasActiveTrack) controller.togglePlayPause() else controller.connectSpotify()
                         }
                     },
@@ -317,7 +319,7 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
                 scaleY = swap.scale
                 transformOrigin = TransformOrigin(ArmGeometry.spindle.x, ArmGeometry.spindle.y / ArmGeometry.HEIGHT)
                 alpha = if (swap.place == RecordPlace.SLEEVE) 0f else 1f
-            }) { Record(design, record, art, palette, w, spin::floatValue) }
+            }) { Record(record, art, palette, w, spin::floatValue) }
             Box(Modifier.fillMaxSize().drawBehind { drawArm(design, arm(), playing && onPlatter, draggedArm != null || !onPlatter) })
         }
     }
@@ -328,7 +330,7 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxWidth().combinedClickable(
                     remember { MutableInteractionSource() }, null,
-                    onLongClick = { controller.haptics.settingsLongPress(haptics, view); controller.openSettings() },
+                    onLongClick = { controller.haptics.settingsLongPress(haptics); controller.openSettings() },
                     onClick = {}
                 )
             ) {
@@ -343,7 +345,7 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
                     if (state.isNotificationAccessEnabled) "Play Spotify" else "Connect Spotify",
                     color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(CircleShape).drawBehind { drawRect(Color(0xFF1ED760)) }
-                        .clickable { controller.haptics.mechanicalClick(haptics, view); controller.connectSpotify() }
+                        .clickable { controller.haptics.mechanicalClick(haptics); controller.connectSpotify() }
                         .padding(horizontal = 22.dp, vertical = 11.dp)
                 )
             } else {
@@ -361,14 +363,14 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
                     PanelText("-" + formatPlaybackTime(max(0.0, state.duration - state.currentTime)), design.inkSoft, 12f, FontWeight.Medium)
                 }
             }
-            fun click(action: () -> Unit): () -> Unit = { controller.haptics.mechanicalClick(haptics, view); action() }
+            fun click(action: () -> Unit): () -> Unit = { controller.haptics.mechanicalClick(haptics); action() }
             RecordButtons(
                 RecordControls.byId(state.glowSettings.recordControlsId), design, playing, glow, state.volume,
                 onBack = click { controller.previousTrack() },
                 onStartStop = click { if (state.hasActiveTrack) controller.togglePlayPause() else controller.connectSpotify() },
                 onNext = click { controller.nextTrack() },
                 onVolume = controller::updateVolume,
-                onDetent = { controller.haptics.faderDetent(haptics, view) }
+                onDetent = { controller.haptics.faderDetent(haptics) }
             )
             ChangeRecord(design, art, glow, click { tuck() })
         }
@@ -383,12 +385,12 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
             if (!open) panel(Modifier.fillMaxSize())
             else RecordCrate(
                 design, covers, library, playlists, swap, motion, stageW, Modifier.fillMaxSize(),
-                onTab = { p -> if (p != playlists) { controller.haptics.faderDetent(haptics, view); controller.updateGlowSettings { it.copy(shelfShowsPlaylists = p, shelfTab = if (p) ShelfTab.PLAYLISTS else ShelfTab.ALBUMS) } } },
-                onTick = { speed -> controller.haptics.clickWheelTick(haptics, view, speed) },
-                onPull = { controller.haptics.deckSwitchThump(haptics, view); take(it) },
+                onTab = { p -> if (p != playlists) { controller.haptics.faderDetent(haptics); controller.updateGlowSettings { it.copy(shelfShowsPlaylists = p, shelfTab = if (p) ShelfTab.PLAYLISTS else ShelfTab.ALBUMS) } } },
+                onTick = { speed -> controller.haptics.clickWheelTick(haptics, speed) },
+                onPull = { controller.haptics.deckSwitchThump(haptics); take(it) },
                 onRelease = { if (swap.isOver((swap.stage?.size?.width ?: 0).toFloat())) play(it) else swap.tuck() },
                 onTap = { take(it); play(it) },
-                onTurn = { controller.haptics.mechanicalClick(haptics, view); controller.spotify.loadTracks(it.key); turned = it; facing = true },
+                onTurn = { controller.haptics.mechanicalClick(haptics); controller.spotify.loadTracks(it.key); turned = it; facing = true },
                 onConnect = { controller.openSettings(SettingsCategory.MUSIC) },
                 onClose = { if (swap.place == RecordPlace.SLEEVE) swap.pull(null); putBack() }
             )
@@ -430,7 +432,7 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
             key(s.key) {
                 SleeveBack(
                     s, library, facing, at, swap.sleeveScale / 0.95f * (stageW * ArmGeometry.VINYL * 2 / side), side, Modifier.align(Alignment.Center),
-                    onPlay = { song -> controller.haptics.mechanicalClick(haptics, view); take(s); play(s, song) }, onGone = { turned = null }
+                    onPlay = { song -> controller.haptics.mechanicalClick(haptics); take(s); play(s, song) }, onGone = { turned = null }
                 )
             }
         }
@@ -525,7 +527,7 @@ private fun Modifier.turntableGestures(
             when {
                 inHand -> putDown((currentEvent.changes.firstOrNull { it.id == first.id }?.position?.let { (it - first.position).getDistance() } ?: 0f) < w * 0.30f)
                 !moved -> tapped()
-                onArmTube -> dropped(angle)
+                onArmTube && loadedNow -> dropped(angle)
                 loadedNow -> scratchEnd()
             }
         }
@@ -654,7 +656,7 @@ private fun Platter(design: TurntableDesign, width: Dp, spin: () -> Float) {
 }
 
 @Composable
-private fun Record(design: TurntableDesign, style: RecordStyle, art: ImageBitmap?, palette: List<Color>, width: Dp, spin: () -> Float) {
+private fun Record(style: RecordStyle, art: ImageBitmap?, palette: List<Color>, width: Dp, spin: () -> Float) {
     val r = width * ArmGeometry.VINYL
     val label = width * ArmGeometry.LABEL
     val c1 = palette.getOrElse(0) { Color(0xFF38BDF8) }

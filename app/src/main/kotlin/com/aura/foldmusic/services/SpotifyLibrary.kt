@@ -1,5 +1,7 @@
 package com.aura.foldmusic.services
 
+import com.aura.foldmusic.TroubleLog
+import kotlinx.coroutines.NonCancellable
 import android.content.ComponentName
 import android.media.browse.MediaBrowser
 import android.service.media.MediaBrowserService
@@ -509,7 +511,10 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
     private suspend fun saveSession(s: Session) {
         session = s
         prefs.edit().putBoolean("logged_in", true).apply()
-        withContext(Dispatchers.IO) { runCatching { secrets.write(SESSION, json.encodeToString(Session.serializer(), s)) } }
+        withContext(Dispatchers.IO) {
+            fun write() = secrets.write(SESSION, json.encodeToString(Session.serializer(), s))
+            runCatching { write() }.recoverCatching { write() }.onFailure { TroubleLog.note(it) } // a second try before giving up
+        }
         if (session == null) secrets.delete(SESSION) // logged out while saving
     }
 
@@ -526,22 +531,26 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
         val s = session ?: throw SpotifyProblem("Log in to Spotify first.")
         if (s.access != rejected && s.expiresAt - System.currentTimeMillis() > 60_000) return s.access
         val at = epoch
-        val reply = send(
-            "POST", TOKEN_URL, mapOf("Content-Type" to "application/x-www-form-urlencoded"),
-            SpotifyAuth.form("grant_type" to "refresh_token", "refresh_token" to s.refresh, "client_id" to s.clientId)
-        )
-        if (at != epoch) throw CancellationException("Logged out")
-        val next = readTokens(reply, s.clientId, s.refresh)
-        if (next == null) {
-            if (reply.status in 400..401) {
-                val message = "Your Spotify login ran out. Log in again to see your library."
-                scope.launch { if (at == epoch) endSession(message) }
-                throw SpotifyProblem(message, 401)
+        // Once asked, the answer is taken in whatever happens to the one who asked (a second tap, a closed page): Spotify
+        // may already have dropped the old login, and losing the new one logs you out and empties the library
+        withContext(NonCancellable) {
+            val reply = send(
+                "POST", TOKEN_URL, mapOf("Content-Type" to "application/x-www-form-urlencoded"),
+                SpotifyAuth.form("grant_type" to "refresh_token", "refresh_token" to s.refresh, "client_id" to s.clientId)
+            )
+            if (at != epoch) throw CancellationException("Logged out")
+            val next = readTokens(reply, s.clientId, s.refresh)
+            if (next == null) {
+                if (reply.status in 400..401) {
+                    val message = "Your Spotify login ran out. Log in again to see your library."
+                    scope.launch { if (at == epoch) endSession(message) }
+                    throw SpotifyProblem(message, 401)
+                }
+                throw SpotifyProblem("Spotify isn't answering right now. Try again in a minute.", reply.status)
             }
-            throw SpotifyProblem("Spotify isn't answering right now. Try again in a minute.", reply.status)
+            saveSession(next)
+            next.access
         }
-        saveSession(next)
-        next.access
     }
 
     // ---- Requests --------------------------------------------------------------------------------------------------

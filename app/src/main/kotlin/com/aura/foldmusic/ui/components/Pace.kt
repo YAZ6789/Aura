@@ -1,6 +1,10 @@
 package com.aura.foldmusic.ui.components
 
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.withFrameNanos
+
+/** False where something is drawn but can't be seen: a player turned away, or under another page. Nothing moves there. */
+internal val LocalSeen = compositionLocalOf { true }
 
 /**
  * Runs [step] with the seconds since the last one, about [fps] times a second, for as long as it answers true. The screen

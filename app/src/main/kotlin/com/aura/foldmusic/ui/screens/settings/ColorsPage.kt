@@ -64,7 +64,7 @@ internal fun ColorsPage(state: AuraUiState, controller: AuraController, onEditMi
     }
 
     Box(Modifier.padding(horizontal = Edge).padding(top = 8.dp, bottom = 20.dp).fillMaxWidth().height(150.dp).clip(RoundedCornerShape(24.dp))) {
-        ColorField(state.activeGlowColors, Modifier.fillMaxSize())
+        ColorField(state.activeGlowColors, state.isPlaying, Modifier.fillMaxSize())
         Box(Modifier.align(Alignment.BottomStart).padding(16.dp)) { ArtThumb(state.currentArtwork, 64.dp) }
     }
 

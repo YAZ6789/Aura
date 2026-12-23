@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableFloatStateOf
@@ -57,7 +55,9 @@ fun MotionArtworkView(
     val moving = remember { mutableFloatStateOf(0f) }
     val bass = remember { mutableFloatStateOf(0f) }
     // Comes to rest with the music; standing still costs nothing
-    LaunchedEffect(isPlaying, enableMotion) {
+    val seen = LocalSeen.current
+    LaunchedEffect(isPlaying, enableMotion, seen) {
+        if (!seen) return@LaunchedEffect
         val on = enableMotion && isPlaying
         if (!on && moving.floatValue == 0f) return@LaunchedEffect
         paced { dt ->
@@ -125,7 +125,7 @@ fun MotionArtworkView(
                         )
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
+                        imageVector = Symbols.GraphicEq,
                         contentDescription = null,
                         tint = Color.White.copy(alpha = 0.38f),
                         modifier = Modifier.size(44.dp)

@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -58,20 +57,19 @@ internal fun CoverPage(state: AuraUiState, controller: AuraController) {
     val skin = IpodSkin.byId(gs.ipodSkinId)
     val tape = CassetteDesign.byId(gs.cassetteDesignId)
 
-    // Search can land on a design whose deck isn't showing yet
-    LaunchedEffect(kit.found) {
-        val wanted = when (kit.found) {
-            "ipodModel", "ipodFinish", "ipodScreen", "ipodDark", "backlight" -> CoverDeckStyle.IPOD
-            "turntable", "record", "recordButtons" -> CoverDeckStyle.VINYL
-            "tape" -> CoverDeckStyle.CASSETTE
-            else -> null
+    // Which player's designs are on the page. Search can point at another one without changing what the cover screen shows.
+    var shown by remember(deck) { mutableStateOf(deck) }
+    remember(kit.found) {
+        when (kit.found) {
+            "ipodModel", "ipodFinish", "ipodScreen", "ipodDark", "backlight" -> shown = CoverDeckStyle.IPOD
+            "turntable", "record", "recordButtons" -> shown = CoverDeckStyle.VINYL
+            "tape" -> shown = CoverDeckStyle.CASSETTE
         }
-        if (wanted != null && wanted != deck) controller.updateGlowSettings { it.copy(coverDeckStyle = wanted) }
     }
 
     Box(Modifier.fillMaxWidth().padding(horizontal = Edge).padding(top = 8.dp, bottom = 20.dp).height(260.dp)) {
         AnimatedContent(
-            deck,
+            shown,
             transitionSpec = { (fadeIn(tween(220)) + scaleIn(spring(0.75f, 380f), 0.86f)) togetherWith (fadeOut(tween(140)) + scaleOut(tween(200), 0.92f)) },
             label = "deck"
         ) { d ->
@@ -84,13 +82,14 @@ internal fun CoverPage(state: AuraUiState, controller: AuraController) {
     }
 
     Column(Modifier.findable("deck"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Segments(listOf(CoverDeckStyle.IPOD to "iPod", CoverDeckStyle.VINYL to "Record player", CoverDeckStyle.CASSETTE to "Tape"), deck) { d ->
+        Segments(listOf(CoverDeckStyle.IPOD to "iPod", CoverDeckStyle.VINYL to "Record player", CoverDeckStyle.CASSETTE to "Tape"), shown) { d ->
+            shown = d
             controller.updateGlowSettings { it.copy(coverDeckStyle = d) }
         }
         Note("On the cover screen, swipe along the bottom edge to switch.", Modifier.padding(horizontal = Edge))
     }
 
-    when (deck) {
+    when (shown) {
         CoverDeckStyle.IPOD -> {
             Group("Model") {
                 Box(Modifier.findable("ipodModel")) {
@@ -164,7 +163,6 @@ internal fun CoverPage(state: AuraUiState, controller: AuraController) {
 @Composable
 private fun Widgets(state: AuraUiState, controller: AuraController) {
     val context = LocalContext.current
-    val gs = state.glowSettings
     var kind by rememberSaveable { mutableStateOf(WidgetKind.NANO) }
     Group("Widgets", "Small players for your home screen. Pick a look here, and the ones already there change with it.") {
         Column(Modifier.findable("widgets"), verticalArrangement = Arrangement.spacedBy(14.dp)) {

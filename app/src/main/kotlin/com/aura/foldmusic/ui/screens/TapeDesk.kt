@@ -1,5 +1,7 @@
 package com.aura.foldmusic.ui.screens
 
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.activity.compose.BackHandler
@@ -189,11 +191,12 @@ fun TapeDesk(tape: Mixtape, state: AuraUiState, controller: AuraController) {
     val focus = LocalFocusManager.current
     var adding by remember(tape.id) { mutableStateOf(tape.songs.isEmpty()) }
     var asking by remember(tape.id) { mutableStateOf(false) }
+    var pen by remember { mutableIntStateOf(0) }
     val close = {
         focus.clearFocus()
         controller.haptics.mechanicalClick(haptics)
-        // An empty tape nobody wrote on isn't worth keeping
-        if (tape.songs.isEmpty() && tape.ink.isEmpty()) controller.deleteTape(tape.id) else controller.editTape(null)
+        // An empty tape nobody wrote on or named isn't worth keeping
+        if (tape.songs.isEmpty() && tape.ink.isEmpty() && tape.name.matches(Regex("Mixtape \\d+"))) controller.deleteTape(tape.id) else controller.editTape(null)
     }
     BackHandler(onBack = close)
 
@@ -202,7 +205,7 @@ fun TapeDesk(tape: Mixtape, state: AuraUiState, controller: AuraController) {
             val across = maxWidth > maxHeight
             val left = @Composable { modifier: Modifier, wide: Dp ->
                 Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    Label(tape, wide, controller, haptics)
+                    Label(tape, wide, controller, haptics, pen) { pen = it }
                     AnimatedContent(asking, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "ask") { ask ->
                         if (ask) Column(Modifier.fillMaxWidth().padding(top = 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("Throw this tape away?", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -232,8 +235,9 @@ fun TapeDesk(tape: Mixtape, state: AuraUiState, controller: AuraController) {
                 right(Modifier.weight(0.46f).fillMaxHeight().imePadding().padding(start = 14.dp, end = 28.dp, top = 18.dp))
             } else Column(Modifier.fillMaxSize().imePadding()) {
                 // While typing the list needs the room more than the cassette does
-                left(Modifier.fillMaxWidth().padding(top = 64.dp), min(this@BoxWithConstraints.maxWidth * 0.76f, this@BoxWithConstraints.maxHeight * 0.52f))
-                right(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 40.dp).padding(top = 16.dp))
+                val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                if (!typing) left(Modifier.fillMaxWidth().padding(top = 64.dp), min(this@BoxWithConstraints.maxWidth * 0.76f, this@BoxWithConstraints.maxHeight * 0.52f))
+                right(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 40.dp).padding(top = if (typing) 64.dp else 16.dp))
             }
             Text(
                 "Done", Modifier.align(if (across) Alignment.TopStart else Alignment.TopEnd).padding(14.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f))
@@ -246,8 +250,7 @@ fun TapeDesk(tape: Mixtape, state: AuraUiState, controller: AuraController) {
 
 /** The cassette with its label to write on, the pens, and the shells to choose from. */
 @Composable
-private fun Label(tape: Mixtape, wide: Dp, controller: AuraController, haptics: Boolean) {
-    var pen by remember { mutableIntStateOf(0) }
+private fun Label(tape: Mixtape, wide: Dp, controller: AuraController, haptics: Boolean, pen: Int, onPen: (Int) -> Unit) {
     val now by rememberUpdatedState(tape)
     val color by rememberUpdatedState(Pens[pen].second)
     var line by remember { mutableStateOf<InkLine?>(null) }
@@ -286,7 +289,7 @@ private fun Label(tape: Mixtape, wide: Dp, controller: AuraController, haptics: 
     Row(Modifier.padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
         Pens.forEachIndexed { i, (name, c) ->
             Box(
-                Modifier.size(48.dp).semantics { contentDescription = "$name pen" }.selectable(i == pen, remember { MutableInteractionSource() }, null, role = Role.RadioButton) { pen = i; controller.haptics.faderDetent(haptics) },
+                Modifier.size(48.dp).semantics { contentDescription = "$name pen" }.selectable(i == pen, remember { MutableInteractionSource() }, null, role = Role.RadioButton) { onPen(i); controller.haptics.faderDetent(haptics) },
                 contentAlignment = Alignment.Center
             ) {
                 Box(Modifier.size(if (i == pen) 34.dp else 28.dp).clip(CircleShape).background(c).border(if (i == pen) 3.dp else 1.dp, if (i == pen) Ink else Color.White.copy(alpha = 0.35f), CircleShape))

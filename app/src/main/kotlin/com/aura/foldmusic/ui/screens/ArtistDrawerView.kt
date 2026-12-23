@@ -1,5 +1,6 @@
 package com.aura.foldmusic.ui.screens
 
+import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -81,6 +82,11 @@ fun ArtistDrawerView(state: AuraUiState, controller: AuraController, modifier: M
         }
         return
     }
+    key(name) { ArtistPage(name, state, controller, modifier) } // each artist starts clean: nothing of the last one stays
+}
+
+@Composable
+private fun ArtistPage(name: String, state: AuraUiState, controller: AuraController, modifier: Modifier) {
     val context = LocalContext.current
     val library by controller.spotify.state.collectAsState()
     val profile = state.currentArtistProfile

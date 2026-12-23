@@ -310,7 +310,7 @@ fun InAppEdgeLightOverlay(
 ) {
     AndroidView(
         factory = { ctx -> EdgeLightOverlayView(ctx, state) },
-        update = { view -> view.wakeUpIfNeeded() },
+        update = { view -> wakeTrigger.let { view.wakeUpIfNeeded() } }, // read here, so that a change to it runs this
         modifier = modifier.fillMaxSize()
     )
 }

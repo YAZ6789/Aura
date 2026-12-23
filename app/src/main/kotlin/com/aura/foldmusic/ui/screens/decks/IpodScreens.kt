@@ -1,5 +1,6 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import com.aura.foldmusic.ui.components.LocalSeen
 import androidx.compose.runtime.mutableFloatStateOf
 import kotlin.math.cos
 import kotlin.math.PI
@@ -164,7 +165,7 @@ internal fun LcdText(
         overflow = if (marquee) TextOverflow.Clip else TextOverflow.Ellipsis,
         textAlign = align,
         style = TextStyle(fontFeatureSettings = "tnum"),
-        modifier = if (marquee) modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1600, repeatDelayMillis = 1600) else modifier
+        modifier = if (marquee && LocalSeen.current) modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1600, repeatDelayMillis = 1600) else modifier
     )
 }
 
@@ -295,9 +296,12 @@ internal fun LcdMenu(theme: LcdTheme, rows: List<LcdRow>, selected: Int, art: Im
 private fun DriftingCover(art: ImageBitmap?, palette: List<Color>, theme: LcdTheme, size: Dp, modifier: Modifier, shade: DrawScope.() -> Unit) {
     // There and back in half a minute, so slow that 30 steps a second are plenty
     val t = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
-        var at = 0f
-        paced(30) { dt -> at = (at + dt / 28f) % 1f; t.floatValue = 0.5f - 0.5f * cos(at * 2f * PI.toFloat()); true }
+    val at0 = remember { floatArrayOf(0f) }
+    val seen = LocalSeen.current
+    LaunchedEffect(seen) {
+        if (!seen) return@LaunchedEffect
+        var at = at0[0]
+        paced(30) { dt -> at = (at + dt / 28f) % 1f; at0[0] = at; t.floatValue = 0.5f - 0.5f * cos(at * 2f * PI.toFloat()); true }
     }
     Box(modifier.clipToBounds().background(Color.Black).drawWithContent { drawContent(); shade() }) {
         LcdArt(

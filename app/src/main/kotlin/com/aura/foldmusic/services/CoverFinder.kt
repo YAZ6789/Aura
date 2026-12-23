@@ -51,7 +51,10 @@ class CoverFinder(private val context: Context, private val spotify: SpotifyLibr
         return runCatching { Bitmap.createScaledBitmap(cover, cover.width * SIDE / side, cover.height * SIDE / side, true) }.getOrDefault(cover)
     }
 
-    private suspend fun fromLibrary(k: String): String? {
+    private val indexing = Mutex()
+
+    /** One at a time: a shelf asks for many covers at once, and the library need only be gone through once. */
+    private suspend fun fromLibrary(k: String): String? = indexing.withLock {
         val songs = spotify.state.value.tracks
         if (songs !== indexed) {
             index = withContext(Dispatchers.Default) {
@@ -59,7 +62,7 @@ class CoverFinder(private val context: Context, private val spotify: SpotifyLibr
             }
             indexed = songs
         }
-        return index[k]
+        index[k]
     }
 
     private suspend fun fromQueue(k: String): String? = asking.withLock {

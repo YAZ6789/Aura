@@ -1,5 +1,6 @@
 package com.aura.foldmusic.widget
 
+import kotlinx.coroutines.flow.filter
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -67,7 +68,8 @@ internal object WidgetSync {
     /** Redraws the widgets whenever something they show has changed. */
     fun start(app: AuraApplication) {
         scope.launch {
-            app.controller.uiState.map(::look).distinctUntilChanged().collectLatest { look ->
+            // Nothing is redrawn while the screen is off; turning it on passes on how things stand by then
+            app.controller.uiState.filter { !it.isScreenOff }.map(::look).distinctUntilChanged().collectLatest { look ->
                 delay(150) // a new song arrives in several small steps
                 val manager = AppWidgetManager.getInstance(app) ?: return@collectLatest
                 all.forEach { w -> show(app, w, runCatching { manager.getAppWidgetIds(ComponentName(app, w.javaClass)) }.getOrNull() ?: IntArray(0), look) }

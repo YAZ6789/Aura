@@ -65,16 +65,11 @@ class BatteryMonitor(
         return BatteryStatus(percentage = pct, isOnBattery = plugged == 0)
     }
 
-    fun checkLowBatteryAlert(
-        enabled: Boolean,
-        threshold: Int,
-        onThresholdHit: () -> Unit
-    ) {
+    fun checkLowBatteryAlert(enabled: Boolean, threshold: Int) {
         if (!enabled || !status.isOnBattery) return
         if (status.percentage <= threshold && !hasNotifiedForCurrentDischarge) {
             hasNotifiedForCurrentDischarge = true
             sendLowBatteryNotification(status.percentage, threshold)
-            onThresholdHit()
         }
     }
 
@@ -87,7 +82,7 @@ class BatteryMonitor(
         val notif = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(android.R.drawable.ic_lock_idle_low_battery)
             .setContentTitle("Aura Battery Guard (${percent}%)")
-            .setContentText("Galaxy Z Fold reached your ${threshold}% threshold. Tap to sleep screen-edge lights.")
+            .setContentText("Galaxy Z Fold reached your ${threshold}% threshold.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .build()

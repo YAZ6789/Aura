@@ -1,5 +1,8 @@
 package com.aura.foldmusic.ui.screens
 
+import kotlinx.coroutines.delay
+import com.aura.foldmusic.ui.components.LocalSeen
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -44,7 +47,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,7 +82,6 @@ fun CoverScreenDecksView(
     val initialPage = if (state.nightClock) night else decks.indexOf(state.glowSettings.coverDeckStyle).coerceIn(0, decks.lastIndex)
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { decks.size + 1 })
     val scope = rememberCoroutineScope()
-    val view = LocalView.current
     val localDensity = LocalDensity.current
     val hapticsOn = state.glowSettings.hapticControls
     val latestHapticsOn by rememberUpdatedState(hapticsOn)
@@ -102,7 +103,7 @@ fun CoverScreenDecksView(
         snapshotFlow { pagerState.settledPage }.collect { page ->
             if (page != lastSettledPage) {
                 lastSettledPage = page
-                controller.haptics.deckSwitchThump(latestHapticsOn, view)
+                controller.haptics.deckSwitchThump(latestHapticsOn)
                 controller.setNightClock(page == night)
                 if (page != night) controller.updateGlowSettings { it.copy(coverDeckStyle = decks[page]) }
             }
@@ -110,6 +111,10 @@ fun CoverScreenDecksView(
     }
 
     val bottomZonePx = with(localDensity) { 52.dp.toPx() }
+    // Under Settings or the library, once the page is fully in; back the moment it starts to leave
+    val wanted = state.showSettingsSheet || state.showLibrary
+    var covered by remember { mutableStateOf(wanted) }
+    LaunchedEffect(wanted) { if (wanted) delay(450); covered = wanted }
 
     Box(
         modifier = Modifier
@@ -149,7 +154,7 @@ fun CoverScreenDecksView(
                                     else -> rawPage.roundToInt().coerceIn(0, night)
                                 }
                                 if (target == startPage) {
-                                    controller.haptics.buttonReleaseTick(latestHapticsOn, view)
+                                    controller.haptics.buttonReleaseTick(latestHapticsOn)
                                 }
                                 scope.launch {
                                     pagerState.animateScrollToPage(
@@ -176,7 +181,7 @@ fun CoverScreenDecksView(
                             if (abs(totalDx) > touchSlop * 0.85f && abs(totalDx) > abs(totalDy) * 1.15f) {
                                 lockedHorizontal = true
                                 lastDetentSlot = startPage
-                                controller.haptics.faderDetent(latestHapticsOn, view)
+                                controller.haptics.faderDetent(latestHapticsOn)
                             }
                         }
 
@@ -192,7 +197,7 @@ fun CoverScreenDecksView(
                                     .coerceIn(0, night)
                                 if (nearest != lastDetentSlot) {
                                     lastDetentSlot = nearest
-                                    controller.haptics.faderDetent(latestHapticsOn, view)
+                                    controller.haptics.faderDetent(latestHapticsOn)
                                 }
                             }
                         }
@@ -232,10 +237,12 @@ fun CoverScreenDecksView(
                     }
             ) {
                 if (page == night) NightClock(state, controller, 0.dp, 0.dp, onCover = true)
-                else when (decks[page]) {
-                    CoverDeckStyle.VINYL -> VinylTurntableDeck(state = shown, controller = controller)
-                    CoverDeckStyle.IPOD -> ClassicIpodDeck(state = shown, controller = controller)
-                    CoverDeckStyle.CASSETTE -> CassetteTapeDeck(state = shown, controller = controller)
+                else CompositionLocalProvider(LocalSeen provides (inView && !covered)) {
+                    when (decks[page]) {
+                        CoverDeckStyle.VINYL -> VinylTurntableDeck(state = shown, controller = controller)
+                        CoverDeckStyle.IPOD -> ClassicIpodDeck(state = shown, controller = controller)
+                        CoverDeckStyle.CASSETTE -> CassetteTapeDeck(state = shown, controller = controller)
+                    }
                 }
             }
         }

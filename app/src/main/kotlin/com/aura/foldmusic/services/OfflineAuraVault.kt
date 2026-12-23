@@ -1,5 +1,7 @@
 package com.aura.foldmusic.services
 
+import com.aura.foldmusic.ui.components.AuraImageCache
+import com.aura.foldmusic.ui.components.replaceWith
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -16,7 +18,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.io.FileOutputStream
 import java.security.MessageDigest
 
 data class VaultStats(
@@ -140,7 +141,7 @@ class OfflineAuraVault(private val context: Context) {
                 },
                 lyrics.timed, lyrics.wordTimed, imported, System.currentTimeMillis()
             )
-            File(timedDir, "${trackKey(title, artist)}.json").writeText(json.encodeToString(payload))
+            File(timedDir, "${trackKey(title, artist)}.json").replaceWith { it.writeText(json.encodeToString(payload)) }
         }
     }
 
@@ -167,9 +168,7 @@ class OfflineAuraVault(private val context: Context) {
         if (bitmap.isRecycled) return@withContext
         val file = File(artworkDir, "${trackKey(title, artist)}.jpg")
         runCatching {
-            FileOutputStream(file).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
-            }
+            file.replaceWith { next -> next.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 88, it) } }
         }
     }
 
@@ -220,7 +219,7 @@ class OfflineAuraVault(private val context: Context) {
                     CachedArtistRelease(it.title, it.releaseDate, it.subtitle, it.artworkUrl)
                 }
             )
-            file.writeText(json.encodeToString(c))
+            file.replaceWith { it.writeText(json.encodeToString(c)) }
         }
     }
 
@@ -235,5 +234,6 @@ class OfflineAuraVault(private val context: Context) {
         timedDir.listFiles()?.forEach { it.delete() }
         artworkDir.listFiles()?.forEach { it.delete() }
         artistDir.listFiles()?.forEach { it.delete() }
+        AuraImageCache.trim(context, limit = 0) // downloaded covers and wallpapers too
     }
 }

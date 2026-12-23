@@ -1,5 +1,7 @@
 package com.aura.foldmusic.services
 
+import android.os.Looper
+import android.os.Handler
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
@@ -57,6 +59,9 @@ class AuraMediaListenerService : NotificationListenerService(), SpotifyOnPhone {
         }
     }
 
+    private val handler = Handler(Looper.getMainLooper())
+    private val quiet = Runnable { runCatching { AuraApplication.instance.controller.onExternalMediaCleared() } }
+
     private val sessionsChangedListener =
         MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
             bindBestController(controllers.orEmpty())
@@ -79,6 +84,9 @@ class AuraMediaListenerService : NotificationListenerService(), SpotifyOnPhone {
             mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener)
         }
         if (instance === this) instance = null
+        // Nothing more will be heard, so nothing is left playing
+        handler.removeCallbacks(quiet)
+        quiet.run()
         super.onListenerDisconnected()
     }
 
@@ -170,10 +178,15 @@ class AuraMediaListenerService : NotificationListenerService(), SpotifyOnPhone {
             return
         }
 
-        val meta = ctrl.metadata ?: return
-        val title = meta.getString(MediaMetadata.METADATA_KEY_TITLE)
-            ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-            ?: return
+        val meta = ctrl.metadata
+        val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+        handler.removeCallbacks(quiet)
+        if (meta == null || title == null) {
+            // Between two songs a player can have no name for a moment; only one that stays stopped means the music ended
+            if (!isPlayingState(ctrl.playbackState)) handler.postDelayed(quiet, 1500)
+            return
+        }
 
         val artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)

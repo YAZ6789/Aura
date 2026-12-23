@@ -60,7 +60,7 @@ class Mixtapes(private val file: File) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + TroubleLog.catcher)
     private val saving = Mutex()
-    private val _all = MutableStateFlow(runCatching { json.decodeFromString<Box>(file.readText()).tapes }.getOrDefault(emptyList()))
+    private val _all = MutableStateFlow(runCatching { json.decodeFromString<Box>(file.readText()).tapes }.getOrElse { TroubleLog.keepUnreadable(file, it); emptyList() })
     /** Newest first. */
     val all: StateFlow<List<Mixtape>> = _all.asStateFlow()
 

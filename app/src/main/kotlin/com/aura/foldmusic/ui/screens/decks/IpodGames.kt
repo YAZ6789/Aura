@@ -1,5 +1,6 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import com.aura.foldmusic.ui.components.LocalSeen
 import android.graphics.Bitmap
 import com.aura.foldmusic.services.LyricsService
 import com.aura.foldmusic.services.LibraryTrack
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -110,6 +112,8 @@ internal abstract class IpodGame(val title: String, val how: String) {
 
     /** True when touching the ring anywhere is a move, so its buttons rest while playing. */
     open val ownsRing: Boolean get() = false
+    /** False while there is nothing to play with yet. */
+    protected open val canStart: Boolean get() = true
 
     protected abstract fun begin()
     protected abstract fun center()
@@ -125,7 +129,7 @@ internal abstract class IpodGame(val title: String, val how: String) {
 
     fun press() {
         when (stage) {
-            Stage.READY, Stage.OVER -> { score = 0; stage = Stage.PLAYING; begin() }
+            Stage.READY, Stage.OVER -> if (canStart) { score = 0; stage = Stage.PLAYING; begin() }
             Stage.PAUSED -> stage = Stage.PLAYING
             Stage.PLAYING -> center()
         }
@@ -152,9 +156,12 @@ internal class GameLook(val theme: LcdTheme) {
     fun DrawScope.block(i: Int, at: Offset, size: Size, round: Float = 0.16f) {
         val r = CornerRadius(min(size.width, size.height) * round)
         val c = paint(i)
-        if (color) drawRoundRect(Brush.verticalGradient(listOf(c.lighter(0.28f), c, c.darker(0.16f)), at.y, at.y + size.height), at, size, r)
+        if (color) translate(top = at.y) { drawRoundRect(shade(c, size.height), Offset(at.x, 0f), size, r) }
         else drawRoundRect(c, at, size, r)
     }
+
+    private val shades = HashMap<Pair<Color, Float>, Brush>()
+    private fun shade(c: Color, height: Float) = shades.getOrPut(c to height) { Brush.verticalGradient(listOf(c.lighter(0.28f), c, c.darker(0.16f)), 0f, height) }
 }
 
 /** The first iPod's own game: keep the ball in the air and clear the wall. */
@@ -525,6 +532,10 @@ internal class QuizGame(title: String, private val noun: String, override val ke
         set(value) { if (value !== field) { field = value; ready = value.mapTo(HashSet()) { it.sleeve }.size >= 4 } }
     var ready by mutableStateOf(false)
         private set
+    override val canStart: Boolean get() = ready
+    /** Counts the questions, so that the same picture asked twice starts its clock again. */
+    var round by mutableIntStateOf(0)
+        private set
     /** More songs are still on their way. */
     var loading by mutableStateOf(false)
     val hungry: String get() = if (loading) "Getting your $noun" else "Not enough covers yet"
@@ -552,7 +563,7 @@ internal class QuizGame(title: String, private val noun: String, override val ke
     override fun begin() { lives = 3; lost = 0; asked.clear(); ask() }
 
     private fun ask() {
-        if (!ready) { lose(); return }
+        if (!ready || lives <= 0) { lose(); return }
         val fresh = items.filter { it !in asked }.ifEmpty { asked.clear(); items }
         val pick = fresh.random()
         asked += pick
@@ -570,10 +581,14 @@ internal class QuizGame(title: String, private val noun: String, override val ke
         focus = TransformOrigin(0.15f + Random.nextFloat() * 0.7f, 0.15f + Random.nextFloat() * 0.7f)
         chosen = 0; given = null; left = 1f; carry = 0f; shown = false
         note = "●".repeat(lives)
+        round++
     }
 
     /** The picture couldn't be had: that is nobody's fault, so another one is asked. */
-    fun missing() { if (++lost < 8) ask() else lose() }
+    fun missing() {
+        if (stage == Stage.OVER || given != null) return // answered, or over: the picture doesn't matter any more
+        if (++lost < 8) ask() else lose()
+    }
 
     override fun steer(at: Offset, moved: Offset, turned: Float) {
         if (stage != Stage.PLAYING || given != null) return
@@ -591,7 +606,7 @@ internal class QuizGame(title: String, private val noun: String, override val ke
 
     private fun reply(i: Int) {
         given = i; rest = if (i == right) 0.9f else 1.7f
-        if (i == right) { score += 10 + (left * 90).toInt(); lost = 0; feel(Feel.GOOD) } else { lives--; note = "●".repeat(lives); feel(Feel.BAD) }
+        if (i == right) { score += 10 + (left * 90).toInt(); lost = 0; feel(Feel.GOOD) } else { lives--; note = "●".repeat(lives.coerceAtLeast(0)); feel(Feel.BAD) }
     }
 
     override fun run(seconds: Float) {
@@ -613,7 +628,9 @@ internal fun LcdGame(theme: LcdTheme, game: IpodGame, palette: List<Color>, onFe
     val context = LocalContext.current
     val look = remember(theme) { GameLook(theme) }
     game.feel = onFeel
-    val running = game.stage == Stage.PLAYING
+    val seen = LocalSeen.current
+    LaunchedEffect(game, seen) { if (!seen) game.pause() }
+    val running = game.stage == Stage.PLAYING && seen
     LaunchedEffect(game, running) {
         game.advance(0f)
         if (!running) return@LaunchedEffect // the board stands still, and so does the phone
@@ -659,8 +676,8 @@ internal fun LcdGame(theme: LcdTheme, game: IpodGame, palette: List<Color>, onFe
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 val hungry = game is QuizGame && !game.ready
-                LcdText(when { hungry -> (game as QuizGame).hungry; game.stage == Stage.OVER -> if (game.score > 0 && game.score >= best) "New best: ${game.score}" else "Game over: ${game.score}"; game.stage == Stage.PAUSED -> "Paused"; else -> game.title }, look.fg, 18, maxLines = 2, align = TextAlign.Center)
-                LcdText(if (hungry) (game as QuizGame).hungryWhy else if (game.stage == Stage.READY) game.how else "Press the center to ${if (game.stage == Stage.PAUSED) "go on" else "play again"}", look.fg.copy(alpha = 0.8f), 14, weight = FontWeight.Medium, maxLines = 3, align = TextAlign.Center)
+                LcdText(when { hungry -> game.hungry; game.stage == Stage.OVER -> if (game.score > 0 && game.score >= best) "New best: ${game.score}" else "Game over: ${game.score}"; game.stage == Stage.PAUSED -> "Paused"; else -> game.title }, look.fg, 18, maxLines = 2, align = TextAlign.Center)
+                LcdText(if (hungry) game.hungryWhy else if (game.stage == Stage.READY) game.how else "Press the center to ${if (game.stage == Stage.PAUSED) "go on" else "play again"}", look.fg.copy(alpha = 0.8f), 14, weight = FontWeight.Medium, maxLines = 3, align = TextAlign.Center)
                 if (game.stage == Stage.READY && !hungry) LcdText("Press the center to start", look.fg.copy(alpha = 0.8f), 14, weight = FontWeight.Medium, align = TextAlign.Center)
             }
         }
@@ -671,8 +688,9 @@ internal fun LcdGame(theme: LcdTheme, game: IpodGame, palette: List<Color>, onFe
 private fun QuizBoard(theme: LcdTheme, look: GameLook, game: QuizGame, palette: List<Color>) {
     val item = game.answers.getOrNull(game.right) ?: return
     val context = LocalContext.current
-    var loaded by remember(item) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(item, game.stage == Stage.READY) {
+    val round = game.round
+    var loaded by remember(round) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(round, game.stage == Stage.READY) {
         loaded = item.load(context)?.takeIf { !it.isRecycled }?.asImageBitmap()
         if (loaded != null) game.shown = true else if (game.stage != Stage.READY) game.missing()
     }

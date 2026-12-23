@@ -1,6 +1,6 @@
 package com.aura.foldmusic.ui.screens
 
-import android.view.View
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -114,7 +114,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -220,7 +219,7 @@ internal fun sortName(s: String) = s.trim().lowercase(Locale.ROOT).trimStart('"'
 internal fun sortLines(lines: List<SongLine>, by: SongSort, descending: Boolean): List<SongLine> {
     val sorted = when (by) {
         SongSort.ORDER -> lines
-        SongSort.NAME -> lines.sortedBy { sortName(it.track.title) }
+        SongSort.NAME -> lines.map { sortName(it.track.title) to it }.sortedBy { it.first }.map { it.second }
         SongSort.TIME -> lines.sortedBy { it.track.duration }
         SongSort.ARTIST -> lines.map { Triple(sortName(it.track.artist), sortName(it.track.album), it) }.sortedWith(compareBy({ it.first }, { it.second })).map { it.third }
         SongSort.ALBUM -> lines.map { sortName(it.track.album) to it }.sortedBy { it.first }.map { it.second }
@@ -302,13 +301,13 @@ private val LcdSoft = Color(0xFF5C6349)
 private val BlueSelection = Brush.verticalGradient(listOf(Color(0xFF4F95E4), Color(0xFF2C73D0), Color(0xFF1C58B4)))
 private val Etched = Shadow(Color.White.copy(alpha = 0.75f), Offset(0f, 2f), 0f)
 
-private class Feel(private val haptics: AuraHaptics?, private val on: Boolean, private val view: View) {
+private class Feel(private val haptics: AuraHaptics?, private val on: Boolean) {
     fun tap() { haptics?.tap(on) }
-    fun key() { haptics?.mechanicalClick(on, view) }
+    fun key() { haptics?.mechanicalClick(on) }
     fun skip() { haptics?.skip(on) }
-    fun detent() { haptics?.faderDetent(on, view) }
-    fun tick(speed: Float = 0f) { haptics?.clickWheelTick(on, view, speed) }
-    fun bump() { haptics?.menuBoundaryBump(on, view) }
+    fun detent() { haptics?.faderDetent(on) }
+    fun tick(speed: Float = 0f) { haptics?.clickWheelTick(on, speed) }
+    fun bump() { haptics?.menuBoundaryBump(on) }
 }
 
 // ---- Entry point ------------------------------------------------------------------------------------------------------
@@ -366,8 +365,7 @@ internal fun LibraryContent(
     startBrowse: Boolean = false,
     startSearch: String = ""
 ) {
-    val view = LocalView.current
-    val feel = remember(haptics, hapticsOn, view) { Feel(haptics, hapticsOn, view) }
+    val feel = remember(haptics, hapticsOn) { Feel(haptics, hapticsOn) }
     val focus = LocalFocusManager.current
 
     /** Where we are: a source, and after it the album or artist opened from there. Empty means the source list (cover screen). */
@@ -456,6 +454,7 @@ internal fun LibraryContent(
 
 @Composable
 private fun Sliding(target: String, forward: Boolean, modifier: Modifier, content: @Composable (String) -> Unit) {
+    val kept = rememberSaveableStateHolder() // Back finds each page where it was left
     AnimatedContent(
         target, modifier.clipToBounds(), label = "pane",
         transitionSpec = {
@@ -463,7 +462,7 @@ private fun Sliding(target: String, forward: Boolean, modifier: Modifier, conten
             val move = spring<IntOffset>(dampingRatio = 0.92f, stiffness = 420f)
             (slideInHorizontally(move) { it * way } + fadeIn(tween(160))) togetherWith (slideOutHorizontally(move) { -it * way / 3 } + fadeOut(tween(220)))
         }
-    ) { content(it) }
+    ) { page -> kept.SaveableStateProvider(page) { content(page) } }
 }
 
 // ---- Metal parts ------------------------------------------------------------------------------------------------------
@@ -910,7 +909,7 @@ private fun LibraryPane(
     var tapped by remember(key) { mutableStateOf<String?>(null) }
     LaunchedEffect(now.title, now.artist) { tapped = null }
     val playing = remember(lines, now.title, now.artist) { lines.firstOrNull { isPlayingLine(it, now) }?.key }
-    val list = remember(key, searching, sort, descending, opened) { LazyListState() }
+    val list = rememberSaveable(key, searching, sort, descending, opened, saver = LazyListState.Saver) { LazyListState() }
     val play: (SongLine) -> Unit = {
         feel.tap()
         tapped = it.key
@@ -919,7 +918,7 @@ private fun LibraryPane(
 
     val totals = when {
         hasSongs -> if (lines.isEmpty()) "" else libraryTotals(lines)
-        else -> page.collections.orEmpty().size.let { n ->
+        else -> page.collections.size.let { n ->
             val what = if (key == ARTISTS) "artist" else "album"
             if (n == 0) "" else "%,d %s".format(Locale.US, n, if (n == 1) what else what + "s")
         }
@@ -951,8 +950,8 @@ private fun LibraryPane(
                 if (sort == it) { if (descending && it != SongSort.ORDER) { sortName = SongSort.ORDER.name; descending = false } else descending = !descending }
                 else { sortName = it.name; descending = it == SongSort.ADDED }
             }, tapped ?: playing, playing, now.isPlaying, list, unfolded, feel, play, { album = it; artist = null; opened = true }, Modifier.weight(1f))
-            page.collections.orEmpty().isEmpty() -> EmptyPane(page, false, "", actions, feel, Modifier.weight(1f))
-            else -> CollectionArea(page.collections.orEmpty(), layout, key == ARTISTS, unfolded, feel, onOpen, Modifier.weight(1f))
+            page.collections.isEmpty() -> EmptyPane(page, false, "", actions, feel, Modifier.weight(1f))
+            else -> CollectionArea(page.collections, layout, key == ARTISTS, unfolded, feel, onOpen, Modifier.weight(1f))
         }
         val busy = page.loading || (library.isLoading && key != QUEUE)
         StatusBar(

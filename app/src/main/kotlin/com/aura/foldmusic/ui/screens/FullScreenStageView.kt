@@ -1,5 +1,12 @@
 package com.aura.foldmusic.ui.screens
 
+import com.aura.foldmusic.ui.components.Symbols
+import com.aura.foldmusic.ui.components.LocalSeen
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -51,23 +58,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeDown
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.ScreenRotation
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -161,245 +156,264 @@ fun FullScreenStageView(
     LaunchedEffect(state.nightClock) { clockIsIn = false; if (state.nightClock) { delay(1200); clockIsIn = true } }
     val night = clockIsIn && state.nightClock && foldInfo.posture == FoldPosture.FLEX_TABLETOP
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        // Layer 1: Dynamic Stage Backdrop
-        if (!night) StageBackdropLayer(state = state, accent = accent)
+    // Nothing moves here while the library, the month or the tape desk lies over it
+    val covered = state.showLibrary || state.showStats || state.tapeOnDesk != null
+    val calm by controller.calmState.collectAsState() // for what doesn't show the time, so it isn't redrawn with the clock
+    CompositionLocalProvider(LocalSeen provides !covered) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            // Layer 1: Dynamic Stage Backdrop
+            if (!night) StageBackdropLayer(state = calm, accent = accent)
 
-        // Layer 2: Unfolded Split / Cinema OR Flex Tabletop Stage
-        val layout = when {
-            foldInfo.posture == FoldPosture.FLEX_TABLETOP -> StageLayout.TABLETOP
-            foldInfo.posture == FoldPosture.FLEX_BOOK && showingRightPanel -> StageLayout.BOOK
-            showingRightPanel && isPortrait -> StageLayout.STACKED
-            showingRightPanel -> StageLayout.SPLIT
-            else -> StageLayout.COVER
-        }
-        AnimatedContent(
-            targetState = layout,
-            transitionSpec = {
-                (fadeIn(tween(380, delayMillis = 70)) + scaleIn(spring(0.86f, 260f), initialScale = 0.94f)) togetherWith
-                    (fadeOut(tween(200)) + scaleOut(tween(260), targetScale = 1.03f))
-            },
-            label = "stage_layout",
-            modifier = Modifier.fillMaxSize()
-        ) { shown ->
-        if (night) Unit
-        else if (shown == StageLayout.TABLETOP) {
-            FlexTabletopStage(
-                state = state,
-                controller = controller,
-                accent = accent,
-                hingeTopPx = foldInfo.hingeStartPx,
-                hingeBottomPx = foldInfo.hingeEndPx,
-                turned = foldInfo.turn != 0,
+            // Layer 2: Unfolded Split / Cinema OR Flex Tabletop Stage
+            val layout = when {
+                foldInfo.posture == FoldPosture.FLEX_TABLETOP -> StageLayout.TABLETOP
+                foldInfo.posture == FoldPosture.FLEX_BOOK && showingRightPanel -> StageLayout.BOOK
+                showingRightPanel && isPortrait -> StageLayout.STACKED
+                showingRightPanel -> StageLayout.SPLIT
+                else -> StageLayout.COVER
+            }
+            AnimatedContent(
+                targetState = layout,
+                transitionSpec = {
+                    (fadeIn(tween(380, delayMillis = 70)) + scaleIn(spring(0.86f, 260f), initialScale = 0.94f)) togetherWith
+                        (fadeOut(tween(200)) + scaleOut(tween(260), targetScale = 1.03f))
+                },
+                label = "stage_layout",
                 modifier = Modifier.fillMaxSize()
-            )
-        } else if (shown == StageLayout.STACKED) {
-            // Phone turned sideways: art and controls on top, lyrics / queue / artist below
-            Column(modifier = Modifier.fillMaxSize()) {
-                LeftSplitPlayerStage(
+            ) { shown ->
+            if (night) Unit
+            else if (shown == StageLayout.TABLETOP) {
+                FlexTabletopStage(
                     state = state,
                     controller = controller,
                     accent = accent,
-                    fadeDown = true,
-                    onOpenArtist = {
-                        isRightPanelVisible = true
-                        controller.setStageRightPanel(StageRightPanel.ARTIST)
-                    },
-                    modifier = Modifier.weight(0.52f).fillMaxWidth()
+                    hingeTopPx = foldInfo.hingeStartPx,
+                    hingeBottomPx = foldInfo.hingeEndPx,
+                    turned = foldInfo.turn != 0,
+                    modifier = Modifier.fillMaxSize()
                 )
-                RightContentStage(
-                    state = state,
-                    controller = controller,
-                    onImportLocalAudio = onImportLocalAudio,
-                    modifier = Modifier
-                        .weight(0.48f)
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(start = 32.dp, end = 32.dp, top = 8.dp, bottom = 76.dp)
-                )
-            }
-        } else if (shown == StageLayout.BOOK) {
-            // Two pages, with nothing near the crease
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val density = LocalDensity.current
-                val start = with(density) { foldInfo.hingeStartPx.toDp() }
-                val end = with(density) { foldInfo.hingeEndPx.toDp() }
-                val known = start > maxWidth * 0.25f && end < maxWidth * 0.75f
-                val left = if (known) start else maxWidth / 2
-                val right = maxWidth - (if (known) end else maxWidth / 2)
-                val page = Modifier.fillMaxHeight().padding(vertical = 12.dp)
-                Box(Modifier.fillMaxSize().drawWithContent {
-                    val at = left.toPx() / size.width
-                    val reach = 46.dp.toPx() / size.width
-                    drawRect(Brush.horizontalGradient(at - reach to Color.Transparent, at to Color.Black.copy(alpha = 0.55f), at + reach to Color.Transparent))
-                })
-                LeftSplitPlayerStage(
-                    state = state,
-                    controller = controller,
-                    accent = accent,
-                    asPage = true,
-                    onOpenArtist = { controller.setStageRightPanel(StageRightPanel.ARTIST) },
-                    modifier = page.width(left).padding(start = 12.dp, end = 14.dp).stagePage()
-                )
-                RightContentStage(
-                    state = state,
-                    controller = controller,
-                    onImportLocalAudio = onImportLocalAudio,
-                    modifier = page.align(Alignment.TopEnd).width(right).padding(start = 14.dp, end = 12.dp).stagePage()
-                        .statusBarsPadding().padding(top = 56.dp, bottom = 72.dp, start = 20.dp, end = 18.dp)
-                )
-            }
-        } else if (shown == StageLayout.SPLIT) {
-            // Split exactly at the hinge so nothing sits across the crease
-            Row(modifier = Modifier.fillMaxSize()) {
-                LeftSplitPlayerStage(
-                    state = state,
-                    controller = controller,
-                    accent = accent,
-                    onOpenArtist = {
-                        isRightPanelVisible = true
-                        controller.setStageRightPanel(StageRightPanel.ARTIST)
-                    },
-                    modifier = Modifier.weight(0.5f).fillMaxHeight()
-                )
-                RightContentStage(
-                    state = state,
-                    controller = controller,
-                    onImportLocalAudio = onImportLocalAudio,
-                    modifier = Modifier
-                        .weight(0.5f)
-                        .fillMaxHeight()
-                        .statusBarsPadding()
-                        .padding(top = 64.dp, bottom = 84.dp, start = 16.dp, end = 24.dp)
-                )
-            }
-        } else {
-            CenteredCinemaAlbumStage(
-                state = state,
-                controller = controller,
-                accent = accent,
-                modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            )
-        }
-        }
-
-        // A little shade, so the buttons are still there on a white cover
-        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(110.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.34f), Color.Transparent))))
-
-        // Layer 3: Ultra-Clean Top Bar — ONE Single Settings Gear Button (top-left) + Stage Clock (top-right)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .offset(x = shiftX, y = shiftY)
-                .padding(horizontal = 24.dp, vertical = 16.dp)
-        ) {
-            GlassCircleButton(
-                icon = Icons.Rounded.Settings,
-                contentDescription = "Aura Settings",
-                size = 38.dp,
-                iconSize = 18.dp,
-                onClick = {
-                    controller.triggerControlHaptic()
-                    controller.openSettings()
+            } else if (shown == StageLayout.STACKED) {
+                // Phone turned sideways: art and controls on top, lyrics / queue / artist below
+                Column(modifier = Modifier.fillMaxSize()) {
+                    LeftSplitPlayerStage(
+                        state = state,
+                        controller = controller,
+                        accent = accent,
+                        fadeDown = true,
+                        onOpenArtist = {
+                            isRightPanelVisible = true
+                            controller.setStageRightPanel(StageRightPanel.ARTIST)
+                        },
+                        modifier = Modifier.weight(0.52f).fillMaxWidth()
+                    )
+                    RightContentStage(
+                        state = state,
+                        controller = controller,
+                        onImportLocalAudio = onImportLocalAudio,
+                        modifier = Modifier
+                            .weight(0.48f)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(start = 32.dp, end = 32.dp, top = 8.dp, bottom = 76.dp)
+                    )
                 }
-            )
-            Spacer(Modifier.width(10.dp))
-            GlassCircleButton(
-                icon = AuraIcons.Playlist.vector,
-                contentDescription = "Your covers",
-                size = 38.dp,
-                iconSize = 18.dp,
-                onClick = {
-                    controller.triggerControlHaptic()
-                    controller.openShelf()
+            } else if (shown == StageLayout.BOOK) {
+                // Two pages, with nothing near the crease
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val density = LocalDensity.current
+                    val start = with(density) { foldInfo.hingeStartPx.toDp() }
+                    val end = with(density) { foldInfo.hingeEndPx.toDp() }
+                    val known = start > maxWidth * 0.25f && end < maxWidth * 0.75f
+                    val left = if (known) start else maxWidth / 2
+                    val right = maxWidth - (if (known) end else maxWidth / 2)
+                    val page = Modifier.fillMaxHeight().padding(vertical = 12.dp)
+                    Box(Modifier.fillMaxSize().drawWithContent {
+                        val at = left.toPx() / size.width
+                        val reach = 46.dp.toPx() / size.width
+                        drawRect(Brush.horizontalGradient(at - reach to Color.Transparent, at to Color.Black.copy(alpha = 0.55f), at + reach to Color.Transparent))
+                    })
+                    LeftSplitPlayerStage(
+                        state = state,
+                        controller = controller,
+                        accent = accent,
+                        asPage = true,
+                        onOpenArtist = { controller.setStageRightPanel(StageRightPanel.ARTIST) },
+                        modifier = page.width(left).padding(start = 12.dp, end = 14.dp).stagePage()
+                    )
+                    RightContentStage(
+                        state = state,
+                        controller = controller,
+                        onImportLocalAudio = onImportLocalAudio,
+                        modifier = page.align(Alignment.TopEnd).width(right).padding(start = 14.dp, end = 12.dp).stagePage()
+                            .statusBarsPadding().padding(top = 56.dp, bottom = 72.dp, start = 20.dp, end = 18.dp)
+                    )
                 }
-            )
-
-            if (!state.isNotificationAccessEnabled || (!state.hasActiveTrack && !state.isSpotifyConnected)) {
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = "Connect Spotify",
-                    color = Color.Black,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color(0xFF1ED760))
-                        .clickable {
-                            controller.triggerControlHaptic()
-                            controller.connectSpotify()
-                        }
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+            } else if (shown == StageLayout.SPLIT) {
+                // Split exactly at the hinge so nothing sits across the crease
+                Row(modifier = Modifier.fillMaxSize()) {
+                    LeftSplitPlayerStage(
+                        state = state,
+                        controller = controller,
+                        accent = accent,
+                        onOpenArtist = {
+                            isRightPanelVisible = true
+                            controller.setStageRightPanel(StageRightPanel.ARTIST)
+                        },
+                        modifier = Modifier.weight(0.5f).fillMaxHeight()
+                    )
+                    RightContentStage(
+                        state = state,
+                        controller = controller,
+                        onImportLocalAudio = onImportLocalAudio,
+                        modifier = Modifier
+                            .weight(0.5f)
+                            .fillMaxHeight()
+                            .statusBarsPadding()
+                            .padding(top = 64.dp, bottom = 84.dp, start = 16.dp, end = 24.dp)
+                    )
+                }
+            } else {
+                CenteredCinemaAlbumStage(
+                    state = state,
+                    controller = controller,
+                    accent = accent,
+                    modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                 )
             }
+            }
 
-            Spacer(Modifier.weight(1f))
+            // A little shade, so the buttons are still there on a white cover
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(110.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.34f), Color.Transparent))))
 
-            if (state.glowSettings.stageClockStyle != StageClockStyle.HIDDEN) {
-                val now = remember(clockTickMs) { Date(clockTickMs) }
-                val timeStr = remember(clockTickMs) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(now) }
-                val dateStr = remember(clockTickMs) { SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(now) }
-
-                if (state.glowSettings.stageClockStyle == StageClockStyle.EDITORIAL) {
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(timeStr, color = Color.White.copy(alpha = 0.95f), fontSize = 28.sp, fontWeight = FontWeight.ExtraLight)
-                        Text(dateStr.uppercase(), color = Color.White.copy(alpha = 0.62f), fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
+            // Layer 3: Ultra-Clean Top Bar — ONE Single Settings Gear Button (top-left) + Stage Clock (top-right)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .offset(x = shiftX, y = shiftY)
+                    .padding(horizontal = 24.dp, vertical = 16.dp)
+            ) {
+                GlassCircleButton(
+                    icon = Symbols.Settings,
+                    contentDescription = "Aura Settings",
+                    size = 38.dp,
+                    iconSize = 18.dp,
+                    onClick = {
+                        controller.triggerControlHaptic()
+                        controller.openSettings()
                     }
-                } else {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                )
+                Spacer(Modifier.width(10.dp))
+                GlassCircleButton(
+                    icon = AuraIcons.Playlist.vector,
+                    contentDescription = "Your covers",
+                    size = 38.dp,
+                    iconSize = 18.dp,
+                    onClick = {
+                        controller.triggerControlHaptic()
+                        controller.openShelf()
+                    }
+                )
+
+                if (!state.isNotificationAccessEnabled || (!state.hasActiveTrack && !state.isSpotifyConnected)) {
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "Connect Spotify",
+                        color = Color.Black,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.34f))
-                            .border(0.7.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
-                    ) {
-                        Text(timeStr, color = Color.White.copy(alpha = 0.95f), fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                        Text(dateStr, color = Color.White.copy(alpha = 0.72f), fontSize = 12.5.sp)
+                            .background(Color(0xFF1ED760))
+                            .clickable {
+                                controller.triggerControlHaptic()
+                                controller.connectSpotify()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                if (state.glowSettings.stageClockStyle != StageClockStyle.HIDDEN) {
+                    val now = remember(clockTickMs) { Date(clockTickMs) }
+                    val timeStr = remember(clockTickMs) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(now) }
+                    val dateStr = remember(clockTickMs) { SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(now) }
+
+                    if (state.glowSettings.stageClockStyle == StageClockStyle.EDITORIAL) {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(timeStr, color = Color.White.copy(alpha = 0.95f), fontSize = 28.sp, fontWeight = FontWeight.ExtraLight)
+                            Text(dateStr.uppercase(), color = Color.White.copy(alpha = 0.62f), fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.34f))
+                                .border(0.7.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                        ) {
+                            Text(timeStr, color = Color.White.copy(alpha = 0.95f), fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                            Text(dateStr, color = Color.White.copy(alpha = 0.72f), fontSize = 12.5.sp)
+                        }
                     }
                 }
             }
-        }
 
-        // Layer 4: Bottom-Right Panel Switcher Dock (Click active Lyrics/Queue/Artist again -> Centered Cinema!)
-        if (foldInfo.posture != FoldPosture.FLEX_TABLETOP) Row(
-            Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 24.dp, bottom = 22.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (showingRightPanel && state.stageRightPanel == StageRightPanel.LYRICS && state.areLyricsTimed && state.currentLyrics.isNotEmpty()) LyricTiming(state, controller)
-            BottomRightPanelDock(
-                showingRightPanel = showingRightPanel,
-                activePanel = state.stageRightPanel,
-                onSelectPanel = { panel ->
-                    controller.triggerControlHaptic()
-                    if (showingRightPanel && state.stageRightPanel == panel) {
-                        isRightPanelVisible = false
-                    } else {
-                        if (panel == StageRightPanel.LYRICS) {
-                            controller.updateGlowSettings { it.copy(showLyrics = true) }
+            // Layer 4: Bottom-Right Panel Switcher Dock (Click active Lyrics/Queue/Artist again -> Centered Cinema!)
+            if (foldInfo.posture != FoldPosture.FLEX_TABLETOP) Row(
+                Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 24.dp, bottom = 22.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showingRightPanel && state.stageRightPanel == StageRightPanel.LYRICS && state.areLyricsTimed && state.currentLyrics.isNotEmpty()) LyricTiming(state, controller)
+                BottomRightPanelDock(
+                    showingRightPanel = showingRightPanel,
+                    activePanel = state.stageRightPanel,
+                    onSelectPanel = { panel ->
+                        controller.triggerControlHaptic()
+                        if (showingRightPanel && state.stageRightPanel == panel) {
+                            isRightPanelVisible = false
+                        } else {
+                            if (panel == StageRightPanel.LYRICS) {
+                                controller.updateGlowSettings { it.copy(showLyrics = true) }
+                            }
+                            controller.setStageRightPanel(panel)
+                            isRightPanelVisible = true
                         }
-                        controller.setStageRightPanel(panel)
-                        isRightPanelVisible = true
                     }
-                }
-            )
-        }
+                )
+            }
 
-        // Layer 5: the night clock, over all of it
-        AnimatedVisibility(
-            state.nightClock && foldInfo.posture == FoldPosture.FLEX_TABLETOP, enter = fadeIn(tween(900)), exit = fadeOut(tween(500)), modifier = Modifier.fillMaxSize()
-        ) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val density = LocalDensity.current
-                val top = with(density) { foldInfo.hingeStartPx.toDp() }
-                val gap = with(density) { (foldInfo.hingeEndPx - foldInfo.hingeStartPx).coerceAtLeast(0).toDp() }
-                NightClock(state, controller, if (top > maxHeight * 0.25f && top < maxHeight * 0.75f) top else maxHeight / 2, gap)
+            // Layer 5: the night clock, over all of it
+            AnimatedVisibility(
+                state.nightClock && foldInfo.posture == FoldPosture.FLEX_TABLETOP, enter = fadeIn(tween(900)), exit = fadeOut(tween(500)), modifier = Modifier.fillMaxSize()
+            ) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val density = LocalDensity.current
+                    val top = with(density) { foldInfo.hingeStartPx.toDp() }
+                    val gap = with(density) { (foldInfo.hingeEndPx - foldInfo.hingeStartPx).coerceAtLeast(0).toDp() }
+                    NightClock(state, controller, if (top > maxHeight * 0.25f && top < maxHeight * 0.75f) top else maxHeight / 2, gap)
+                }
             }
         }
     }
+}
+
+/** Swipe left or right for the next or the last song, where that is switched on. */
+private fun Modifier.swipeToSkip(on: Boolean, controller: AuraController) = pointerInput(on) {
+    if (!on) return@pointerInput
+    var swipe = 0f
+    detectHorizontalDragGestures(
+        onDragStart = { swipe = 0f },
+        onDragEnd = {
+            if (swipe < -80f) { controller.triggerControlHaptic(); controller.nextTrack() }
+            else if (swipe > 80f) { controller.triggerControlHaptic(); controller.previousTrack() }
+        },
+        onHorizontalDrag = { change, amt -> change.consume(); swipe += amt }
+    )
 }
 
 private enum class StageLayout { SPLIT, BOOK, STACKED, COVER, TABLETOP }
@@ -517,21 +531,7 @@ private fun LeftSplitPlayerStage(
     fadeDown: Boolean = false,
     asPage: Boolean = false
 ) {
-    var swipeAccum by remember { mutableFloatStateOf(0f) }
-
-    Box(
-        modifier = modifier.pointerInput(state.glowSettings.swipeArtToSkip) {
-            if (!state.glowSettings.swipeArtToSkip) return@pointerInput
-            detectHorizontalDragGestures(
-                onDragStart = { swipeAccum = 0f },
-                onDragEnd = {
-                    if (swipeAccum < -80f) { controller.triggerControlHaptic(); controller.nextTrack() }
-                    else if (swipeAccum > 80f) { controller.triggerControlHaptic(); controller.previousTrack() }
-                },
-                onHorizontalDrag = { change, amt -> change.consume(); swipeAccum += amt }
-            )
-        }
-    ) {
+    Box(modifier = modifier.swipeToSkip(state.glowSettings.swipeArtToSkip, controller)) {
         if (state.glowSettings.backgroundMode == StageBackgroundMode.ALBUM_ART_MOTION && !asPage) {
             Box(
                 modifier = Modifier
@@ -631,6 +631,7 @@ private fun CenteredCinemaAlbumStage(
                 .sizeIn(maxWidth = 460.dp, maxHeight = 460.dp)
                 .aspectRatio(1f)
                 .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(30.dp))
+                .swipeToSkip(state.glowSettings.swipeArtToSkip, controller)
         )
         Spacer(Modifier.height(24.dp))
         StageControlsBlock(
@@ -657,9 +658,14 @@ private fun FlexTabletopStage(
 ) {
     // Left alone at night, it becomes a night clock by itself
     var touches by remember { mutableIntStateOf(0) }
-    LaunchedEffect(touches, state.nightClock, state.glowSettings.nightClockAlone, state.showSettingsSheet, state.showLibrary) {
-        if (state.nightClock || !state.glowSettings.nightClockAlone || state.showSettingsSheet || state.showLibrary) return@LaunchedEffect
-        while (true) { delay(180_000); if (isNight()) controller.setNightClock(true) }
+    val lifecycle = LocalLifecycleOwner.current
+    val elsewhere = state.showSettingsSheet || state.showLibrary || state.showStats || state.tapeOnDesk != null
+    LaunchedEffect(touches, state.nightClock, state.glowSettings.nightClockAlone, elsewhere) {
+        if (state.nightClock || !state.glowSettings.nightClockAlone || elsewhere) return@LaunchedEffect
+        // Only while Aura is the thing on the screen: the three minutes start again when you come back to it
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) { delay(180_000); if (isNight()) controller.setNightClock(true) }
+        }
     }
     val touch = Modifier.pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); touches++ } }
     BoxWithConstraints(modifier = modifier.then(touch)) {
@@ -670,9 +676,10 @@ private fun FlexTabletopStage(
         val player = state.glowSettings.laptopPlayer
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.height(upperHeight).fillMaxWidth()) {
+                val words = state.glowSettings.showLyrics // switched off, the cover sits in the middle here too
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
                     modifier = Modifier.fillMaxSize().statusBarsPadding().padding(start = 28.dp, end = 28.dp, top = 68.dp, bottom = 20.dp)
                 ) {
                     MotionArtworkView(
@@ -681,12 +688,12 @@ private fun FlexTabletopStage(
                         isPlaying = state.isPlaying,
                         enableMotion = true,
                         cornerRadius = 24.dp,
-                        modifier = Modifier
-                            .weight(0.85f)
+                        modifier = (if (words) Modifier.weight(0.85f) else Modifier)
                             .aspectRatio(1f, matchHeightConstraintsFirst = true)
                             .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+                            .swipeToSkip(state.glowSettings.swipeArtToSkip, controller)
                     )
-                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    if (words) Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         SyncedLyricsView(state = state, controller = controller, compactMode = true)
                     }
                 }
@@ -696,7 +703,7 @@ private fun FlexTabletopStage(
                         onClick = { controller.triggerControlHaptic(); controller.setNightClock(true) }
                     )
                     if (turned) GlassCircleButton(
-                        icon = Icons.Rounded.ScreenRotation, contentDescription = "Turn upside down", size = 44.dp, iconSize = 20.dp,
+                        icon = Symbols.ScreenRotation, contentDescription = "Turn upside down", size = 44.dp, iconSize = 20.dp,
                         onClick = { controller.triggerControlHaptic(); controller.updateGlowSettings { it.copy(flexFlipped = !it.flexFlipped) } }
                     )
                     GlassCircleButton(
@@ -752,10 +759,11 @@ private fun RightContentStage(
         label = "right_panel",
         modifier = modifier
     ) { panel ->
+        val calm by controller.calmState.collectAsState() // neither the queue nor the artist shows the time
         when (panel) {
             StageRightPanel.LYRICS -> SyncedLyricsView(state = state, controller = controller, compactMode = false)
-            StageRightPanel.QUEUE -> QueueView(state = state, controller = controller, onImportLocalAudio = onImportLocalAudio)
-            StageRightPanel.ARTIST -> ArtistDrawerView(state = state, controller = controller)
+            StageRightPanel.QUEUE -> QueueView(state = calm, controller = controller, onImportLocalAudio = onImportLocalAudio)
+            StageRightPanel.ARTIST -> ArtistDrawerView(state = calm, controller = controller)
         }
     }
 }
@@ -811,7 +819,8 @@ private fun StageControlsBlock(
                 barHeight = 6.dp,
                 onScrubBegan = { controller.beginScrubbing() },
                 onScrubChanged = { controller.scrubPreview(it) },
-                onScrubEnded = { controller.endScrubbing(it) }
+                onScrubEnded = { controller.endScrubbing(it) },
+                onScrubCancelled = { controller.cancelScrubbing() }
             )
             Row(modifier = Modifier.fillMaxWidth()) {
                 Text(formatPlaybackTime(state.currentTime), color = Color.White.copy(alpha = 0.70f), fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
@@ -822,23 +831,23 @@ private fun StageControlsBlock(
 
         val haptics = state.glowSettings.hapticControls
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            if (state.canShuffle) StageKey(Icons.Rounded.Shuffle, "Shuffle", 21, tint = if (state.isShuffleEnabled) accent else Color.White.copy(alpha = 0.68f)) {
+            if (state.canShuffle) StageKey(Symbols.Shuffle, "Shuffle", 21, tint = if (state.isShuffleEnabled) accent else Color.White.copy(alpha = 0.68f)) {
                 controller.haptics.toggle(!state.isShuffleEnabled, haptics); controller.toggleShuffle()
             } else Spacer(Modifier.size(52.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                StageKey(Icons.Rounded.SkipPrevious, "Previous", 36, lean = -1) { controller.haptics.skip(haptics); controller.previousTrack() }
-                StageKey(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (state.isPlaying) "Pause" else "Play", 52) {
+                StageKey(Symbols.SkipPrevious, "Previous", 36, lean = -1) { controller.haptics.skip(haptics); controller.previousTrack() }
+                StageKey(if (state.isPlaying) Symbols.Pause else Symbols.PlayArrow, if (state.isPlaying) "Pause" else "Play", 52) {
                     controller.haptics.mechanicalClick(haptics); controller.togglePlayPause()
                 }
-                StageKey(Icons.Rounded.SkipNext, "Next", 36, lean = 1) { controller.haptics.skip(haptics); controller.nextTrack() }
+                StageKey(Symbols.SkipNext, "Next", 36, lean = 1) { controller.haptics.skip(haptics); controller.nextTrack() }
             }
-            if (state.canShuffle) StageKey(Icons.Rounded.Repeat, "Repeat", 21, tint = if (state.isRepeatEnabled) accent else Color.White.copy(alpha = 0.68f)) {
+            if (state.canShuffle) StageKey(Symbols.Repeat, "Repeat", 21, tint = if (state.isRepeatEnabled) accent else Color.White.copy(alpha = 0.68f)) {
                 controller.haptics.toggle(!state.isRepeatEnabled, haptics); controller.toggleRepeat()
             } else Spacer(Modifier.size(52.dp))
         }
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.AutoMirrored.Rounded.VolumeDown, null, tint = Color.White.copy(alpha = 0.60f), modifier = Modifier.size(16.dp))
+            Icon(Symbols.VolumeDown, null, tint = Color.White.copy(alpha = 0.60f), modifier = Modifier.size(16.dp))
             LiquidScrubber(
                 progress = state.volume,
                 accentColor = Color.White,
@@ -847,7 +856,7 @@ private fun StageControlsBlock(
                 onScrubEnded = { controller.updateVolume(it) },
                 modifier = Modifier.weight(1f)
             )
-            Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = Color.White.copy(alpha = 0.60f), modifier = Modifier.size(16.dp))
+            Icon(Symbols.VolumeUp, null, tint = Color.White.copy(alpha = 0.60f), modifier = Modifier.size(16.dp))
         }
     }
 }

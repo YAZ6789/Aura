@@ -1,5 +1,7 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import com.aura.foldmusic.ui.components.LocalSeen
+import android.os.SystemClock
 import androidx.compose.runtime.produceState
 import com.aura.foldmusic.services.HeardMonth
 import com.aura.foldmusic.ui.components.AuraImageCache
@@ -69,7 +71,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
@@ -131,7 +132,6 @@ private class MenuItem(val row: LcdRow, val run: () -> Unit)
  */
 @Composable
 fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
-    val view = LocalView.current
     val context = LocalContext.current
     val settings = state.glowSettings
     val haptics = settings.hapticControls
@@ -171,7 +171,14 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
     LaunchedEffect(state.activeLyricIndex, browsing, page) {
         if (page.screen == IpodScreen.LYRICS && !browsing) state.activeLyricIndex?.let { page.index = it }
     }
-    LaunchedEffect(state.currentTrack?.id) { browsing = false; scrubbing = false; scrubActive = false }
+    var wind by remember { mutableStateOf<Job?>(null) }
+    /** Drops a skip button being held or a wheel half way through the song, without jumping anywhere. */
+    fun letGo() {
+        wind?.cancel(); wind = null
+        if (scrubActive) { scrubActive = false; controller.cancelScrubbing() }
+    }
+    LaunchedEffect(state.currentTrack?.id) { browsing = false; scrubbing = false; letGo() }
+    DisposableEffect(Unit) { onDispose { letGo() } }
     LaunchedEffect(touchTick, playing, settings.ipodBacklightSeconds) {
         lit = true
         if (!playing && settings.ipodBacklightSeconds > 0) { delay(settings.ipodBacklightSeconds * 1000L); lit = false }
@@ -325,11 +332,16 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
             else -> null
         }
     }
-    val rows = items(page)
+    @Composable
+    fun rowsOf(p: IpodPage): List<MenuItem>? = remember(
+        p, library, tapes, month, upcoming, state.upcomingTitle, settings, theme.color,
+        state.isNotificationAccessEnabled, state.activeLyricIndex, state.vaultStats, state.batteryStatus.percentage
+    ) { items(p) }
+    val rows = rowsOf(page)
 
     fun moved(current: Int, step: Int, last: Int): Int {
         val next = (current + step).coerceIn(0, last.coerceAtLeast(0))
-        if (next == current) controller.haptics.menuBoundaryBump(haptics, view)
+        if (next == current) controller.haptics.menuBoundaryBump(haptics)
         return next
     }
 
@@ -388,7 +400,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
 
     fun press(key: Key) {
         // In a game, play and the skip buttons belong to it, so the music isn't disturbed by accident
-        if (playing && game != null) when (key) {
+        if (playing) when (key) {
             Key.PREVIOUS -> { game.skip(-1); return }
             Key.NEXT -> { game.skip(1); return }
             Key.PLAY -> if (game.drop()) return
@@ -401,19 +413,18 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
             Key.MENU -> {
                 val wasScrubbing = scrubbing
                 scrubbing = false
-                if (stack.size > 1) stack.removeAt(stack.lastIndex) else if (!wasScrubbing) controller.haptics.menuBoundaryBump(haptics, view)
+                if (stack.size > 1) stack.removeAt(stack.lastIndex) else if (!wasScrubbing) controller.haptics.menuBoundaryBump(haptics)
             }
             Key.CENTER -> select(page.index)
         }
     }
 
-    var wind by remember { mutableStateOf<Job?>(null) }
     /** Holding a button; true when that does something of its own. */
     fun hold(key: Key): Boolean {
         when (key) {
-            Key.CENTER -> { controller.haptics.settingsLongPress(haptics, view); controller.openSettings() }
-            Key.MENU -> { controller.haptics.settingsLongPress(haptics, view); scrubbing = false; while (stack.size > 1) stack.removeAt(stack.lastIndex) }
-            Key.PLAY -> { controller.haptics.settingsLongPress(haptics, view); if (state.isPlaying) controller.togglePlayPause(); asleep = true }
+            Key.CENTER -> { controller.haptics.settingsLongPress(haptics); controller.openSettings() }
+            Key.MENU -> { controller.haptics.settingsLongPress(haptics); scrubbing = false; while (stack.size > 1) stack.removeAt(stack.lastIndex) }
+            Key.PLAY -> { controller.haptics.settingsLongPress(haptics); if (state.isPlaying) controller.togglePlayPause(); asleep = true }
             Key.NEXT, Key.PREVIOUS -> {
                 if (!state.hasActiveTrack) return false
                 controller.beginScrubbing()
@@ -425,7 +436,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
                         val seconds = 0.8f + (step++ / 12) * 0.8f
                         scrubRatio = (scrubRatio + (if (key == Key.NEXT) 1 else -1) * seconds / max(1.0, state.duration).toFloat()).coerceIn(0f, 1f)
                         controller.scrubPreview(scrubRatio)
-                        controller.haptics.vinylScratchTick(haptics, view)
+                        controller.haptics.vinylScratchTick(haptics)
                         delay(130)
                     }
                 }
@@ -439,6 +450,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
 
     val lcd: @Composable (Modifier) -> Unit = { modifier ->
         IpodLcd(skin, theme, modifier, lit, asleep) {
+          CompositionLocalProvider(LocalSeen provides (LocalSeen.current && ((lit && !asleep) || game != null))) {
             Column(Modifier.fillMaxSize()) {
                 LcdHeader(theme, if (page.screen == IpodScreen.LYRICS) state.currentTrack?.title ?: "Lyrics" else page.title, state)
                 AnimatedContent(
@@ -452,7 +464,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
                     label = "ipod_screen",
                     modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
                 ) { (shown, _) ->
-                    val tap: (Int) -> Unit = { i -> controller.haptics.mechanicalClick(haptics, view); if (shown === page) select(i) }
+                    val tap: (Int) -> Unit = { i -> controller.haptics.mechanicalClick(haptics); if (shown === page) select(i) }
                     when (shown.screen) {
                         IpodScreen.NOW_PLAYING -> if (state.hasActiveTrack) {
                             LcdNowPlaying(theme, state, art, palette, scrubbing || scrubActive, if (scrubActive) scrubRatio else liveRatio, volume.takeIf { volumeShown && !scrubbing })
@@ -470,7 +482,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
                             )
                         }
                         IpodScreen.LYRICS -> LcdLyrics(theme, state, shown.index, browsing) { i ->
-                            controller.haptics.mechanicalClick(haptics, view)
+                            controller.haptics.mechanicalClick(haptics)
                             state.currentLyrics.getOrNull(i)?.let { controller.seekToLyric(it) }
                             browsing = false
                         }
@@ -493,12 +505,13 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
                             }
                         }
                         else -> {
-                            val list = items(shown).orEmpty()
+                            val list = (if (shown === page) rows else rowsOf(shown)).orEmpty()
+                            val lines = remember(list) { list.map { it.row } }
                             when {
                                 list.isNotEmpty() && shown.screen == IpodScreen.MENU ->
-                                    LcdMenu(theme, list.map { it.row }, shown.index.coerceIn(list.indices), art, palette, skin.era >= IpodEra.CLASSIC, tap)
+                                    LcdMenu(theme, lines, shown.index.coerceIn(list.indices), art, palette, skin.era >= IpodEra.CLASSIC, tap)
                                 list.isNotEmpty() -> LcdList(
-                                    theme, list.map { it.row }, shown.index.coerceIn(list.indices), tap, Modifier.background(theme.background),
+                                    theme, lines, shown.index.coerceIn(list.indices), tap, Modifier.background(theme.background),
                                     rowHeight = if (list.first().row.swatch != null) 32.dp else 27.dp
                                 )
                                 shown.screen == IpodScreen.UP_NEXT -> LcdMessage(theme, "Nothing here yet", "Songs show up here as you play them.", "Press MENU to go back")
@@ -512,7 +525,14 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
                     }
                 }
             }
+          }
         }
+    }
+
+    val lastLit = remember { longArrayOf(0L) }
+    fun stayLit() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastLit[0] > 1000L) { lastLit[0] = now; touchTick++ }
     }
 
     val wheel: @Composable (Dp) -> Unit = { d ->
@@ -520,9 +540,9 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
             skin = skin,
             diameter = d,
             game = game,
-            onPress = { controller.haptics.mechanicalClick(haptics, view); clicker?.press() },
-            onRelease = { controller.haptics.buttonReleaseTick(haptics, view) },
-            onTurn = { step, speed -> turning = true; controller.haptics.clickWheelTick(haptics, view, speed); clicker?.tick(); turn(step, speed) },
+            onPress = { controller.haptics.mechanicalClick(haptics); clicker?.press() },
+            onRelease = { controller.haptics.buttonReleaseTick(haptics) },
+            onTurn = { step, speed -> turning = true; stayLit(); controller.haptics.clickWheelTick(haptics, speed); clicker?.tick(); turn(step, speed) },
             onTurnEnd = { turning = false; turnEnded() },
             onKey = { press(it) },
             onHold = { hold(it) },
@@ -530,7 +550,10 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
         )
     }
 
-    val tilt = rememberTilt()
+    val seen = LocalSeen.current
+    val tilt = rememberTilt(seen && lit && !asleep)
+    val body = remember(skin) { Modifier.ipodBody(skin) }
+    val shine = remember(skin, tilt) { Modifier.ipodShine(skin, tilt) }
     // Any touch lights the screen; while asleep the first touch only wakes it
     val wake = Modifier.pointerInput(Unit) {
         awaitEachGesture {
@@ -540,12 +563,12 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
                 down.consume()
                 do { val e = awaitPointerEvent(PointerEventPass.Initial); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed })
                 asleep = false
-                controller.haptics.mechanicalClick(haptics, view)
+                controller.haptics.mechanicalClick(haptics)
             }
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().then(wake).ipodBody(skin).ipodShine(skin, tilt)) {
+    BoxWithConstraints(Modifier.fillMaxSize().then(wake).then(body).then(shine)) {
         val density = LocalDensity.current
         val cutout = with(density) { WindowInsets.displayCutout.getTop(density).toDp() }
         val w = maxWidth
@@ -577,7 +600,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    if (hasRow) IpodButtonRow(skin, w * 0.125f * fit, lit && !asleep, { controller.haptics.mechanicalClick(haptics, view); clicker?.press() }) { press(it) }
+                    if (hasRow) IpodButtonRow(skin, w * 0.125f * fit, lit && !asleep, { controller.haptics.mechanicalClick(haptics); clicker?.press() }) { press(it) }
                     wheel(w * skin.era.wheelWidth * fit)
                 }
             }
@@ -778,6 +801,7 @@ private fun IpodWheel(
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val first = awaitFirstDown(requireUnconsumed = false)
+                    if (first.isConsumed) return@awaitEachGesture // it only woke the iPod
                     val c = Offset(size.width / 2f, size.height / 2f)
                     val outer = size.width / 2f
                     val inner = outer * CENTER_RADIUS

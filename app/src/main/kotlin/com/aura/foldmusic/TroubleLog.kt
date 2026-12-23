@@ -32,6 +32,13 @@ object TroubleLog {
         }
     }
 
+    /** A save that is there but can't be read is copied aside before anything new is written over it. */
+    fun keepUnreadable(saved: File, why: Throwable) {
+        if (!saved.exists()) return
+        runCatching { saved.copyTo(File(saved.path + ".bad"), overwrite = true) }
+        note(why)
+    }
+
     fun note(e: Throwable) {
         Log.w("Aura", "Carried on after", e)
         write("carried on", e)

@@ -90,10 +90,7 @@ data class ArtistProfile(
     val latestRelease: ArtistRelease? = null,
     val topSongs: List<ArtistSongItem> = emptyList(),
     val albums: List<ArtistRelease> = emptyList()
-) {
-    val metadataLine: String
-        get() = listOf(genre, origin, activeYear).filter { it.isNotBlank() }.joinToString(" · ")
-}
+)
 
 data class Track(
     val id: String = UUID.randomUUID().toString(),

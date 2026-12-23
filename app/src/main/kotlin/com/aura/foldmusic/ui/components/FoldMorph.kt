@@ -75,7 +75,10 @@ fun FoldMorph(open: Boolean, target: String, art: ImageBitmap?, enabled: Boolean
             // Leaves at full speed and settles; the hand has already done the first half
             travel.animateTo(1f, tween(if (open) 430 else 480, easing = CubicBezierEasing(0.12f, 0.62f, 0.10f, 1f)))
             onLand()
-        } else shownFor = open
+        } else {
+            travel.snapTo(1f) // whatever was in flight is put away
+            shownFor = open
+        }
     }
 
     if (art == null || (!waiting && travel.value >= 1f)) return

@@ -68,10 +68,11 @@ internal class IpodClicker {
 
 /** How the phone is held, about -1..1 on each axis, so highlights slide over the case like real reflections. */
 @Composable
-internal fun rememberTilt(): State<Offset> {
+internal fun rememberTilt(on: Boolean = true): State<Offset> {
     val context = LocalContext.current
     val tilt = remember { mutableStateOf(Offset.Zero) }
-    DisposableEffect(context) {
+    DisposableEffect(context, on) {
+        if (!on) return@DisposableEffect onDispose { }
         val manager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val sensor = manager?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: manager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val listener = object : SensorEventListener {

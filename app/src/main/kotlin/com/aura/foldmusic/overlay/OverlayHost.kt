@@ -103,13 +103,14 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
         // Never on the closed cover screen, and gone altogether while no music plays, so it never appears over movies
         val isUnfoldedNow = state.isCurrentlyUnfolded
         val hasActiveMusic = !gs.onlyGlowWhilePlaying || state.isPlaying
-        val showEdge = gs.isEnabled && gs.showAcrossAllApps && hasActiveMusic && !state.isAppMinimized && isUnfoldedNow
+        // Inside Aura the layer is put away and Aura draws its own light: never two lights on top of each other
+        val showEdge = gs.isEnabled && !state.lightsRestingForBattery && gs.showAcrossAllApps && hasActiveMusic && !state.isAppMinimized && isUnfoldedNow && !controller.isInFront
 
         if (showEdge) {
             if (edgeLightView == null) {
-                // Not needed while Aura is looked at: it draws its own. Putting a layer up in the middle of opening the
-                // phone, while one screen is swapped for the other, is asking for one that never shows.
-                if (!controller.isInFront) edgeLightView = add(edgeParams(null)) {
+                // Putting a layer up in the middle of opening the phone, while one screen is swapped for the other, is asking
+                // for one that never shows: it goes up only once Aura is left
+                edgeLightView = add(edgeParams(null)) {
                     EdgeLightOverlayView(context, controller.edgeLightState, overApps = true).apply {
                         onRoom = ::fit
                         screenHeight = screen().y
@@ -141,13 +142,17 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
                     gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                     y = gs.lyricsBarY ?: defaultY
                 }
+                var rest = 0f // the part of a pixel not moved yet, or a slow drag would never move it at all
                 floatingLyricsBarView = add(params) { makeOverlayComposeView {
                     val ui by controller.uiState.collectAsState()
                     FloatingLyricsBarOverlayContent(
                         state = ui,
                         controller = controller,
                         onDragDeltaY = { dy ->
-                            params.y = (params.y - dy.toInt()).coerceIn(dpToPx(24), dpToPx(620))
+                            rest -= dy
+                            val whole = rest.toInt()
+                            rest -= whole
+                            params.y = (params.y + whole).coerceIn(dpToPx(24), dpToPx(620))
                             floatingLyricsBarView?.let { v -> runCatching { windowManager.updateViewLayout(v, params) } }
                         },
                         onDragEnd = {

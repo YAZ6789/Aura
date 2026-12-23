@@ -168,6 +168,7 @@ internal object SettingsIndex {
             Triple("openTo", "When I open the phone", "unfold first covers carousel vinyl player song lyrics start ipod"),
             Triple("startWith", "When I start Aura", "big screen first covers carousel vinyl player song lyrics launch home"),
             Triple("flex", "Half-folded mode", "flex tabletop hinge laptop book"),
+            Triple("flexPlayer", "On the lower half", "half folded laptop table record player tape plain"),
             Triple("nightClock", "Night clock", "nightstand bedside lamp moon sleep dim light alarm"),
             Triple("nightLight", "Night light", "cover screen closed lamp dim bright bedside sleep torch"),
             Triple("stayOpen", "Stay open when I close the phone", "fold close cover continue swipe lock"),
@@ -175,9 +176,24 @@ internal object SettingsIndex {
             Triple("awake", "Keep the screen on", "sleep timeout awake"),
             Triple("eco", "Save power on battery", "eco battery saver"),
             Triple("lowBattery", "Low battery alert", "notification warning percent threshold"),
+            Triple("alertAt", "Tell me at", "low battery percent threshold level"),
             Triple("sleepLights", "Turn lights off when low", "battery auto sleep"),
+            Triple("report", "Copy the report", "crash closed error problem trouble bug"),
             Triple("shift", "Protect the screen", "burn in clock drift oled amoled")
         )
+    }
+
+    /** The row to light up for [key]. Some rows are only there when the one above them is on; then it is that one. */
+    fun landing(key: String, gs: GlowSettings): String = when (key) {
+        "alertAt", "sleepLights" -> if (gs.lowBatteryAlertEnabled) key else "lowBattery"
+        "flexPlayer", "nightClock" -> if (gs.flexModeEnabled) key else "flex"
+        "beatPart", "sensitivity" -> if (gs.audioReactive) key else "beat"
+        "ipodScreen" -> if (IpodSkin.byId(gs.ipodSkinId).era.colorScreen) "ipodDark" else key
+        "wallStrength", "pieces" -> {
+            val moving = gs.backgroundMode == StageBackgroundMode.MOTION_WALLPAPER
+            if (moving && (key == "wallStrength" || gs.motionWallpaper.hasPieces)) key else "wallpaper"
+        }
+        else -> key
     }
 
     /** Every word typed must start a word somewhere in the setting. Title matches come first. */
