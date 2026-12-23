@@ -22,6 +22,7 @@ import com.aura.foldmusic.ui.components.AuraImageCache
 import com.aura.foldmusic.models.GlowSettings
 import com.aura.foldmusic.models.LyricLine
 import com.aura.foldmusic.models.MusicSourceKind
+import com.aura.foldmusic.models.OpenTo
 import com.aura.foldmusic.models.PaletteExtractor
 import com.aura.foldmusic.models.RGBColor
 import com.aura.foldmusic.models.SettingsCategory
@@ -257,12 +258,10 @@ class AuraController(private val context: Context) {
     private val screenReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF -> {
-                    _uiState.update { it.copy(isScreenOff = true) }
-                    syncEdgeLightState()
-                }
-                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
-                    _uiState.update { it.copy(isScreenOff = false) }
+                // The news can arrive late, when the other screen of the phone is already lit: what counts is now
+                Intent.ACTION_SCREEN_OFF, Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    val lit = intent.action != Intent.ACTION_SCREEN_OFF || context.getSystemService(android.os.PowerManager::class.java).isInteractive
+                    _uiState.update { it.copy(isScreenOff = !lit) }
                     syncEdgeLightState()
                 }
             }
@@ -978,6 +977,16 @@ class AuraController(private val context: Context) {
 
     // MARK: - The shelf: pick a cover, then close the phone or press play
 
+    /** The big screen comes on, with the covers or straight at the song. */
+    fun arrive(at: OpenTo) {
+        updateFoldUnfoldedState(true)
+        if (at == OpenTo.COVERS) openShelf() else {
+            _uiState.update { it.copy(showLibrary = false) }
+            spotify.refreshIfOld() // so the covers are there when they are asked for
+            closeShelf()
+        }
+    }
+
     fun openShelf() {
         _uiState.update { it.copy(showShelf = true, showLibrary = false, picked = null) }
         spotify.refreshIfOld()
@@ -986,7 +995,7 @@ class AuraController(private val context: Context) {
 
     fun closeShelf() {
         _uiState.update { it.copy(showShelf = false, picked = null) }
-        placeLights()
+        lightUp()
     }
 
     fun pick(choice: ShelfPick?) {
@@ -1115,12 +1124,29 @@ class AuraController(private val context: Context) {
     // MARK: - Where the edge lights are
 
     private var halfFolded = false
+    private var laptop = false
+    private var leftLitAt = -10_000L
+
+    /** Aura is on the screen. */
+    val isInFront get() = front.value
+    /** Aura was left a moment ago, with the lights all around. */
+    val justLeftLit get() = SystemClock.elapsedRealtime() - leftLitAt < 1_000L
+
+    /** Aura's player is being looked at, so nothing that was heard earlier may keep the lights out. */
+    private fun lightUp() {
+        if (front.value) _uiState.update { it.copy(isScreenOff = false, isAppMinimized = false) }
+        placeLights()
+        syncEdgeLightState()
+        edgeLightState.wake()
+    }
 
     init { placeLights() } // woken in the background, the lights start where they belong there
 
     fun setInFront(front: Boolean) {
+        if (!front && this.front.value && edgeLightState.shouldGlow() && edgeLightState.place == EdgeLightStateBox.FULL) leftLitAt = SystemClock.elapsedRealtime()
         this.front.value = front
         edgeLightState.calm = !front
+        edgeLightState.isLaptop = laptop && front // over other apps it is a screen like any other
         if (front) {
             AuraOverlayService.forgive()
             // Aura is being looked at, so the screen is on, whatever was heard about it last
@@ -1136,7 +1162,8 @@ class AuraController(private val context: Context) {
     fun setHalfFolded(half: Boolean, laptop: Boolean) {
         halfFolded = half
         if (!laptop) setNightClock(false)
-        edgeLightState.isLaptop = laptop
+        this.laptop = laptop
+        edgeLightState.isLaptop = laptop && front.value
         placeLights()
     }
 

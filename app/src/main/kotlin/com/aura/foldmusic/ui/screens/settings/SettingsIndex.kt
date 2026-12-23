@@ -165,6 +165,8 @@ internal object SettingsIndex {
         )
         add(
             SettingsCategory.FOLD_POWER,
+            Triple("openTo", "When I open the phone", "unfold first covers carousel vinyl player song lyrics start ipod"),
+            Triple("startWith", "When I start Aura", "big screen first covers carousel vinyl player song lyrics launch home"),
             Triple("flex", "Half-folded mode", "flex tabletop hinge laptop book"),
             Triple("nightClock", "Night clock", "nightstand bedside lamp moon sleep dim light alarm"),
             Triple("nightLight", "Night light", "cover screen closed lamp dim bright bedside sleep torch"),

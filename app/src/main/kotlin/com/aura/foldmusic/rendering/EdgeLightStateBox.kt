@@ -51,7 +51,7 @@ class EdgeLightStateBox {
     val watchers = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
 
     /** Everything that can light a resting view again must pass through here, or it stays dark. */
-    private fun wake() = watchers.forEach { it() }
+    fun wake() = watchers.forEach { it() }
 
     companion object {
         const val HIDDEN = 0

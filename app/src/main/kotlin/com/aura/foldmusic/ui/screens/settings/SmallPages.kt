@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import com.aura.foldmusic.models.HapticStrength
+import com.aura.foldmusic.models.OpenTo
 import com.aura.foldmusic.models.OpeningAnimation
 import com.aura.foldmusic.models.LaptopPlayer
 import com.aura.foldmusic.services.AuraController
@@ -177,6 +178,14 @@ internal fun FoldPage(state: AuraUiState, controller: AuraController) {
     val gs = state.glowSettings
     val battery = state.batteryStatus
 
+    Group("What you see first") {
+        Label("When I open the phone", Modifier.padding(horizontal = Edge).padding(bottom = 10.dp))
+        Box(Modifier.findable("openTo")) { Segments(OpenTo.entries.map { it to it.title }, gs.openTo) { v -> controller.updateGlowSettings { it.copy(openTo = v) } } }
+        Label("When I start Aura on the big screen", Modifier.padding(horizontal = Edge).padding(top = 18.dp, bottom = 10.dp))
+        Box(Modifier.findable("startWith")) { Segments(OpenTo.entries.map { it to it.title }, gs.startWith) { v -> controller.updateGlowSettings { it.copy(startWith = v) } } }
+        Note("Your covers are always one tap away, on the button next to the gear.", Modifier.padding(horizontal = Edge).padding(top = 12.dp, bottom = 14.dp))
+    }
+    Line()
     SwitchRow("flex", "Half-folded mode", "Stand the phone like a laptop, or hold it like a book", gs.flexModeEnabled) { v -> controller.updateGlowSettings { it.copy(flexModeEnabled = v) } }
     if (gs.flexModeEnabled) {
         Note(

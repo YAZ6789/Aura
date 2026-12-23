@@ -73,6 +73,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.aura.foldmusic.models.OpenTo
 import com.aura.foldmusic.models.OpeningAnimation
 import com.aura.foldmusic.rendering.InAppEdgeLightOverlay
 import com.aura.foldmusic.ui.components.ArtSpots
@@ -248,15 +249,18 @@ private fun AuraFoldRoot(activity: MainActivity) {
         onPauseOrDispose { activity.watchShaking(false) }
     }
 
-    // Opening the phone starts at your covers; closing it plays what you picked
+    // Opening the phone, or starting Aura on it, shows the song or your covers, as chosen; closing it plays what you picked
     var handledFold by remember { mutableStateOf<Boolean?>(null) }
+    val first = if (handledFold == null) state.glowSettings.startWith else state.glowSettings.openTo
+    var home by remember { mutableStateOf(first) }
     LaunchedEffect(isUnfolded) {
-        if (isUnfolded) controller.openShelf() else { controller.playPicked(closing = true); controller.closeShelf(); controller.showStats(false); controller.editTape(null) }
+        if (isUnfolded) { home = first; controller.arrive(first) } else { controller.playPicked(closing = true); controller.closeShelf(); controller.showStats(false); controller.editTape(null) }
         handledFold = isUnfolded
     }
     LaunchedEffect(foldInfo.posture) { controller.setHalfFolded(foldInfo.isFlex, laptop = foldInfo.posture == FoldPosture.FLEX_TABLETOP) }
-    val shelf = isUnfolded && !foldInfo.isFlex && (state.showShelf || handledFold != true)
-    BackHandler(enabled = isUnfolded && !shelf && !foldInfo.isFlex) { controller.openShelf() }
+    val shelf = isUnfolded && !foldInfo.isFlex && (if (handledFold == true) state.showShelf else first == OpenTo.COVERS)
+    // Back leads to where you came in, and from there out of Aura
+    BackHandler(enabled = isUnfolded && !foldInfo.isFlex && shelf != (home == OpenTo.COVERS)) { if (shelf) controller.closeShelf() else controller.openShelf() }
 
     LaunchedEffect(isUnfolded, state.glowSettings.stayOpenWhenClosed) {
         activity.continuity.update(isUnfolded, state.glowSettings.stayOpenWhenClosed)

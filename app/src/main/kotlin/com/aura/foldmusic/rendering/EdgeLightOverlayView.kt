@@ -89,6 +89,9 @@ class EdgeLightOverlayView(
     var onRoom: (() -> Unit)? = null
     private var atBottom = false
 
+    /** Takes over from the light inside Aura: starts all around, and sinks to where it belongs from there. */
+    fun startFull() { fill = 1f; level = 1f }
+
     private fun reach(w: Int, h: Int) = minOf(w, h) * (0.010f + state.thickness * 0.050f)
     private fun depth(w: Int, h: Int) =
         ceil(reach(w, h) * EdgeLightShaders.shine(style) + state.cornerRadiusDp * resources.displayMetrics.density * 0.3f).toInt() + 8
@@ -113,8 +116,10 @@ class EdgeLightOverlayView(
     private var seen = true
     private val wake: () -> Unit = { post { wakeUpIfNeeded() } }
     private var frameLoopActive = false
+    private var askedAt = 0L
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
+            askedAt = SystemClock.uptimeMillis()
             if (!isAttachedToWindow || !seen) {
                 frameLoopActive = false
                 return
@@ -146,17 +151,25 @@ class EdgeLightOverlayView(
     }
 
     fun wakeUpIfNeeded() {
-        if (!frameLoopActive && isAttachedToWindow && seen && needsFrames()) {
-            frameLoopActive = true
-            Choreographer.getInstance().postFrameCallback(frameCallback)
-        }
+        if (!isAttachedToWindow) return
+        // Opening the phone swaps one screen for the other. Neither a frame that got lost on the way nor an old word
+        // about being out of sight may keep the light asleep.
+        if (!seen && isShown && windowVisibility == VISIBLE) seen = true
+        val lost = frameLoopActive && SystemClock.uptimeMillis() - askedAt > 500L
+        if ((!frameLoopActive || lost) && seen && needsFrames()) ask()
+    }
+
+    private fun ask() {
+        frameLoopActive = true
+        askedAt = SystemClock.uptimeMillis()
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        Choreographer.getInstance().postFrameCallback(frameCallback)
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         state.watchers.add(wake)
-        frameLoopActive = true
-        Choreographer.getInstance().postFrameCallback(frameCallback)
+        ask()
     }
 
     override fun onVisibilityAggregated(isVisible: Boolean) {

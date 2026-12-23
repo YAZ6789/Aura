@@ -107,8 +107,14 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
 
         if (showEdge) {
             if (edgeLightView == null) {
-                edgeLightView = add(edgeParams(null)) {
-                    EdgeLightOverlayView(context, controller.edgeLightState, overApps = true).apply { onRoom = ::fit; screenHeight = screen().y }
+                // Not needed while Aura is looked at: it draws its own. Putting a layer up in the middle of opening the
+                // phone, while one screen is swapped for the other, is asking for one that never shows.
+                if (!controller.isInFront) edgeLightView = add(edgeParams(null)) {
+                    EdgeLightOverlayView(context, controller.edgeLightState, overApps = true).apply {
+                        onRoom = ::fit
+                        screenHeight = screen().y
+                        if (controller.justLeftLit) startFull()
+                    }
                 }
             } else {
                 fit()

@@ -227,6 +227,10 @@ enum class OpeningAnimation(val title: String) {
 @Serializable
 enum class ShelfTab(val title: String) { ALBUMS("Albums"), PLAYLISTS("Playlists"), TAPES("Mixtapes") }
 
+/** What the big screen shows first. */
+@Serializable
+enum class OpenTo(val title: String) { PLAYER("Song and lyrics"), COVERS("Covers") }
+
 /** What lies on the lower half when the phone stands like a laptop. */
 @Serializable
 enum class LaptopPlayer(val title: String) {
@@ -264,6 +268,8 @@ data class GlowSettings(
     val outsideBottomOnly: Boolean = true,     // Over other apps only the bottom edge glows
     val shelfShowsPlaylists: Boolean = false,  // How this was saved before there were mixtapes
     val shelfTab: ShelfTab? = null,            // The covers you see on opening
+    val openTo: OpenTo = OpenTo.PLAYER,        // When the phone is opened with Aura on the cover screen
+    val startWith: OpenTo = OpenTo.PLAYER,     // When Aura is started on the open phone
     val showAcrossAllApps: Boolean = false,    // Off by default so edge lights never appear over movies or other apps unless opted in!
 
     // Experience: Stage, Wallpapers & Lyrics

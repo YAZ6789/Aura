@@ -133,7 +133,9 @@ class AuraHaptics(context: Context) {
     /** Your finger moved the paddle or the block by one notch. */
     fun gameMove(enabled: Boolean = true, firm: Boolean = false) {
         if (!enabled || !free() || !spaced(20)) return
-        play(VibrationEffect.EFFECT_TICK, if (firm) Beat(PRIMITIVE_TICK, 0.76f, ms = 9, amp = 150) else Beat(PRIMITIVE_TICK, 0.62f, ms = 8, amp = 125))
+        // A click instead of a tick: on many phones a tick always has the same strength, however hard it is asked for
+        if (firm) return play(VibrationEffect.EFFECT_CLICK, Beat(PRIMITIVE_CLICK, 0.62f, ms = 11, amp = 190))
+        play(VibrationEffect.EFFECT_TICK, Beat(PRIMITIVE_TICK, 0.62f, ms = 8, amp = 125))
     }
 
     /** It can't go further that way. */
@@ -150,19 +152,18 @@ class AuraHaptics(context: Context) {
         play(VibrationEffect.EFFECT_TICK, Beat(PRIMITIVE_LOW_TICK, 0.90f, ms = 9, amp = 140))
     }
 
-    /** The ball bounces off your paddle: the firmest single knock, because it is the one you wait for. */
+    /** The ball bounces off your paddle: one clean knock, a little lighter in Brick, where the wheel under your finger counts as well. */
     fun gameBounce(enabled: Boolean = true, firm: Boolean = false) {
         if (!enabled) return
-        hold(if (firm) 75 else 55)
-        // Harder than a full click isn't possible, but the weight behind it is
-        if (firm) return play(VibrationEffect.EFFECT_HEAVY_CLICK, Beat(PRIMITIVE_CLICK, 1f, ms = 18, amp = 255), Beat(PRIMITIVE_THUD, 0.60f, ms = 22, amp = 170))
+        hold(if (firm) 30 else 55)
+        if (firm) return play(VibrationEffect.EFFECT_HEAVY_CLICK, Beat(PRIMITIVE_CLICK, 0.85f, ms = 14, amp = 220))
         play(VibrationEffect.EFFECT_HEAVY_CLICK, Beat(PRIMITIVE_CLICK, 1f, ms = 16, amp = 255))
     }
 
     /** A brick breaks, a block lands, a bite. */
     fun gameHit(enabled: Boolean = true, firm: Boolean = false) {
         if (!enabled) return
-        hold(40)
+        hold(if (firm) 28 else 40)
         if (firm) return play(VibrationEffect.EFFECT_HEAVY_CLICK, Beat(PRIMITIVE_CLICK, 0.92f, ms = 15, amp = 235))
         play(VibrationEffect.EFFECT_CLICK, Beat(PRIMITIVE_CLICK, 0.70f, ms = 12, amp = 190))
     }
