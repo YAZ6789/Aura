@@ -1,5 +1,6 @@
 package com.aura.foldmusic.models
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.random.Random
 
@@ -10,18 +11,21 @@ enum class GlowColorMode(val title: String) {
     CUSTOM("Chosen Colors")
 }
 
+/** The names in quotes are what older versions saved, so whoever had one of those gets the closest new one. */
 @Serializable
-enum class GlowMotionStyle(val shaderIndex: Int, val title: String) {
-    ORBITING_AURORA(0, "Orbiting Aurora"),
-    CHASING_COMETS(1, "Chasing Comets"),
-    PRISM_PULSE(2, "Beat Pulse"),
-    VELVET_HALO(3, "Velvet Halo"),
-    EDGE_EQUALIZER_BARS(4, "Edge Spectrum"),
-    NEON_DASH_WAVE(5, "Neon Dashes"),
-    BREATHING_CORNERS(6, "Corner Spotlights"),
-    LIQUID_PLASMA(7, "Liquid Plasma"),
-    DUAL_HORIZON(8, "Dual Horizon"),
-    STARLIGHT_TWINKLE(9, "Starlight Mist")
+enum class GlowMotionStyle(val shaderIndex: Int, val title: String, val note: String) {
+    @SerialName("ORBITING_AURORA") ORBITING_AURORA(0, "Orbiting Aurora", "Bright waves circling the screen"),
+    @SerialName("PRISM_PULSE") BEAT_PULSE(2, "Beat Pulse", "The whole edge jumps with every beat"),
+    @SerialName("AURORA_CURTAINS") AURORA(10, "Aurora", "Curtains of light drifting along the edge"),
+    @SerialName("HEARTBEAT") HEARTBEAT(11, "Heartbeat", "Swells with the beat and sends a wave inwards"),
+    @SerialName("VELVET_HALO") HALO(3, "Halo", "One calm, even glow that breathes"),
+    @SerialName("LIQUID_PLASMA") LIQUID(7, "Liquid", "Thick light that flows like honey"),
+    @SerialName("NEON_DASH_WAVE") RIBBONS(5, "Ribbons", "Thin threads weaving through each other"),
+    @SerialName("CHASING_COMETS") COMETS(1, "Comets", "Three lights chasing each other around"),
+    @SerialName("BREATHING_CORNERS") RIPPLE(6, "Ripple", "Each beat runs from the bottom up both sides"),
+    @SerialName("DUAL_HORIZON") SOUND_WAVE(8, "Sound wave", "The music as one smooth line"),
+    @SerialName("EDGE_EQUALIZER_BARS") EQUALIZER(4, "Equalizer", "Round bars that rise with the music"),
+    @SerialName("STARLIGHT_TWINKLE") SPARKLE(9, "Sparkle", "Small glints over a quiet glow")
 }
 
 @Serializable
@@ -67,6 +71,10 @@ enum class MotionWallpaperPreset(val presetIndex: Int, val title: String) {
     AGATE(22, "Agate"),
     DOT_WAVE(23, "Dot Wave");
 
+    /** Things floating in the picture, that can be fewer or gone. */
+    val hasPieces: Boolean
+        get() = this in setOf(MIDNIGHT_AURORA, OCEAN_BIOLUME, SOLAR_EMBER, SAKURA_BLOOM, CITY_BOKEH, GALAXY, SOAP_BUBBLES, FIREFLIES, SNOWY_PINES)
+
     val previewColors: List<RGBColor>
         get() = when (this) {
             MIDNIGHT_AURORA -> listOf(RGBColor.fromHex(0x0EA5E9), RGBColor.fromHex(0x10B981), RGBColor.fromHex(0x6366F1), RGBColor.fromHex(0x0B1026))
@@ -96,6 +104,14 @@ enum class MotionWallpaperPreset(val presetIndex: Int, val title: String) {
         }
 }
 
+/** How much floats around in the moving wallpapers that have petals, snow, embers and such. */
+@Serializable
+enum class WallpaperPieces(val title: String, val amount: Float) {
+    NONE("None", 0f),
+    FEW("A few", 0.4f),
+    MANY("Many", 1f)
+}
+
 @Serializable
 enum class StageClockStyle(val title: String) {
     PILL("Glass Pill"),
@@ -103,11 +119,15 @@ enum class StageClockStyle(val title: String) {
     HIDDEN("Hidden")
 }
 
+/** The part of the music the edge lights move with. */
 @Serializable
 enum class BeatReactivityMode(val title: String) {
-    DRUM_KICKS("Drums & Bass Kicks"),
-    SMOOTH_BASS("Smooth Bass Flow"),
-    FULL_SPECTRUM("Full Frequency")
+    DRUM_KICKS("Drums"),
+    SMOOTH_BASS("Smooth bass"),
+    CLAPS("Claps"),
+    VOICE("Voice"),
+    HI_HATS("Hi-hats"),
+    FULL_SPECTRUM("Everything")
 }
 
 enum class StageRightPanel(val label: String) {
@@ -204,6 +224,9 @@ enum class OpeningAnimation(val title: String) {
     OFF("Off")
 }
 
+@Serializable
+enum class ShelfTab(val title: String) { ALBUMS("Albums"), PLAYLISTS("Playlists"), TAPES("Mixtapes") }
+
 /** What lies on the lower half when the phone stands like a laptop. */
 @Serializable
 enum class LaptopPlayer(val title: String) {
@@ -239,7 +262,8 @@ data class GlowSettings(
     val kickSensitivity: Double = 0.68,
     val onlyGlowWhilePlaying: Boolean = false, // Defaults to visible so user sees edge glow immediately on Z Fold 8
     val outsideBottomOnly: Boolean = true,     // Over other apps only the bottom edge glows
-    val shelfShowsPlaylists: Boolean = false,  // The covers you see on opening: albums or playlists
+    val shelfShowsPlaylists: Boolean = false,  // How this was saved before there were mixtapes
+    val shelfTab: ShelfTab? = null,            // The covers you see on opening
     val showAcrossAllApps: Boolean = false,    // Off by default so edge lights never appear over movies or other apps unless opted in!
 
     // Experience: Stage, Wallpapers & Lyrics
@@ -250,6 +274,8 @@ data class GlowSettings(
     val motionWallpaper: MotionWallpaperPreset = MotionWallpaperPreset.MIDNIGHT_AURORA,
     val customWallpaperUri: String? = null,
     val wallpaperTintWithGlowColors: Boolean = true,
+    val wallpaperStrength: Double = 0.8, // of the moving wallpapers
+    val wallpaperPieces: WallpaperPieces = WallpaperPieces.FEW,
     val stageClockStyle: StageClockStyle = StageClockStyle.PILL,
 
     // Battery & Efficiency
@@ -261,6 +287,8 @@ data class GlowSettings(
     // Cover Screen Hardware Deck & Haptics (Zero edge lighting on cover screen!)
     val coverDeckStyle: CoverDeckStyle = CoverDeckStyle.VINYL,
     val ipodSkinId: String = "classic_silver",
+    val ipodDarkScreen: Boolean = false,       // White on black
+    val ipodOneColor: Boolean = false,         // The oldest iPods with the black-and-white screen they really had
     val turntableDesignId: String = "midnight",
     val recordStyleId: String = "black",
     val recordControlsId: String = "keys",
@@ -273,6 +301,10 @@ data class GlowSettings(
     val cassetteDesignId: String = "chrome",
     val wheelClickSound: Boolean = true, // the little click a real iPod makes as the wheel turns
     val ipodBacklightSeconds: Int = 0,   // 0 = always on
+
+    // The mixtape in the player, and which player was on before it
+    val tapeId: String = "",
+    val deckBeforeTape: CoverDeckStyle? = null,
 
     // Colors, wallpapers and opening
     val albumColorMood: AlbumColorMood = AlbumColorMood.TRUE,
@@ -287,6 +319,8 @@ data class GlowSettings(
 
     // Samsung Galaxy Z Fold 8 & Android-Native Ergonomics
     val flexModeEnabled: Boolean = true,
+    val nightClockAlone: Boolean = true,     // Comes by itself at night when nobody touches the half-folded phone
+    val nightLight: Float = 0.35f,           // The soft light under the night clock
     val laptopPlayer: LaptopPlayer = LaptopPlayer.RECORD,
     val flexFlipped: Boolean = false,
     val stayOpenWhenClosed: Boolean = true,
@@ -297,6 +331,8 @@ data class GlowSettings(
     val shakeToShuffleColors: Boolean = false,
     val pauseLightsWhenScreenOff: Boolean = true
 ) {
+    val shelf: ShelfTab get() = shelfTab ?: if (shelfShowsPlaylists) ShelfTab.PLAYLISTS else ShelfTab.ALBUMS
+
     companion object {
         fun generateHarmoniousRandomPalette(): List<RGBColor> = ColorLab.harmony(Random.nextFloat() * 360f)
     }

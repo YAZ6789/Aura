@@ -11,6 +11,14 @@ object MotionWallpaperShaders {
 
     val count: Int get() = pictures.size
 
+    /** How many times smaller a picture may be drawn. The soft ones lose nothing; those with lines and small lights need more. */
+    fun shrink(preset: Int): Float = when (preset) {
+        2, 4, 5 -> 4f
+        3, 8, 14, 16 -> 3f
+        0, 1, 6, 7, 9, 10, 11, 12, 15, 18, 21 -> 2f
+        else -> 1.5f
+    }
+
     fun source(preset: Int): String = START + (pictures.getOrNull(preset) ?: pictures[SOFT_COLOR]) + END
 
     private const val START = """
@@ -18,6 +26,8 @@ object MotionWallpaperShaders {
         uniform float uTime;
         uniform float uAudioEnergy;
         uniform float uBassEnergy;
+        uniform float uPieces;   // how much floats around: 0 none, 1 a lot
+        uniform float uStrength; // how far the picture stands out from its own quiet background
         uniform float4 uColor0;
         uniform float4 uColor1;
         uniform float4 uColor2;
@@ -59,7 +69,7 @@ object MotionWallpaperShaders {
             float2 p = (uv - 0.5) * aspect;
 
             float t = uTime * 0.22;
-            float beat = clamp(uBassEnergy * 0.6 + uAudioEnergy * 0.4, 0.0, 1.0);
+            float beat = clamp(uBassEnergy * 0.6 + uAudioEnergy * 0.4, 0.0, 1.0) * 0.8;
             float3 c0 = uColor0.rgb;
             float3 c1 = uColor1.rgb;
             float3 c2 = uColor2.rgb;
@@ -70,6 +80,8 @@ object MotionWallpaperShaders {
 """
 
     private const val END = """
+            float3 quiet = mix(dark, mix(c0, c2, uv.x * 0.6 + uv.y * 0.4) * 0.26, 0.55 + 0.35 * up);
+            col = mix(quiet, col, uStrength);
             float vig = 1.0 - dot(uv - 0.5, uv - 0.5) * 0.65;
             col *= clamp(vig, 0.42, 1.05);
             col *= 0.96 + beat * 0.12;
@@ -88,7 +100,7 @@ object MotionWallpaperShaders {
         """
             // Aurora: curtains hanging over a dark sky with stars
             float star = pow(hash21(floor(fragCoord / 5.0)), 90.0);
-            col += star * 0.55 * (0.6 + 0.4 * sin(uTime * 1.7 + hash21(floor(fragCoord / 5.0)) * 40.0)) * smoothstep(-0.2, 0.4, up);
+            col += star * (0.16 + 0.40 * uPieces) * (0.7 + 0.3 * sin(uTime * 0.7 + hash21(floor(fragCoord / 5.0)) * 40.0)) * smoothstep(-0.2, 0.4, up);
             for (int i = 0; i < 3; i++) {
                 float k = float(i);
                 float x = p.x * (1.5 + k * 0.45) + k * 3.7 + t * (0.32 + k * 0.10);
@@ -106,16 +118,16 @@ object MotionWallpaperShaders {
             float depth = smoothstep(-0.55, 0.55, up);
             col = mix(dark, c2 * 0.42, depth);
             float2 w = p * 5.2 + float2(fbm(p * 2.0 + t * 0.6), fbm(p * 2.0 - t * 0.5)) * 2.4;
-            float net = pow(1.0 - abs(sin(w.x * 1.7 + t * 1.3) * cos(w.y * 1.9 - t)), 5.0) * (0.35 + 0.65 * valueNoise(p * 2.4 + t * 0.7));
+            float net = pow(1.0 - abs(sin(w.x * 1.7 + t * 0.8) * cos(w.y * 1.9 - t * 0.6)), 5.0) * (0.35 + 0.65 * valueNoise(p * 2.4 + t * 0.7));
             col += c1 * net * depth * 0.55;
             float shaft = pow(valueNoise(float2(p.x * 3.4 + up * 1.4, t * 0.5)), 3.0);
             col += c0 * shaft * depth * 0.75;
             for (int i = 0; i < 2; i++) {
-                float2 g = p * (8.0 + float(i) * 6.0) + float2(t * 0.35, t * (0.7 + float(i) * 0.4));
+                float2 g = p * (8.0 + float(i) * 6.0) + float2(t * 0.20, t * (0.30 + float(i) * 0.18));
                 float2 id = floor(g);
                 float h = hash21(id + float(i) * 17.0);
                 float2 o = fract(g) - 0.5 - (float2(h, fract(h * 17.0)) - 0.5) * 0.6;
-                col += c1 * step(0.72, h) * exp(-dot(o, o) * 170.0) * (0.55 + 0.45 * sin(uTime * 1.3 + h * 50.0)) * (0.8 + beat);
+                col += c1 * step(1.0 - 0.30 * uPieces, h) * exp(-dot(o, o) * 210.0) * (0.5 + 0.5 * sin(uTime * 0.6 + h * 50.0)) * (0.55 + beat * 0.4);
             }
         """,
         // 2
@@ -143,11 +155,11 @@ object MotionWallpaperShaders {
             col = mix(col, mix(c2, c0, clamp((p.y - 0.02) * 2.8, 0.0, 1.0)) * 1.25, disc * mix(1.0, bands, smoothstep(0.16, 0.30, p.y)));
             for (int i = 0; i < 3; i++) {
                 float s = 7.0 + float(i) * 5.0;
-                float2 g = p * s + float2(sin(t * 1.4 + p.y * 4.0 + float(i)) * 0.5, uTime * (0.28 + float(i) * 0.12));
+                float2 g = p * s + float2(sin(t * 1.4 + p.y * 4.0 + float(i)) * 0.5, uTime * (0.10 + float(i) * 0.05));
                 float2 id = floor(g);
                 float h = hash21(id + float(i) * 31.0);
                 float2 o = fract(g) - 0.5 - (float2(fract(h * 7.0), fract(h * 13.0)) - 0.5) * 0.7;
-                col += c2 * step(0.80, h) * exp(-dot(o, o) * 240.0) * (0.4 + 0.6 * sin(uTime * 3.0 + h * 90.0) * 0.5 + 0.3) * (0.9 + beat);
+                col += c2 * step(1.0 - 0.24 * uPieces, h) * exp(-dot(o, o) * 300.0) * (0.55 + 0.30 * sin(uTime * 0.9 + h * 90.0)) * (0.65 + beat * 0.4);
             }
         """,
         // 4
@@ -173,23 +185,27 @@ object MotionWallpaperShaders {
         """,
         // 6
         """
-            // Petals drifting down through soft light
-            col = mix(mix(c3 * 0.55, c1 * 0.42, smoothstep(-0.6, 0.6, up + p.x * 0.35)), c2 * 0.55, exp(-length(p - float2(0.35, -0.32)) * 2.2) * 0.8);
-            for (int i = 0; i < 4; i++) {
+            // Blossom light: soft clouds of colour, with a few small petals far apart
+            float cloud = fbm(p * 1.5 + float2(t * 0.16, -t * 0.10));
+            float cloud2 = fbm(p * 2.4 + 4.0 - float2(t * 0.12, t * 0.08) + cloud);
+            col = mix(c3 * 0.60, c1 * 0.46, smoothstep(0.25, 0.75, cloud + up * 0.35));
+            col = mix(col, c0 * 0.58, smoothstep(0.42, 0.80, cloud2) * 0.62);
+            col = mix(col, c2 * 0.55, exp(-length(p - float2(0.35, -0.32)) * 2.2) * 0.65);
+            for (int i = 0; i < 3; i++) {
                 float k = float(i);
-                float s = 1.7 + k * 1.25;
-                float2 g = p * s + float2(sin(t * 1.1 + k * 2.0 + p.y * 1.5) * 0.35 - t * 0.45, -t * (1.25 - k * 0.12)) + k * 7.3;
+                float s = 6.4 - k * 1.5;
+                float2 g = p * s + float2(sin(t * 0.6 + k * 2.0 + p.y * 1.5) * 0.30 - t * 0.28, -t * (0.62 - k * 0.08)) + k * 7.3;
                 float2 id = floor(g);
                 float h = hash21(id + k * 13.0);
-                float2 o = fract(g) - 0.5 - (float2(h, fract(h * 11.0)) - 0.5) * 0.35;
-                float a = uTime * (0.35 + h * 0.6) + h * 30.0;
+                float here = step(1.0 - 0.40 * uPieces, h);
+                float2 o = fract(g) - 0.5 - (float2(fract(h * 31.0), fract(h * 11.0)) - 0.5) * 0.45;
+                float a = uTime * (0.14 + fract(h * 47.0) * 0.22) + h * 30.0;
                 o = float2(o.x * cos(a) - o.y * sin(a), o.x * sin(a) + o.y * cos(a));
-                o.y *= 1.7 + 0.8 * sin(a * 1.3);
+                o.y *= 1.7 + 0.6 * sin(a * 1.3);
                 o.x += o.y * o.y * 1.6;
-                float soft = i == 0 ? 0.13 : 0.022 + k * 0.006;
-                float petal = smoothstep(0.20 + soft, 0.20 - soft, length(o)) * step(0.42, h);
-                float3 tone = mix(c0, c1, clamp(0.35 + o.x * 2.4 + (h - 0.7), 0.0, 1.0));
-                col = mix(col, tone * 0.95, petal * (i == 0 ? 0.35 : 0.82));
+                float soft = 0.020 + k * 0.030;
+                float petal = smoothstep(0.14 + soft, 0.14 - soft, length(o)) * here;
+                col = mix(col, mix(c0, c1, clamp(0.35 + o.x * 2.4, 0.0, 1.0)) * 0.92, petal * (0.62 - k * 0.14));
             }
         """,
         // 7
@@ -210,7 +226,7 @@ object MotionWallpaperShaders {
             col = mix(c3 * 0.55, c2 * 0.42, tilt * 0.7 + up * 0.5 + 0.1);
             col += c1 * pow(tilt, 3.0) * 0.38;
             col += c0 * smoothstep(0.055, 0.0, edge) * 0.42;
-            col += c0 * pow(0.5 + 0.5 * sin(t * 2.2 + who * 60.0), 22.0) * (0.5 + beat * 0.6);
+            col += c0 * pow(0.5 + 0.5 * sin(t * 1.1 + who * 60.0), 14.0) * (0.24 + beat * 0.25);
         """,
         // 8
         """
@@ -239,14 +255,14 @@ object MotionWallpaperShaders {
             float2 slope = float2(0.0);
             for (int i = 0; i < 6; i++) {
                 float k = float(i);
-                float cycle = uTime * 0.17 + k * 0.1667;
+                float cycle = uTime * 0.115 + k * 0.1667;
                 float n = floor(cycle);
                 float age = fract(cycle);
                 float2 at = (float2(hash21(float2(k, n)), hash21(float2(n, k + 9.0))) - 0.5) * aspect * 1.05;
                 float2 d = p - at;
                 float l = length(d) + 0.0001;
                 float front = age * 1.05;
-                float ring = sin((l - front) * 52.0) * exp(-abs(l - front) * 13.0) * (1.0 - age) * smoothstep(0.0, 0.06, age);
+                float ring = sin((l - front) * 40.0) * exp(-abs(l - front) * 12.0) * (1.0 - age) * 0.72 * smoothstep(0.0, 0.06, age);
                 h += ring; slope += d / l * ring;
             }
             float2 swell = float2(fbm(p * 2.2 + t * 0.4), fbm(p * 2.2 + 7.0 - t * 0.35)) - 0.5;
@@ -279,16 +295,16 @@ object MotionWallpaperShaders {
             for (int i = 0; i < 4; i++) {
                 float k = float(i);
                 float s = 2.3 + k * 1.15;
-                float2 g = p * s + float2(t * (0.12 + k * 0.05), sin(t * 0.3 + k) * 0.08) + k * 5.1;
+                float2 g = p * s + float2(t * (0.06 + k * 0.025), sin(t * 0.2 + k) * 0.06) + k * 5.1;
                 float2 id = floor(g);
                 float h = hash21(id + k * 19.0);
                 float2 o = fract(g) - 0.5 - (float2(fract(h * 5.0), fract(h * 9.0)) - 0.5) * 0.45;
                 float r = 0.17 + 0.12 * fract(h * 31.0);
                 float d = length(o);
-                float disc = smoothstep(r, r - 0.022, d) * (0.62 + 0.5 * smoothstep(r * 0.55, r, d));
+                float disc = smoothstep(r + 0.02, r - 0.05, d) * (0.72 + 0.28 * smoothstep(r * 0.55, r, d));
                 float band = smoothstep(0.42, -0.02, abs(up + 0.08));
                 float3 tone = fract(h * 3.0) < 0.45 ? c0 : (fract(h * 3.0) < 0.75 ? c1 : c2);
-                col += tone * disc * step(0.40, h) * band * (0.34 + 0.14 * sin(uTime * 0.8 + h * 60.0) + beat * 0.16);
+                col += tone * disc * step(0.86 - 0.44 * uPieces, h) * band * (0.25 + 0.07 * sin(uTime * 0.4 + h * 60.0) + beat * 0.08);
             }
         """,
         // 12
@@ -296,7 +312,7 @@ object MotionWallpaperShaders {
             // Galaxy: a tilted spiral turning slowly, with dust and stars
             float2 cell = floor(fragCoord / 4.0);
             float star = hash21(cell);
-            col = dark * 0.7 + float3(0.9, 0.95, 1.0) * pow(star, 110.0) * (0.55 + 0.45 * sin(uTime * 1.4 + star * 900.0));
+            col = dark * 0.7 + float3(0.9, 0.95, 1.0) * pow(star, 110.0) * (0.25 + 0.75 * uPieces) * (0.75 + 0.25 * sin(uTime * 0.6 + star * 900.0));
             float2 g = float2(p.x * 0.90 + p.y * 0.44, (p.y * 0.90 - p.x * 0.44) * 2.0) * 1.15;
             float r = length(g) + 0.0001;
             float turn = log(r + 0.03) * 2.6 + t * 0.30;
@@ -311,7 +327,7 @@ object MotionWallpaperShaders {
             float2 gs = s * 34.0;
             float sp = hash21(floor(gs));
             float2 so = fract(gs) - 0.5;
-            col += float3(1.0) * step(0.80, sp) * exp(-dot(so, so) * 26.0) * arm * fall * 0.85;
+            col += float3(1.0) * step(0.80, sp) * exp(-dot(so, so) * 26.0) * arm * fall * (0.15 + 0.70 * uPieces);
         """,
         // 13
         """
@@ -327,7 +343,7 @@ object MotionWallpaperShaders {
             col += c1 * exp(-abs(under) * 210.0) * 0.85 * step(hz, 0.0);
             if (hz > 0.0) {
                 float z = 0.16 / (hz + 0.006);
-                float2 g = float2(p.x * z * 5.2, z * 2.2 + uTime * 0.85);
+                float2 g = float2(p.x * z * 5.2, z * 2.2 + uTime * 0.30);
                 float2 l = abs(fract(g) - 0.5);
                 float wx = 0.016 + z * 0.010;
                 float wz = 0.018 + z * z * 0.020;
@@ -335,7 +351,7 @@ object MotionWallpaperShaders {
                 float soft = pow(l.x * 2.0, 7.0) + pow(l.y * 2.0, 7.0) * smoothstep(7.0, 2.0, z);
                 float far = exp(-z * 0.13);
                 col = mix(dark * 0.6, c2 * 0.30, exp(-hz * 7.0));
-                col += mix(c0, c1, clamp(hz * 2.2, 0.0, 1.0)) * (line * 0.95 + soft * (0.16 + beat * 0.30)) * far;
+                col += mix(c0, c1, clamp(hz * 2.2, 0.0, 1.0)) * (line * 0.70 + soft * (0.14 + beat * 0.16)) * far;
                 col += c0 * exp(-hz * 24.0) * 0.55;
             }
         """,
@@ -363,9 +379,10 @@ object MotionWallpaperShaders {
             for (int i = 0; i < 11; i++) {
                 float k = float(i);
                 float h = hash21(float2(k, 2.3));
+                if (k > 3.5 + 7.0 * uPieces) continue;
                 float h2 = fract(h * 37.0);
                 float r = 0.045 + 0.125 * h2 * h2 + 0.012 * beat;
-                float2 at = float2((fract(h * 13.0) - 0.5) * aspect.x * 1.05 + 0.05 * sin(t * (0.8 + h) + k), 0.72 - fract(h * 5.0 + t * (0.055 + 0.05 * (1.0 - h2))) * 1.44);
+                float2 at = float2((fract(h * 13.0) - 0.5) * aspect.x * 1.05 + 0.05 * sin(t * (0.8 + h) + k), 0.72 - fract(h * 5.0 + t * (0.026 + 0.022 * (1.0 - h2))) * 1.44);
                 float2 d = p - at;
                 d *= 1.0 + 0.035 * float2(sin(t * 3.0 + k), -sin(t * 3.0 + k));
                 float n = length(d) / r;
@@ -374,11 +391,11 @@ object MotionWallpaperShaders {
                     float film = sin(n * 5.0 + d.y / r * 3.2 + 1.8 * sin(d.x / r * 2.4 + t * 1.6 + k) + t * 1.2);
                     float3 skin = mix(mix(c0, c1, 0.5 + 0.5 * film), c2, 0.5 + 0.5 * sin(film * 2.2 + k + t));
                     float edge = smoothstep(1.0, 0.965, n);
-                    col = mix(col, col * 0.86 + skin * (0.13 + 0.85 * rim), edge);
+                    col = mix(col, col * 0.86 + skin * (0.09 + 0.58 * rim), edge);
                     float2 gl = d / r - float2(-0.42, -0.48);
-                    col += float3(1.0) * exp(-dot(gl, gl) * 42.0) * 0.75 * edge;
+                    col += float3(1.0) * exp(-dot(gl, gl) * 42.0) * 0.42 * edge;
                     float2 gl2 = d / r - float2(0.45, 0.52);
-                    col += skin * exp(-dot(gl2, gl2) * 16.0) * 0.40 * edge;
+                    col += skin * exp(-dot(gl2, gl2) * 16.0) * 0.22 * edge;
                 }
             }
         """,
@@ -389,7 +406,7 @@ object MotionWallpaperShaders {
             float r = length(c) + 0.0005;
             float a = atan(c.y, c.x) / 6.2831853 + 0.5;
             float z = 0.30 / r;
-            float travel = z * 2.4 + uTime * 0.75;
+            float travel = z * 2.4 + uTime * 0.26;
             float twist = a + 0.03 * z + t * 0.05;
             float2 g = float2(fract(twist) * 16.0, travel);
             float2 id = floor(g);
@@ -397,10 +414,10 @@ object MotionWallpaperShaders {
             float h = hash21(id + 3.0);
             float gap = smoothstep(0.03, 0.10 + z * 0.02, f.x) * smoothstep(0.97, 0.90 - z * 0.02, f.x) * smoothstep(0.04, 0.12 + z * 0.03, f.y) * smoothstep(0.96, 0.88 - z * 0.03, f.y);
             float3 tone = h < 0.34 ? c0 : (h < 0.67 ? c1 : c2);
-            float lit = pow(0.5 + 0.5 * sin(uTime * 0.9 + h * 70.0), 5.0);
+            float lit = pow(0.5 + 0.5 * sin(uTime * 0.35 + h * 70.0), 3.0);
             float near = smoothstep(0.03, 0.30, r);
-            col = dark * 0.5 + tone * gap * near * (0.10 + 0.95 * lit * step(0.35, fract(h * 9.0)) + beat * 0.12);
-            col += mix(c1, float3(1.0), 0.35) * exp(-r * (13.0 - beat * 4.0)) * 0.95;
+            col = dark * 0.5 + tone * gap * near * (0.10 + 0.55 * lit * step(0.35, fract(h * 9.0)) + beat * 0.07);
+            col += mix(c1, float3(1.0), 0.35) * exp(-r * (13.0 - beat * 3.0)) * 0.60;
         """,
         // 17
         """
@@ -446,12 +463,13 @@ object MotionWallpaperShaders {
                 }
                 col = mix(col, mix(c2 * 0.20, dark * 0.30, k / 3.0) + c0 * 0.05 * (1.0 - k / 3.0), ink);
                 for (int n = 0; n < 5; n++) {
+                    if (float(n) > 5.0 * uPieces) continue;
                     float q = float(n) + k * 5.0;
                     float h = hash21(float2(q, 8.1));
                     float2 at = float2((h - 0.5) * aspect.x + 0.10 * sin(t * (0.9 + h) + q * 2.0), 0.18 + (fract(h * 29.0) - 0.5) * 0.52 + 0.06 * cos(t * (1.2 + h) + q));
-                    float blink = pow(0.5 + 0.5 * sin(uTime * (0.7 + h * 0.6) + h * 80.0), 3.0) * (0.75 + beat * 0.5);
+                    float blink = pow(0.5 + 0.5 * sin(uTime * (0.35 + h * 0.30) + h * 80.0), 2.5) * (0.62 + beat * 0.25);
                     float l = length(p - at);
-                    col += mix(c0, float3(1.0), 0.45) * exp(-l * l * 32000.0 / (1.0 + k)) * blink * 1.2 + c0 * exp(-l * (34.0 - k * 3.0)) * blink * 0.42;
+                    col += mix(c0, float3(1.0), 0.45) * exp(-l * l * 32000.0 / (1.0 + k)) * blink * 1.2 + c0 * exp(-l * (40.0 - k * 3.0)) * blink * 0.28;
                 }
             }
         """,
@@ -465,7 +483,7 @@ object MotionWallpaperShaders {
                 float x = p.x * 1.15;
                 float env = exp(-x * x * 9.0);
                 float n = valueNoise(float2(x * 9.0 + k * 5.3, t * 1.5 + k * 0.7)) * 0.65 + valueNoise(float2(x * 24.0 - k * 3.1, t * 2.6 + k)) * 0.35;
-                float line = base + env * n * n * (0.19 + beat * 0.13) + 0.003 * sin(x * 40.0 + k + t * 4.0);
+                float line = base + env * n * n * (0.16 + beat * 0.12) + 0.002 * sin(x * 40.0 + k + t * 2.0);
                 float d = up - line;
                 float3 tone = mix(c0, k < 13.0 ? c1 : c2, abs(k - 13.0) / 13.0);
                 col = mix(col, dark * 0.45 + tone * 0.13 * env * exp(-max(-d, 0.0) * 22.0), smoothstep(0.001, -0.001, d));
@@ -493,7 +511,7 @@ object MotionWallpaperShaders {
             }
             col = sum * 0.36 * (0.55 + 0.45 * sin(length(q) * 2.4 - t * 1.5));
             col = mix(col, sum * 0.42, 0.35);
-            col += mix(c1, float3(1.0), 0.45) * glow * (0.30 + beat * 0.25);
+            col += mix(c1, float3(1.0), 0.45) * glow * (0.18 + beat * 0.12);
             col += c0 * exp(-r * 7.0) * 0.30;
         """,
         // 21
@@ -528,10 +546,10 @@ object MotionWallpaperShaders {
             for (int i = 0; i < 5; i++) {
                 float k = float(i);
                 float s = 20.0 - k * 3.4;
-                float2 g = float2(p.x + 0.03 * sin(t * 1.6 + p.y * 5.0 + k), p.y - uTime * (0.030 + k * 0.012)) * s + k * 3.3;
+                float2 g = float2(p.x + 0.03 * sin(t * 1.6 + p.y * 5.0 + k), p.y - uTime * (0.016 + k * 0.007)) * s + k * 3.3;
                 float h = hash21(floor(g) + k * 7.0);
                 float2 o = fract(g) - 0.5 - (float2(h, fract(h * 17.0)) - 0.5) * 0.7;
-                col += float3(0.92, 0.96, 1.0) * step(0.55, h) * smoothstep(0.10 + k * 0.012, 0.02, length(o)) * (0.42 + k * 0.09);
+                col += float3(0.92, 0.96, 1.0) * step(1.0 - 0.45 * uPieces, h) * smoothstep(0.085 + k * 0.010, 0.01, length(o)) * (0.34 + k * 0.05);
             }
         """,
         // 22
@@ -562,9 +580,9 @@ object MotionWallpaperShaders {
             g = float2(g.x * 0.924 - g.y * 0.383, g.x * 0.383 + g.y * 0.924);
             float2 id = floor(g) + 0.5;
             float2 at = float2(id.x * 0.924 + id.y * 0.383, -id.x * 0.383 + id.y * 0.924) / s;
-            float wave = sin(at.x * 7.0 + t * 2.2 + 2.0 * sin(at.y * 3.0 + t)) * 0.5 + sin(length(at - float2(0.25, 0.2)) * 13.0 - t * 3.4) * 0.5;
+            float wave = sin(at.x * 5.0 + t * 1.2 + 2.0 * sin(at.y * 3.0 + t * 0.6)) * 0.5 + sin(length(at - float2(0.25, 0.2)) * 9.0 - t * 1.7) * 0.5;
             wave = 0.5 + 0.5 * wave * (0.8 + beat * 0.4);
-            float r = 0.05 + 0.41 * wave * wave;
+            float r = 0.05 + 0.30 * wave * wave;
             float d = length(g - id);
             float3 tone = mix(c2, mix(c0, c1, smoothstep(0.45, 0.95, wave)), smoothstep(0.10, 0.60, wave));
             col = mix(dark * 0.55, tone * 0.16, wave);

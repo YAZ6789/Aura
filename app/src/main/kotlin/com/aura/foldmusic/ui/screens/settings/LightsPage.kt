@@ -22,7 +22,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.unit.dp
+import com.aura.foldmusic.models.AlbumColorMood
 import com.aura.foldmusic.models.BeatReactivityMode
+import com.aura.foldmusic.models.GlowColorMode
 import com.aura.foldmusic.models.GlowEdgeMask
 import com.aura.foldmusic.models.GlowMotionStyle
 import com.aura.foldmusic.models.SettingsCategory
@@ -60,8 +62,12 @@ internal fun LightsPage(
         Dots(state.activeGlowColors.map { it.composeColor })
         AuraIcon(AuraIcons.Chevron, null, tint = Paper.Soft, size = 18.dp)
     }
+    // How strong the cover's colors come out, right where you see the lights
+    if (gs.colorMode == GlowColorMode.ALBUM_ART) Box(Modifier.padding(top = 4.dp, bottom = 12.dp)) {
+        Segments(AlbumColorMood.entries.map { it to it.title }, gs.albumColorMood) { m -> controller.updateGlowSettings { it.copy(albumColorMood = m) } }
+    }
 
-    Group("Style") {
+    Group("Style", gs.motionStyle.note) {
         Box(Modifier.findable("lightStyle")) {
             Chips(GlowMotionStyle.entries.map { it to it.title }, gs.motionStyle) { s -> controller.updateGlowSettings { it.copy(motionStyle = s) } }
         }
@@ -86,10 +92,9 @@ internal fun LightsPage(
         if (gs.audioReactive) {
             if (!state.hasAudioPermission) AccessRow("Let Aura hear the music", "Without it, the lights guess the beat", false, onRequestAudioPermission)
             Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Segments(
-                    listOf(BeatReactivityMode.DRUM_KICKS to "Drums", BeatReactivityMode.SMOOTH_BASS to "Smooth bass", BeatReactivityMode.FULL_SPECTRUM to "Everything"),
-                    gs.beatReactivityMode
-                ) { m -> controller.updateGlowSettings { it.copy(beatReactivityMode = m) } }
+                Box(Modifier.findable("beatPart")) {
+                    Chips(BeatReactivityMode.entries.map { it to it.title }, gs.beatReactivityMode) { m -> controller.updateGlowSettings { it.copy(beatReactivityMode = m) } }
+                }
                 SliderRow("sensitivity", "Sensitivity", gs.kickSensitivity.toFloat()) { v -> controller.updateGlowSettings { it.copy(kickSensitivity = v.toDouble()) } }
                 BeatLights(state)
             }

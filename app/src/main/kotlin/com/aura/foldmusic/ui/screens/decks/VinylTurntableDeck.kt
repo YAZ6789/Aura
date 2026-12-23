@@ -1,5 +1,11 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
+import com.aura.foldmusic.ui.components.paced
+import com.aura.foldmusic.models.ShelfTab
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.core.animateFloatAsState
@@ -36,7 +42,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -218,24 +223,27 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
     val playing by rememberUpdatedState(state.isPlaying && state.hasActiveTrack)
     val held by rememberUpdatedState(scratching || !onPlatter)
     LaunchedEffect(Unit) {
-        var last = 0L
         var speed = 0f
-        while (true) withFrameNanos { now ->
-            val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(0.05f)
-            last = now
-            if (held) speed = 0f else {
-                speed += ((if (playing) 200f else 0f) - speed) * (dt * if (playing) 3.2f else 1.9f).coerceAtMost(1f) // 33⅓ rpm
-                if (speed > 0.3f) spin.floatValue = (spin.floatValue + speed * dt) % 360f
+        // Once the record has run out, nothing moves until it plays again
+        snapshotFlow { playing && !held }.collectLatest { turning ->
+            paced { dt ->
+                if (held) speed = 0f else {
+                    speed += ((if (playing) 200f else 0f) - speed) * (dt * if (playing) 3.2f else 1.9f).coerceAtMost(1f) // 33⅓ rpm
+                    if (speed > 0.3f) spin.floatValue = (spin.floatValue + speed * dt) % 360f
+                }
+                turning || speed > 0.3f
             }
         }
     }
 
-    val settledArm by animateFloatAsState(
-        if (playing && onPlatter) ArmGeometry.angleForProgress(progress) else ArmGeometry.REST,
+    val settledArm = animateFloatAsState(
+        if (playing && onPlatter) (ArmGeometry.angleForProgress(progress) * 10).roundToInt() / 10f else ArmGeometry.REST,
         // Lowered with care, but quickly out of the way when the record is taken off
         spring(dampingRatio = if (onPlatter) 0.9f else 1f, stiffness = if (onPlatter) 60f else 420f), label = "arm"
     )
-    val arm = draggedArm ?: settledArm
+    // Read where it is drawn or touched, so a moving arm never makes the whole deck be put together again
+    val arm = { draggedArm ?: settledArm.value }
+    val armAside by remember { derivedStateOf { (draggedArm ?: settledArm.value) < ArmGeometry.REST + 4f } }
 
     // ---- Changing the record ----
     val library by controller.spotify.state.collectAsState()
@@ -302,7 +310,7 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
                 )
         ) {
             Platter(design, w, spin::floatValue)
-            Box(Modifier.fillMaxSize().zIndex(if (!onPlatter && arm < ArmGeometry.REST + 4f) 1f else 0f).graphicsLayer {
+            Box(Modifier.fillMaxSize().zIndex(if (!onPlatter && armAside) 1f else 0f).graphicsLayer {
                 translationX = swap.shift.x
                 translationY = swap.shift.y
                 scaleX = swap.scale
@@ -310,7 +318,7 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
                 transformOrigin = TransformOrigin(ArmGeometry.spindle.x, ArmGeometry.spindle.y / ArmGeometry.HEIGHT)
                 alpha = if (swap.place == RecordPlace.SLEEVE) 0f else 1f
             }) { Record(design, record, art, palette, w, spin::floatValue) }
-            Box(Modifier.fillMaxSize().drawBehind { drawArm(design, arm, playing && onPlatter, draggedArm != null || !onPlatter) })
+            Box(Modifier.fillMaxSize().drawBehind { drawArm(design, arm(), playing && onPlatter, draggedArm != null || !onPlatter) })
         }
     }
 
@@ -375,7 +383,7 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
             if (!open) panel(Modifier.fillMaxSize())
             else RecordCrate(
                 design, covers, library, playlists, swap, motion, stageW, Modifier.fillMaxSize(),
-                onTab = { p -> if (p != playlists) { controller.haptics.faderDetent(haptics, view); controller.updateGlowSettings { it.copy(shelfShowsPlaylists = p) } } },
+                onTab = { p -> if (p != playlists) { controller.haptics.faderDetent(haptics, view); controller.updateGlowSettings { it.copy(shelfShowsPlaylists = p, shelfTab = if (p) ShelfTab.PLAYLISTS else ShelfTab.ALBUMS) } } },
                 onTick = { speed -> controller.haptics.clickWheelTick(haptics, view, speed) },
                 onPull = { controller.haptics.deckSwitchThump(haptics, view); take(it) },
                 onRelease = { if (swap.isOver((swap.stage?.size?.width ?: 0).toFloat())) play(it) else swap.tuck() },
@@ -443,7 +451,7 @@ private fun PanelText(text: String, color: Color, size: Float, weight: FontWeigh
 
 @Composable
 private fun Modifier.turntableGestures(
-    arm: Float,
+    arm: () -> Float,
     loaded: Boolean,
     onLift: () -> Unit,
     onCarry: (Offset) -> Unit,
@@ -471,7 +479,7 @@ private fun Modifier.turntableGestures(
             val first = awaitFirstDown(requireUnconsumed = false)
             val w = size.width.toFloat()
             val start = first.position / w
-            val tip = ArmGeometry.needle(armNow)
+            val tip = ArmGeometry.needle(armNow())
             val onArmTube = loadedNow && distanceToSegment(start, ArmGeometry.pivot, tip) < 0.075f || (start - tip).getDistance() < 0.10f
             val onRecord = (start - ArmGeometry.spindle).getDistance() < ArmGeometry.PLATTER
             if (!onArmTube && !onRecord) return@awaitEachGesture
@@ -479,7 +487,7 @@ private fun Modifier.turntableGestures(
             fun angleAround(p: Offset, c: Offset) = (atan2(p.y - c.y, p.x - c.x) * 180 / PI).toFloat()
             val center = if (onArmTube) ArmGeometry.pivot else ArmGeometry.spindle
             var last = angleAround(start, center)
-            var angle = armNow
+            var angle = armNow()
             var moved = false
             var sinceTick = 0f
             var inHand = false

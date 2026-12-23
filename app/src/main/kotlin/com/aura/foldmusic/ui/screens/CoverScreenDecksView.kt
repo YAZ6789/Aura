@@ -76,8 +76,9 @@ fun CoverScreenDecksView(
     controller: AuraController
 ) {
     val decks = CoverDeckStyle.entries
-    val initialPage = decks.indexOf(state.glowSettings.coverDeckStyle).coerceIn(0, decks.lastIndex)
-    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { decks.size })
+    val night = decks.size // one turn past the tape: the night light
+    val initialPage = if (state.nightClock) night else decks.indexOf(state.glowSettings.coverDeckStyle).coerceIn(0, decks.lastIndex)
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { decks.size + 1 })
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val localDensity = LocalDensity.current
@@ -85,8 +86,8 @@ fun CoverScreenDecksView(
     val latestHapticsOn by rememberUpdatedState(hapticsOn)
 
     // Keep pager synced if user changes active deck from Settings Hub
-    LaunchedEffect(state.glowSettings.coverDeckStyle) {
-        val target = decks.indexOf(state.glowSettings.coverDeckStyle).coerceIn(0, decks.lastIndex)
+    LaunchedEffect(state.glowSettings.coverDeckStyle, state.nightClock) {
+        val target = if (state.nightClock) night else decks.indexOf(state.glowSettings.coverDeckStyle).coerceIn(0, decks.lastIndex)
         if (pagerState.currentPage != target && !pagerState.isScrollInProgress) {
             pagerState.animateScrollToPage(
                 page = target,
@@ -102,7 +103,8 @@ fun CoverScreenDecksView(
             if (page != lastSettledPage) {
                 lastSettledPage = page
                 controller.haptics.deckSwitchThump(latestHapticsOn, view)
-                controller.updateGlowSettings { it.copy(coverDeckStyle = decks[page]) }
+                controller.setNightClock(page == night)
+                if (page != night) controller.updateGlowSettings { it.copy(coverDeckStyle = decks[page]) }
             }
         }
     }
@@ -142,9 +144,9 @@ fun CoverScreenDecksView(
                             if (lockedHorizontal) {
                                 val rawPage = pagerState.currentPage + pagerState.currentPageOffsetFraction
                                 val target = when {
-                                    totalDx < -48f -> (startPage + 1).coerceAtMost(decks.lastIndex)
+                                    totalDx < -48f -> (startPage + 1).coerceAtMost(night)
                                     totalDx > 48f -> (startPage - 1).coerceAtLeast(0)
-                                    else -> rawPage.roundToInt().coerceIn(0, decks.lastIndex)
+                                    else -> rawPage.roundToInt().coerceIn(0, night)
                                 }
                                 if (target == startPage) {
                                     controller.haptics.buttonReleaseTick(latestHapticsOn, view)
@@ -187,7 +189,7 @@ fun CoverScreenDecksView(
                                 }
                                 val nearest = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
                                     .roundToInt()
-                                    .coerceIn(0, decks.lastIndex)
+                                    .coerceIn(0, night)
                                 if (nearest != lastDetentSlot) {
                                     lastDetentSlot = nearest
                                     controller.haptics.faderDetent(latestHapticsOn, view)
@@ -198,7 +200,7 @@ fun CoverScreenDecksView(
                 }
             }
     ) {
-        // The three players are faces of one solid block: sliding along the bottom turns it
+        // The three players and the night light are faces of one solid block: sliding along the bottom turns it
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = false,
@@ -229,7 +231,8 @@ fun CoverScreenDecksView(
                         if (turned > 0.001f) drawRect(Color.Black, alpha = turned * 0.62f)
                     }
             ) {
-                when (decks[page]) {
+                if (page == night) NightClock(state, controller, 0.dp, 0.dp, onCover = true)
+                else when (decks[page]) {
                     CoverDeckStyle.VINYL -> VinylTurntableDeck(state = shown, controller = controller)
                     CoverDeckStyle.IPOD -> ClassicIpodDeck(state = shown, controller = controller)
                     CoverDeckStyle.CASSETTE -> CassetteTapeDeck(state = shown, controller = controller)
@@ -248,10 +251,10 @@ fun CoverScreenDecksView(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.clip(CircleShape).background(Color(0xD9111216)).padding(horizontal = 20.dp, vertical = 11.dp)
             ) {
-                decks.forEachIndexed { i, deck ->
+                for (i in 0..night) {
                     val near = 1f - abs(pagerState.currentPage + pagerState.currentPageOffsetFraction - i).coerceIn(0f, 1f)
                     Text(
-                        when (deck) { CoverDeckStyle.VINYL -> "Record"; CoverDeckStyle.IPOD -> "iPod"; CoverDeckStyle.CASSETTE -> "Tape" },
+                        when (decks.getOrNull(i)) { CoverDeckStyle.VINYL -> "Record"; CoverDeckStyle.IPOD -> "iPod"; CoverDeckStyle.CASSETTE -> "Tape"; null -> "Night" },
                         color = Color(0xFFFFF3E0).copy(alpha = 0.45f + 0.55f * near), fontSize = 15.sp, fontWeight = FontWeight.SemiBold
                     )
                 }

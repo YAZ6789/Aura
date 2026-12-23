@@ -88,7 +88,8 @@ internal object WidgetSync {
             turntable = TurntableDesign.byId(gs.widgetTurntableId.ifEmpty { gs.turntableDesignId }),
             record = RecordStyle.byId(gs.recordStyleId),
             nano = if (skin.era == IpodEra.NANO) skin else IpodSkin.byId("nano_blue"),
-            tape = CassetteDesign.byId(gs.widgetTapeId.ifEmpty { gs.cassetteDesignId })
+            tape = CassetteDesign.byId(gs.widgetTapeId.ifEmpty { gs.cassetteDesignId }),
+            dark = gs.ipodDarkScreen
         )
     }
 

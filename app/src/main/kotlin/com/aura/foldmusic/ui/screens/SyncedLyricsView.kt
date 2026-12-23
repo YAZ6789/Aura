@@ -1,5 +1,9 @@
 package com.aura.foldmusic.ui.screens
 
+import com.aura.foldmusic.ui.components.AuraIcons
+import com.aura.foldmusic.ui.components.AuraIcon
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -157,26 +161,26 @@ fun SyncedLyricsView(
                 }
             }
         }
-        if (!compactMode && state.areLyricsTimed) TimingPill(state, controller, Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 4.dp))
     }
 }
 
-/** Closed: one quiet word. Open: nudge this song's lyrics earlier or later. */
+/** A small mark beside the panel buttons. Tapped, it opens to nudge this song's lyrics, and folds away again by itself. */
 @Composable
-private fun TimingPill(state: AuraUiState, controller: AuraController, modifier: Modifier) {
+internal fun LyricTiming(state: AuraUiState, controller: AuraController, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     val haptics = state.glowSettings.hapticControls
-    LaunchedEffect(open, state.lyricOffset) { if (open) { delay(6000); open = false } }
+    LaunchedEffect(open, state.lyricOffset) { if (open) { delay(4500); open = false } }
+    LaunchedEffect(state.currentTrack?.id) { open = false }
     AnimatedContent(
         open,
         transitionSpec = { fadeIn(spring(stiffness = 500f)) togetherWith fadeOut(spring(stiffness = 900f)) },
-        label = "timing", modifier = modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.30f))
+        contentAlignment = Alignment.CenterEnd, label = "timing", modifier = modifier
     ) { shown ->
-        if (!shown) {
-            PillText(if (state.lyricOffset == 0.0) "Timing" else "Timing %+.1f s".format(state.lyricOffset)) { controller.haptics.tap(haptics); open = true }
-        } else Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!shown) Box(Modifier.size(48.dp).clip(CircleShape).clickable { controller.haptics.tap(haptics); open = true }, contentAlignment = Alignment.Center) {
+            AuraIcon(AuraIcons.Shift, "Lyrics timing", tint = Color.White.copy(alpha = 0.58f), size = 20.dp)
+        } else Row(Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.42f)), verticalAlignment = Alignment.CenterVertically) {
             PillText("Later") { controller.haptics.faderDetent(haptics); controller.adjustLyricOffset(-0.2) }
-            Text("%+.1f s".format(state.lyricOffset), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (kotlin.math.abs(state.lyricOffset) < 0.05) "0 s" else "%+.1f s".format(state.lyricOffset), Modifier.widthIn(min = 48.dp), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             PillText("Sooner") { controller.haptics.faderDetent(haptics); controller.adjustLyricOffset(0.2) }
         }
     }
@@ -184,7 +188,7 @@ private fun TimingPill(state: AuraUiState, controller: AuraController, modifier:
 
 @Composable
 private fun PillText(text: String, onClick: () -> Unit) {
-    Box(Modifier.heightIn(min = 44.dp).clickable(onClick = onClick).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = Color.White.copy(alpha = 0.80f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    Box(Modifier.heightIn(min = 48.dp).clickable(onClick = onClick).padding(horizontal = 13.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = Color.White.copy(alpha = 0.90f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }

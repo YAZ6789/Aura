@@ -48,6 +48,7 @@ import com.aura.foldmusic.models.MotionWallpaperPreset
 import com.aura.foldmusic.models.StageBackgroundMode
 import com.aura.foldmusic.models.StageClockStyle
 import com.aura.foldmusic.models.WallpaperCatalog
+import com.aura.foldmusic.models.WallpaperPieces
 import com.aura.foldmusic.models.WallpaperCategory
 import com.aura.foldmusic.rendering.AgslMotionBackdrop
 import com.aura.foldmusic.services.AuraController
@@ -96,7 +97,7 @@ internal fun WallpapersPage(state: AuraUiState, controller: AuraController, onPi
                 else -> when (val w = everyWallpaper.firstOrNull { it.id == id }) {
                     is Paperlike.Moving -> AgslMotionBackdrop(
                         if (gs.wallpaperTintWithGlowColors) state.activeGlowColors else w.preset.previewColors,
-                        w.preset.presetIndex, modifier = Modifier.fillMaxSize()
+                        w.preset.presetIndex, modifier = Modifier.fillMaxSize(), pieces = gs.wallpaperPieces.amount, strength = gs.wallpaperStrength.toFloat()
                     )
                     is Paperlike.Photo -> AuraAsyncImage(w.photo.thumbnailUrl, null, modifier = Modifier.fillMaxSize())
                     null -> Unit
@@ -122,6 +123,14 @@ internal fun WallpapersPage(state: AuraUiState, controller: AuraController, onPi
             // First tap uses the photo you already chose; tapping it again picks another
             if (gs.customWallpaperUri != null && gs.backgroundMode != StageBackgroundMode.CUSTOM_IMAGE) controller.updateGlowSettings { it.copy(backgroundMode = StageBackgroundMode.CUSTOM_IMAGE) }
             else onPickCustomWallpaper()
+        }
+    }
+
+    if (selected is Paperlike.Moving) Column(Modifier.padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SliderRow("wallStrength", "Strength", gs.wallpaperStrength.toFloat(), 0.25f..1f) { v -> controller.updateGlowSettings { it.copy(wallpaperStrength = v.toDouble()) } }
+        if (selected.preset.hasPieces) Column(Modifier.findable("pieces"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Label("Floating pieces", Modifier.padding(horizontal = Edge))
+            Segments(WallpaperPieces.entries.map { it to it.title }, gs.wallpaperPieces) { v -> controller.updateGlowSettings { it.copy(wallpaperPieces = v) } }
         }
     }
 

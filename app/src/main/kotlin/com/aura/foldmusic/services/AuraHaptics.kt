@@ -122,6 +122,54 @@ class AuraHaptics(context: Context) {
         )
     }
 
+    // ---- iPod games: [firm] is a notch stronger, for Brick --------------------------------------------------------------------------------------------------
+
+    private var strongUntil = 0L
+
+    /** The motor plays one thing at a time, so a small notch must not cut off a hit that is still being felt. */
+    private fun hold(ms: Long) { strongUntil = SystemClock.uptimeMillis() + ms }
+    private fun free() = SystemClock.uptimeMillis() >= strongUntil
+
+    /** Your finger moved the paddle or the block by one notch. */
+    fun gameMove(enabled: Boolean = true, firm: Boolean = false) {
+        if (!enabled || !free() || !spaced(20)) return
+        play(VibrationEffect.EFFECT_TICK, if (firm) Beat(PRIMITIVE_TICK, 0.76f, ms = 9, amp = 150) else Beat(PRIMITIVE_TICK, 0.62f, ms = 8, amp = 125))
+    }
+
+    /** It can't go further that way. */
+    fun gameEdge(enabled: Boolean = true) {
+        if (!enabled || !free() || !spaced(140)) return
+        play(VibrationEffect.EFFECT_CLICK, Beat(PRIMITIVE_THUD, 0.55f, ms = 22, amp = 150))
+    }
+
+    /** Something small happened: the ball touched a wall, the snake turned. */
+    fun gameTick(enabled: Boolean = true, firm: Boolean = false) {
+        if (!enabled || !free()) return
+        hold(24)
+        if (firm) return play(VibrationEffect.EFFECT_CLICK, Beat(PRIMITIVE_CLICK, 0.50f, ms = 10, amp = 165))
+        play(VibrationEffect.EFFECT_TICK, Beat(PRIMITIVE_LOW_TICK, 0.90f, ms = 9, amp = 140))
+    }
+
+    /** The ball bounces off your paddle: the firmest single knock, because it is the one you wait for. */
+    fun gameBounce(enabled: Boolean = true, firm: Boolean = false) {
+        if (!enabled) return
+        hold(if (firm) 75 else 55)
+        // Harder than a full click isn't possible, but the weight behind it is
+        if (firm) return play(VibrationEffect.EFFECT_HEAVY_CLICK, Beat(PRIMITIVE_CLICK, 1f, ms = 18, amp = 255), Beat(PRIMITIVE_THUD, 0.60f, ms = 22, amp = 170))
+        play(VibrationEffect.EFFECT_HEAVY_CLICK, Beat(PRIMITIVE_CLICK, 1f, ms = 16, amp = 255))
+    }
+
+    /** A brick breaks, a block lands, a bite. */
+    fun gameHit(enabled: Boolean = true, firm: Boolean = false) {
+        if (!enabled) return
+        hold(40)
+        if (firm) return play(VibrationEffect.EFFECT_HEAVY_CLICK, Beat(PRIMITIVE_CLICK, 0.92f, ms = 15, amp = 235))
+        play(VibrationEffect.EFFECT_CLICK, Beat(PRIMITIVE_CLICK, 0.70f, ms = 12, amp = 190))
+    }
+
+    fun gameGood(enabled: Boolean = true) { if (enabled) { hold(150); success() } }
+    fun gameBad(enabled: Boolean = true) { if (enabled) { hold(170); refuse() } }
+
     // ---- Record player ----------------------------------------------------------------------------------------------
 
     /** Stylus touches vinyl: a small click, then the weight of the arm settling. */

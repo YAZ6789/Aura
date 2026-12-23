@@ -190,6 +190,14 @@ internal fun FoldPage(state: AuraUiState, controller: AuraController) {
         Box(Modifier.findable("flexPlayer")) {
             Segments(LaptopPlayer.entries.map { it to if (it == LaptopPlayer.PLAIN) "Plain" else it.title }, gs.laptopPlayer) { v -> controller.updateGlowSettings { it.copy(laptopPlayer = v) } }
         }
+        Box(Modifier.height(14.dp))
+        Line()
+        SwitchRow("nightClock", "Night clock by itself", "From 10 at night to 7, when the half-folded phone is left alone for three minutes. The moon button starts it any time.", gs.nightClockAlone) { v -> controller.updateGlowSettings { it.copy(nightClockAlone = v) } }
+    }
+    Line()
+    Column(Modifier.findable("nightLight").fillMaxWidth().padding(horizontal = Edge, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Label("Night light on the closed phone")
+        Note("Swipe along the bottom edge, past the tape player. Slide up or down for the light. On the iPod it is also under Extras.")
     }
     Line()
     SwitchRow("stayOpen", "Stay open when I close the phone", "Aura goes straight to the cover screen, no swipe needed", gs.stayOpenWhenClosed) { v -> controller.updateGlowSettings { it.copy(stayOpenWhenClosed = v) } }

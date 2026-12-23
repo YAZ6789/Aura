@@ -38,6 +38,7 @@ import com.aura.foldmusic.ui.screens.decks.TurntableDesign
 import com.aura.foldmusic.ui.screens.decks.darker
 import com.aura.foldmusic.ui.screens.decks.drawArm
 import com.aura.foldmusic.ui.screens.decks.lighter
+import com.aura.foldmusic.ui.screens.decks.tubeLight
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -59,7 +60,8 @@ internal data class WidgetLook(
     val turntable: TurntableDesign,
     val record: RecordStyle,
     val nano: IpodSkin,
-    val tape: CassetteDesign
+    val tape: CassetteDesign,
+    val dark: Boolean = false
 ) {
     val hasSong get() = title.isNotEmpty()
     val at get() = progress / 20f
@@ -223,15 +225,10 @@ internal object WidgetArt {
         val b = Rect(p.body.topLeft * density, p.body.size * density)
         val w = b.width
         val round = CornerRadius(w * 0.085f)
-        // Curved aluminium: brightest just off the middle, falling away to both sides
-        drawRoundRect(
-            Brush.horizontalGradient(
-                0f to skin.body.darker(0.50f), 0.10f to skin.body.darker(0.12f), 0.34f to skin.body.lighter(0.26f), 0.62f to skin.body, 0.90f to skin.body.darker(0.18f), 1f to skin.body.darker(0.55f),
-                startX = b.left, endX = b.right
-            ), b.topLeft, b.size, round
-        )
-        drawRoundRect(DeckTexture.blasted, b.topLeft, b.size, round, alpha = 0.35f)
-        drawRoundRect(Color.White.copy(alpha = 0.20f), b.topLeft, b.size, round, style = Stroke(density * 0.8f))
+        // Curved aluminium, lit the same way as the big one
+        drawRoundRect(Brush.horizontalGradient(*tubeLight(skin.body, 1f), startX = b.left, endX = b.right), b.topLeft, b.size, round)
+        drawRoundRect(DeckTexture.blasted, b.topLeft, b.size, round, alpha = 0.22f)
+        drawRoundRect(Color.White.copy(alpha = 0.12f), b.topLeft, b.size, round, style = Stroke(density * 0.8f))
 
         // Screen
         val glass = Rect(Offset(b.left + w * 0.075f, b.top + w * 0.085f), Size(w * 0.85f, w * 1.13f))
@@ -239,24 +236,25 @@ internal object WidgetArt {
         val m = w * 0.030f
         val lcd = Rect(glass.left + m, glass.top + m, glass.right - m, glass.bottom - m)
         clipPath(Path().apply { addRect(lcd) }) {
-            drawRect(Color(0xFFF7F9FC), lcd.topLeft, lcd.size)
+            val dark = look.dark
+            drawRect(if (dark) Color(0xFF0B0C0E) else Color(0xFFF7F9FC), lcd.topLeft, lcd.size)
             val bar = w * 0.105f
-            drawRect(Brush.verticalGradient(listOf(Color(0xFFFDFDFE), Color(0xFFC9CFD8)), lcd.top, lcd.top + bar), lcd.topLeft, Size(lcd.width, bar))
+            drawRect(Brush.verticalGradient(if (dark) listOf(Color(0xFF343942), Color(0xFF17191D)) else listOf(Color(0xFFFDFDFE), Color(0xFFC9CFD8)), lcd.top, lcd.top + bar), lcd.topLeft, Size(lcd.width, bar))
             val mark = Offset(lcd.left + bar * 0.62f, lcd.top + bar / 2)
-            key(WidgetKey.PLAY, !look.playing, mark, bar * 0.24f, Color(0xFF2B6FD0))
+            key(WidgetKey.PLAY, !look.playing, mark, bar * 0.24f, if (dark) Color(0xFF62B2FF) else Color(0xFF2B6FD0))
             val cell = Size(bar * 0.95f, bar * 0.46f)
             val at = Offset(lcd.right - bar * 0.35f - cell.width, lcd.top + (bar - cell.height) / 2)
             drawRoundRect(Color(0xFF5DBB4A), at, cell, CornerRadius(cell.height * 0.2f))
-            drawRoundRect(Color(0xFF4B525B), at, cell, CornerRadius(cell.height * 0.2f), style = Stroke(density * 0.6f))
+            drawRoundRect(if (dark) Color(0xFFA7B0BC) else Color(0xFF4B525B), at, cell, CornerRadius(cell.height * 0.2f), style = Stroke(density * 0.6f))
             val foot = w * 0.245f
             val picture = Rect(lcd.left, lcd.top + bar, lcd.right, lcd.bottom - foot)
             clipPath(Path().apply { addRect(picture) }) { cover(art, Rect(picture.center, picture.width / 2), look.palette) }
             val x = lcd.center.x
             val base = lcd.bottom - foot
-            words(look.title.ifEmpty { "Nothing playing" }, x, base + w * 0.092f, lcd.width * 0.92f, w * 0.082f / density, Color(0xFF15181C), bold = true)
-            words(look.artist.ifEmpty { "Tap to open" }, x, base + w * 0.172f, lcd.width * 0.92f, w * 0.070f / density, Color(0xFF5B636D))
+            words(look.title.ifEmpty { "Nothing playing" }, x, base + w * 0.092f, lcd.width * 0.92f, w * 0.082f / density, if (dark) Color(0xFFF3F5F8) else Color(0xFF15181C), bold = true)
+            words(look.artist.ifEmpty { "Tap to open" }, x, base + w * 0.172f, lcd.width * 0.92f, w * 0.070f / density, if (dark) Color(0xFFA3ACB8) else Color(0xFF5B636D))
             val line = Rect(lcd.left + w * 0.05f, lcd.bottom - w * 0.046f, lcd.right - w * 0.05f, lcd.bottom - w * 0.024f)
-            drawRect(Color(0xFFC4CBD4), line.topLeft, line.size)
+            drawRect(if (dark) Color(0xFF2C313A) else Color(0xFFC4CBD4), line.topLeft, line.size)
             drawRect(Color(0xFF2B6FD0), line.topLeft, Size(line.width * look.at, line.height))
         }
         drawPath(Path().apply { moveTo(glass.left, glass.top); lineTo(glass.right, glass.top); lineTo(glass.left + glass.width * 0.35f, glass.bottom); lineTo(glass.left, glass.bottom); close() }, Color.White.copy(alpha = 0.055f))

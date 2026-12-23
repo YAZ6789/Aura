@@ -86,6 +86,11 @@ object AuraIcons {
     )
     val Playlist = AuraGlyph("Playlist", "M4 6h16M4 11h9M4 16h6M18 17.3V10.5l2.5 1", dot(15.9, 17.4, 2.2))
 
+    val Person = AuraGlyph("Person", dot(12.0, 8.0, 4.1) + "M4.4 20.3c.5-4.2 3.6-6.6 7.6-6.6s7.100 2.400 7.6 6.6")
+    /** Lyrics a little sooner or later. */
+    val Shift = AuraGlyph("Shift", "M8 7.5L3.5 12 8 16.500M16 7.5l4.500 4.500-4.500 4.500", box(11.0, 6.5, 2.0, 11.0, 1.0))
+    val Moon = AuraGlyph("Moon", "M19.800 14.200A8.300 8.300 0 1 1 9.800 4.200a6.600 6.600 0 0 0 10 10Z", dot(17.6, 6.4, 1.3))
+
     // ---- Things
     val Folder = AuraGlyph(
         "Folder",

@@ -57,7 +57,9 @@ import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
 import com.aura.foldmusic.ui.screens.decks.CassetteDesign
 import com.aura.foldmusic.ui.screens.decks.IpodControls
+import com.aura.foldmusic.ui.screens.decks.IpodEra
 import com.aura.foldmusic.ui.screens.decks.IpodSkin
+import com.aura.foldmusic.ui.screens.decks.LcdTheme
 import com.aura.foldmusic.ui.screens.decks.RecordStyle
 import com.aura.foldmusic.ui.screens.decks.TurntableDesign
 import kotlin.math.max
@@ -116,7 +118,10 @@ internal fun GlowPreview(state: AuraUiState, colors: List<RGBColor>, modifier: M
     LaunchedEffect(box) {
         snapshotFlow { LiveBeat.bands }.collect {
             box.audioEnergy = LiveBeat.energy
-            box.bassEnergy = LiveBeat.bass
+            box.swell = LiveBeat.swell
+            box.midEnergy = LiveBeat.mid
+            box.trebleEnergy = LiveBeat.treble
+            box.tempo = LiveBeat.tempo
             box.beatPulse = LiveBeat.pulse
             box.spectrumBands = it.toFloatArray()
         }
@@ -141,7 +146,9 @@ private fun DrawScope.art(image: ImageBitmap?, at: Offset, size: Size, fallback:
 }
 
 @Composable
-internal fun IpodDrawing(skin: IpodSkin, art: Bitmap?, palette: List<Color>, modifier: Modifier) {
+internal fun IpodDrawing(skin: IpodSkin, oneColor: Boolean, dark: Boolean, art: Bitmap?, palette: List<Color>, modifier: Modifier) {
+    val color = skin.era.inColor(oneColor)
+    val theme = LcdTheme.of(skin.era, oneColor, dark)
     val body by animateColorAsState(skin.body, tween(320), label = "body")
     val wheel by animateColorAsState(skin.wheel, tween(320), label = "wheel")
     val center by animateColorAsState(skin.center, tween(320), label = "center")
@@ -166,8 +173,8 @@ internal fun IpodDrawing(skin: IpodSkin, art: Bitmap?, palette: List<Color>, mod
         drawPath(glass, Color(0xFF0C0C0D))
         clipPath(glass) {
             val inset = w * 0.02f
-            drawRect(era.lcdPaper, Offset(sx + inset, sy + inset), Size(sw - inset * 2, sh - inset * 2))
-            val ink = if (era.colorScreen) Color(0xFF23262B) else Color(0xFF39423E)
+            drawRect(if (dark) theme.paper else if (color) IpodEra.CLASSIC.lcdPaper else era.lcdPaper, Offset(sx + inset, sy + inset), Size(sw - inset * 2, sh - inset * 2))
+            val ink = if (dark) theme.ink else if (color) Color(0xFF23262B) else Color(0xFF39423E)
             if (era.screenRatio > 1f) {
                 art(image, Offset(sx + inset, sy + inset + sh * 0.07f), Size(sw - inset * 2, sw - inset * 2), palette)
                 listOf(0.80f to 0.56f, 0.87f to 0.36f).forEach { (y, len) ->
@@ -179,7 +186,7 @@ internal fun IpodDrawing(skin: IpodSkin, art: Bitmap?, palette: List<Color>, mod
             val side = sh * 0.46f
             val ax = sx + sw * 0.08f
             val ay = sy + sh * 0.25f
-            if (era.colorScreen) art(image, Offset(ax, ay), Size(side, side), palette)
+            if (color) art(image, Offset(ax, ay), Size(side, side), palette)
             else drawRect(ink.copy(alpha = 0.75f), Offset(ax, ay), Size(side, side))
             val tx = ax + side + sw * 0.07f
             listOf(0.38f to 1f, 0.30f to 0.6f, 0.24f to 0.6f).forEachIndexed { i, (len, a) ->

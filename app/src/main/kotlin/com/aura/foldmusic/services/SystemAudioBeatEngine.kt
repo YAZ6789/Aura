@@ -20,7 +20,6 @@ data class BeatSnapshot(
     val trebleEnergy: Float,
     val drumKick: Float,
     val snareHit: Float,
-    val beatPhase: Float,
     val estimatedBPM: Float,
     val hasAudioSignal: Boolean
 )
@@ -44,7 +43,6 @@ class SystemAudioBeatEngine(
 
     private var avgBass = 0.12f
     private var avgSnare = 0.10f
-    private var beatPhase = 0f
     private var estimatedBpm = 120f
     private var lastKickMs = 0L
     private var lastFrameMs = SystemClock.elapsedRealtime()
@@ -153,8 +151,6 @@ class SystemAudioBeatEngine(
             }
         }
 
-        beatPhase += dt * (estimatedBpm / 60f)
-
         onBeatUpdate(
             BeatSnapshot(
                 bands = bands,
@@ -164,7 +160,6 @@ class SystemAudioBeatEngine(
                 trebleEnergy = treble.coerceIn(0f, 1f),
                 drumKick = drumKick,
                 snareHit = snareHit,
-                beatPhase = beatPhase,
                 estimatedBPM = estimatedBpm,
                 hasAudioSignal = hasSignal
             )

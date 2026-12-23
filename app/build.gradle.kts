@@ -12,8 +12,8 @@ android {
         applicationId = "com.aura.foldmusic"
         minSdk = 33
         targetSdk = 36
-        versionCode = 7
-        versionName = "3.4"
+        versionCode = 11
+        versionName = "3.8"
     }
 
     buildTypes {

@@ -767,6 +767,56 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
         } while (page.hasMore && offset < 50)
     }
 
+    /**
+     * Brings in Liked Songs and every playlist, one after the other. Lists saved on the phone show at once; the rest
+     * follow gently, and it stops for today when Spotify's limit is reached.
+     */
+    fun loadEverySong() = once("every") {
+        if (_state.value.playlists.isEmpty()) { refreshIfOld(); jobs["refresh"]?.join() }
+        val all = listOf(LIKED) + _state.value.playlists.map { it.uri }
+        val saved = withContext(Dispatchers.IO) {
+            all.filter { it !in _state.value.tracks }.mapNotNull { uri -> readJson<SavedTracks>(trackFile(uri))?.takeIf { it.uri == uri && it.tracks.isNotEmpty() }?.let { uri to it.tracks } }
+        }
+        if (saved.isNotEmpty()) _state.update { it.copy(tracks = saved.toMap() + it.tracks) }
+        var failed = 0
+        for (uri in all) {
+            if (uri in fresh) continue
+            loadTracks(uri)
+            jobs[uri]?.join()
+            failed = if (uri in fresh) 0 else failed + 1
+            if (failed >= 3 || quotaUntil > System.currentTimeMillis()) break
+            delay(200)
+        }
+    }
+
+    private suspend fun ask(path: String): JsonObject? {
+        opening.join()
+        if (session == null) return null
+        return try { api(path) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+    }
+
+    /** What Spotify plays next, with covers. Empty without a login. */
+    suspend fun queue(): List<LibraryTrack> = with(SpotifyJson) { ask("/me/player/queue").arr("queue").mapNotNull { track(it) } }
+
+    /** The artist with exactly this name, with their picture. */
+    suspend fun findArtist(name: String): LibraryCollection? {
+        fun List<LibraryCollection>.named() = firstOrNull { it.title.equals(name, true) }
+        _state.value.artists.named()?.let { return it }
+        val reply = ask("/search?type=artist&limit=5&q=" + URLEncoder.encode(name, "UTF-8")) ?: return null
+        return SpotifyJson.artists(reply).items.named()
+    }
+
+    suspend fun findSong(title: String, artist: String): LibraryTrack? {
+        val by = LyricsService.normalizeArtist(artist)
+        val name = LyricsService.normalizeTitle(title)
+        val reply = ask("/search?type=track&limit=5&q=" + URLEncoder.encode("$name $by", "UTF-8")) ?: return null
+        val found = with(SpotifyJson) { reply.obj("tracks").arr("items").mapNotNull { track(it) } }.filter { it.artist.contains(by, true) }
+        return found.firstOrNull { LyricsService.normalizeTitle(it.title).equals(name, true) } ?: found.firstOrNull()
+    }
+
+    /** Songs that belong together only in Aura, such as a mixtape: "aura:…" to its songs. */
+    val lists = ConcurrentHashMap<String, List<LibraryTrack>>()
+
     fun clearError() = _state.update { it.copy(error = null) }
 
     // ---- Playing ---------------------------------------------------------------------------------------------------
@@ -812,7 +862,7 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
         opening.join()
         if (account()) return "Started through your Spotify account."
         // Spotify isn't awake on this phone yet, or said no: ask the app itself
-        val uri = track ?: if (collection == LIKED) "spotify:user:$userId:collection" else collection
+        val uri = track ?: if (collection == LIKED) "spotify:user:$userId:collection" else lists[collection]?.firstOrNull()?.uri ?: collection
         suspend fun app() = listOf(false, true).any { asItem -> phone()?.ask(uri, asItem) == true && switched(1_200) }
         if (app()) return "Started by the Spotify app."
         // Wake Spotify quietly and give it a few seconds before showing its window
@@ -861,7 +911,7 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
         if (device == null) false else {
             val on = "device_id=" + URLEncoder.encode(device, "UTF-8")
             if (shuffle) runCatching { request("/me/player/shuffle?state=true&$on", "PUT", null) }.onFailure { if (it is CancellationException) throw it }
-            request("/me/player/play?$on", "PUT", playBody(collection, track, shuffle, _state.value.tracks[LIKED].orEmpty()))
+            request("/me/player/play?$on", "PUT", playBody(collection, track, shuffle, lists[collection] ?: _state.value.tracks[LIKED].orEmpty()))
             true
         }
     } catch (e: CancellationException) {
@@ -880,10 +930,10 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
     }.isSuccess
 }
 
-/** Liked Songs can't be played as a collection through the API, so its songs are sent as a list instead. */
-internal fun playBody(collection: String, track: String?, shuffle: Boolean, liked: List<LibraryTrack>): JsonObject = buildJsonObject {
-    if (collection == SpotifyLibrary.LIKED) {
-        val uris = liked.map { it.uri }.filter { it.startsWith("spotify:track:") }
+/** Liked Songs and mixtapes can't be played as a collection through the API, so their [songs] are sent as a list instead. */
+internal fun playBody(collection: String, track: String?, shuffle: Boolean, songs: List<LibraryTrack>): JsonObject = buildJsonObject {
+    if (collection == SpotifyLibrary.LIKED || collection.startsWith("aura:")) {
+        val uris = songs.map { it.uri }.filter { it.startsWith("spotify:track:") }
         val from = uris.indexOf(track).coerceAtLeast(0)
         val list = if (shuffle && track == null) uris.shuffled() else uris.drop(from)
         put("uris", buildJsonArray { list.take(100).ifEmpty { listOfNotNull(track) }.forEach { add(JsonPrimitive(it)) } })

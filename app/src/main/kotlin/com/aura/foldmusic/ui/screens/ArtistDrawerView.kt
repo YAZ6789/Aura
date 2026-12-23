@@ -1,341 +1,182 @@
 package com.aura.foldmusic.ui.screens
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.aura.foldmusic.models.SettingsCategory
+import com.aura.foldmusic.models.Track
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
-import com.aura.foldmusic.ui.components.AudioSpectrumView
-import com.aura.foldmusic.ui.components.AuraAsyncImage
-import com.aura.foldmusic.ui.components.GlassCircleButton
+import com.aura.foldmusic.services.LibraryCollection
+import com.aura.foldmusic.services.LibraryTrack
+import com.aura.foldmusic.services.LyricsService
+import com.aura.foldmusic.ui.components.AuraIcon
+import com.aura.foldmusic.ui.components.AuraIcons
+import com.aura.foldmusic.ui.components.AuraImageCache
+import com.aura.foldmusic.ui.components.CoverTile
+import com.aura.foldmusic.ui.components.SongCover
+import com.aura.foldmusic.ui.components.SongRow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
+private class Release(val title: String, val note: String, val url: String?, val open: () -> Unit)
+
+/** Songs by [name] in your own library, once each, with the list they are in. */
+internal fun songsBy(name: String, tracks: Map<String, List<LibraryTrack>>): List<Pair<String, LibraryTrack>> {
+    val seen = HashSet<String>()
+    return tracks.entries.flatMap { (from, list) -> list.filter { it.mainArtist.equals(name, true) }.map { from to it } }.filter { seen.add(LyricsService.normalizeTitle(it.second.title).lowercase()) }
+}
+
+/** Who is singing: their picture, their songs in your library, what they are known for, and their records. Everything here plays. */
 @Composable
-fun ArtistDrawerView(
-    state: AuraUiState,
-    controller: AuraController,
-    onImportLocalAudio: () -> Unit,
-    onClose: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
+fun ArtistDrawerView(state: AuraUiState, controller: AuraController, modifier: Modifier = Modifier) {
+    val name = state.currentTrack?.artist?.let(LyricsService::normalizeArtist)?.takeIf { it.isNotBlank() }
+    if (name == null) {
+        Box(modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+            Text("Play a song to meet its artist", color = Color.White.copy(alpha = 0.80f), fontSize = 18.sp)
+        }
+        return
+    }
+    val context = LocalContext.current
+    val library by controller.spotify.state.collectAsState()
     val profile = state.currentArtistProfile
-    val track = state.currentTrack
-    val artistName = profile?.stylizedName ?: track?.artist ?: "Artist"
-    val accent = state.activeGlowColors.firstOrNull()?.composeColor ?: Color(0xFF38BDF8)
-    val shape = RoundedCornerShape(24.dp)
+    val person by produceState<LibraryCollection?>(library.artists.firstOrNull { it.title.equals(name, true) }, name) {
+        value = controller.spotify.findArtist(name)?.also { controller.spotify.loadArtistAlbums(it.uri) }
+    }
+    val yours by produceState(emptyList<Pair<String, LibraryTrack>>(), name, library.tracks) {
+        value = withContext(Dispatchers.Default) { songsBy(name, library.tracks) }.take(5)
+    }
+    // A picture of the artist when there is one, otherwise the cover that is on
+    var face by remember(name) { mutableStateOf(AuraImageCache.peek(sharper(person?.artworkUrl) ?: person?.artworkUrl)) }
+    LaunchedEffect(person) {
+        val url = person?.artworkUrl ?: return@LaunchedEffect
+        (AuraImageCache.load(context, sharper(url) ?: url) ?: AuraImageCache.load(context, url))?.let { face = it }
+    }
+    val known = profile?.topSongs.orEmpty().filter { s -> yours.none { LyricsService.normalizeTitle(it.second.title).equals(LyricsService.normalizeTitle(s.title), true) } }.take(5)
+    val real = person?.let { library.artistAlbums[it.uri] }.orEmpty()
+    val releases = if (real.isNotEmpty()) real.map { a -> Release(a.title, if (a.trackCount == 1) "Single" else "${a.trackCount} songs", a.artworkUrl) { controller.play(a) } }
+    else profile?.albums.orEmpty().map { a -> Release(a.title.removeSuffix(" - Single"), listOf(a.subtitle, a.releaseDate).filter { it.isNotBlank() }.joinToString(", "), a.artworkUrl) { controller.playByName(a.title, name) } }
+    fun click() = controller.haptics.mechanicalClick(state.glowSettings.hapticControls)
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .clip(shape)
-            .background(Color(0xFF121216).copy(alpha = 0.92f))
-            .border(0.8.dp, Color.White.copy(alpha = 0.14f), shape)
-            .verticalScroll(rememberScrollState())
-    ) {
-        // Hero Banner
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(210.dp)
-        ) {
-            val bmp = state.currentArtwork
-            when {
-                bmp != null && !bmp.isRecycled -> {
-                    Image(
-                        bitmap = remember(bmp) { bmp.asImageBitmap() },
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                !profile?.heroArtworkUrl.isNullOrBlank() -> {
-                    AuraAsyncImage(
-                        model = profile.heroArtworkUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                else -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Brush.linearGradient(state.activeGlowColors.map { it.composeColor }))
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Black.copy(alpha = 0.35f),
-                            0.35f to Color.Transparent,
-                            0.94f to Color(0xFF121216).copy(alpha = 0.96f),
-                            1f to Color(0xFF121216)
-                        )
-                    )
-            )
-
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp)
-                    .align(Alignment.TopCenter)
-            ) {
-                GlassCircleButton(
-                    icon = Icons.Rounded.FolderOpen,
-                    contentDescription = "Open Local Audio",
-                    size = 32.dp,
-                    iconSize = 15.dp,
-                    onClick = onImportLocalAudio
-                )
-                if (onClose != null) {
-                    GlassCircleButton(
-                        icon = Icons.Rounded.ChevronLeft,
-                        contentDescription = "Close Artist Drawer",
-                        size = 32.dp,
-                        iconSize = 16.dp,
-                        onClick = onClose
-                    )
-                }
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 8.dp, start = 16.dp, end = 16.dp)
-            ) {
-                Text(
-                    text = artistName,
-                    color = Color.White,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Light,
-                    fontFamily = FontFamily.Serif,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                profile?.metadataLine?.takeIf { it.isNotBlank() }?.let { meta ->
-                    Text(
-                        text = meta,
-                        color = Color.White.copy(alpha = 0.64f),
-                        fontSize = 11.5.sp
-                    )
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.padding(top = 6.dp)
-                ) {
-                    GlassCircleButton(
-                        icon = Icons.Rounded.Palette,
-                        size = 34.dp,
-                        iconSize = 15.dp,
-                        onClick = { controller.openSettings(SettingsCategory.EDGE_LIGHTING) }
-                    )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color.White)
-                            .clickable { controller.togglePlayPause() }
-                    ) {
-                        Icon(
-                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = "Play/Pause",
-                            tint = Color.Black,
-                            modifier = Modifier.size(22.dp)
-                        )
+    LazyColumn(modifier.fillMaxSize().softEnd(), contentPadding = PaddingValues(bottom = 40.dp)) {
+        item("hero") {
+            Box(Modifier.fillMaxWidth().heightIn(max = 290.dp).fillParentMaxHeight(0.52f)) {
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)).drawWithContent {
+                        drawContent()
+                        drawRect(Brush.verticalGradient(0.46f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
                     }
-                    GlassCircleButton(
-                        icon = Icons.Rounded.AutoAwesome,
-                        size = 34.dp,
-                        iconSize = 15.dp,
-                        onClick = { controller.shuffleRandomGlowColors() }
-                    )
+                ) {
+                    Crossfade(face ?: state.currentArtwork, animationSpec = tween(500), label = "face") { bmp ->
+                        if (bmp != null && !bmp.isRecycled) Image(
+                            remember(bmp) { bmp.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.45f) // faces are above the middle
+                        ) else Box(Modifier.fillMaxSize().background(Brush.verticalGradient(state.albumPalette.take(2).map { it.composeColor }.let { if (it.size < 2) listOf(Color.Gray, Color.DarkGray) else it })))
+                    }
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.40f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.60f))))
+                }
+                Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 8.dp, end = 6.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        val shown = person?.title ?: profile?.name ?: name
+                        val size = when { shown.length <= 12 -> 42; shown.length <= 20 -> 34; else -> 27 }
+                        Text(
+                            shown, color = Color.White, fontSize = size.sp, lineHeight = (size * 1.08f).sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.45f), blurRadius = 24f))
+                        )
+                        profile?.genre?.takeIf { it.isNotBlank() }?.let { Text(it, Modifier.padding(top = 2.dp), color = Color.White.copy(alpha = 0.80f), fontSize = 16.sp) }
+                    }
+                    Box(
+                        Modifier.padding(bottom = 4.dp).clip(CircleShape).background(Color.White).clickable(onClickLabel = "Play $name") {
+                            click()
+                            person?.let { controller.play(it) } ?: controller.playByName("", name)
+                        }.padding(17.dp)
+                    ) { AuraIcon(AuraIcons.Play, "Play $name", tint = Color.Black, size = 24.dp) }
                 }
             }
         }
-
-        Column(
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.padding(14.dp)
-        ) {
-            // Latest Release Card
-            profile?.latestRelease?.let { latest ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .border(0.75.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
-                        .clickable { if (!state.isPlaying) controller.togglePlayPause() }
-                        .padding(10.dp)
-                ) {
-                    AuraAsyncImage(
-                        model = latest.artworkUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.10f))
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(latest.releaseDate, color = Color.White.copy(alpha = 0.50f), fontSize = 10.5.sp)
-                        Text(latest.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(latest.subtitle, color = Color.White.copy(alpha = 0.56f), fontSize = 11.sp)
-                    }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(accent.copy(alpha = 0.20f))
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, null, tint = accent, modifier = Modifier.size(16.dp))
-                    }
-                }
+        if (yours.isNotEmpty()) {
+            item("yours") { Heading("In your library") }
+            items(yours, key = { "y" + it.second.uri }) { (from, t) ->
+                SongRow(
+                    t.title, t.album, { click(); controller.playFromLibrary(from, t.uri) }, playing = t.title.equals(state.currentTrack?.title, true),
+                    cover = { SongCover(controller, Track(id = t.uri, title = t.title, artist = t.mainArtist, album = t.album, duration = t.duration, remoteArtworkUrl = t.artworkUrl), 54.dp) }
+                )
             }
-
-            // Top Songs
-            if (!profile?.topSongs.isNullOrEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Top Songs", color = Color.White.copy(alpha = 0.92f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    profile.topSongs.forEach { song ->
-                        val isCurrent = song.title.equals(state.currentTrack?.title, ignoreCase = true)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isCurrent) Color.White.copy(alpha = 0.10f) else Color.Transparent)
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                        ) {
-                            AuraAsyncImage(
-                                model = song.artworkUrl,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.White.copy(alpha = 0.10f))
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = song.title,
-                                    color = if (isCurrent) accent else Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${song.album} · ${song.year}",
-                                    color = Color.White.copy(alpha = 0.54f),
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (isCurrent) {
-                                AudioSpectrumView(
-                                    colors = state.activeGlowColors,
-                                    isPlaying = state.isPlaying,
-                                    barCount = 4,
-                                    barWidth = 2.5.dp,
-                                    spacing = 2.dp,
-                                    maxHeight = 13.dp
-                                )
-                            }
+        }
+        if (known.isNotEmpty()) {
+            item("known") { Heading("Popular") }
+            items(known, key = { "k" + it.id }) { s ->
+                SongRow(
+                    s.title, listOf(s.album.removeSuffix(" - Single").takeIf { !it.equals(s.title, true) }.orEmpty(), s.year).filter { it.isNotBlank() }.joinToString(", "),
+                    { click(); controller.playByName(s.title, name) }, playing = s.title.equals(state.currentTrack?.title, true),
+                    cover = { SongCover(controller, Track(id = s.id, title = s.title, artist = name, album = s.album, duration = 0.0, remoteArtworkUrl = s.artworkUrl), 54.dp) }
+                )
+            }
+        }
+        if (releases.isNotEmpty()) {
+            item("albums") { Heading("Albums and singles") }
+            item("covers") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp), contentPadding = PaddingValues(horizontal = 6.dp)) {
+                    items(releases) { r ->
+                        Column(Modifier.width(136.dp).clip(RoundedCornerShape(14.dp)).clickable { click(); r.open() }) {
+                            var art by remember(r.url) { mutableStateOf(AuraImageCache.peek(r.url)) }
+                            LaunchedEffect(r.url) { if (art == null && r.url != null) art = AuraImageCache.load(context, r.url) }
+                            CoverTile(art, r.title, 136.dp, corner = 12.dp)
+                            Text(r.title, Modifier.padding(top = 8.dp, start = 2.dp), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(r.note, Modifier.padding(start = 2.dp, bottom = 4.dp), color = Color.White.copy(alpha = 0.66f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
-
-            // Albums Strip
-            if (!profile?.albums.isNullOrEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Albums", color = Color.White.copy(alpha = 0.92f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.horizontalScroll(rememberScrollState())
-                    ) {
-                        profile.albums.forEach { album ->
-                            Column(modifier = Modifier.width(86.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                AuraAsyncImage(
-                                    model = album.artworkUrl,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(86.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color.White.copy(alpha = 0.10f))
-                                )
-                                Text(
-                                    text = album.title,
-                                    color = Color.White.copy(alpha = 0.90f),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(album.releaseDate, color = Color.White.copy(alpha = 0.50f), fontSize = 10.sp)
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
+        }
+        if (yours.isEmpty() && known.isEmpty() && releases.isEmpty()) item("quiet") {
+            Text(if (state.isFetchingLyrics) "Looking up their music" else "Nothing more about this artist was found.", Modifier.padding(horizontal = 8.dp, vertical = 24.dp), color = Color.White.copy(alpha = 0.72f), fontSize = 16.sp)
         }
     }
 }
+
+@Composable
+private fun Heading(text: String) = Text(text, Modifier.padding(start = 6.dp, top = 24.dp, bottom = 6.dp), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)

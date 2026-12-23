@@ -3,6 +3,7 @@ package com.aura.foldmusic.rendering
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RuntimeShader
 import android.os.SystemClock
 import android.view.Choreographer
@@ -11,11 +12,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.ceil
+import kotlin.math.exp
+import kotlin.math.sin
 
 /**
- * Hardware-accelerated click-through View rendering all 10 AGSL Screen-Edge Lighting shaders.
- * Used BOTH inside MainActivity AND inside the system-wide WindowManager overlay across all apps!
- * Automatically drops to 30fps in Battery Eco Mode and pauses to 0% GPU when lights fade out.
+ * Draws the edge lights, both inside Aura and as the layer over other apps, and lets touches through.
+ * The sound arrives in steps, about twenty times a second; everything is eased here on the clock of the screen, so the
+ * light flows evenly at any frame rate. It draws only the strips that shine, on a smaller canvas; less often while
+ * something else has your attention, and not at all while nothing is lit.
  */
 class EdgeLightOverlayView(
     context: Context,
@@ -24,21 +29,30 @@ class EdgeLightOverlayView(
     private val overApps: Boolean = false
 ) : View(context) {
 
-    private val shader = RuntimeShader(AuraAgslShaders.EDGE_LIGHTS_AGSL)
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        this.shader = this@EdgeLightOverlayView.shader
-    }
+    private var style = state.style
+    private var shader = RuntimeShader(EdgeLightShaders.source(style))
+    private val paint = Paint().apply { this.shader = this@EdgeLightOverlayView.shader }
 
-    private val startMs = SystemClock.elapsedRealtime()
     private var lastFrameNanos = 0L
+    private var drawnAt = 0L
+    private var flow = 0f
+    private var tempo = 1f
 
     private val currentColors = Array(4) { i -> state.targetColors[i].copyOf() }
-    private var smoothedEnergy = 0f
-    private var smoothedBass = 0f
-    private var smoothedMid = 0f
-    private var smoothedTreble = 0f
-    private var smoothedPulse = 0f
-    private val smoothedBands = FloatArray(24) { 0.05f }
+    private var beat = 0f
+    private var swell = 0f
+    private var kick = 0f
+    private var bass = 0.08f
+    private var mid = 0f
+    private var treble = 0f
+    private val bands = FloatArray(24) { 0.05f }
+
+    // The last three beats, each travelling its own way: how far (0 to 1) and how strong
+    private val rings = FloatArray(3) { 1f }
+    private val ringPower = FloatArray(3)
+    private var nextRing = 0
+    private var usualBeat = 0.2f
+    private var sinceRing = 10f
     private var currentIntensity = 0f
 
     // How far up the light reaches (0 = only the bottom, 1 = all the way to the top middle) and how strong it is
@@ -62,15 +76,54 @@ class EdgeLightOverlayView(
         }
     }
 
+    // ---- What has to be drawn ----
+
+    private val layer = SoftLayer()
+    private val parts = ArrayList<Rect>(4)
+    /** For tests: everything, in full detail. */
+    private var whole = false
+
+    /** The layer over other apps can be cut down to the strip along the bottom; the picture is still as tall as this. */
+    var screenHeight = 0
+    /** Called when the light has settled along the bottom, or is about to leave it. */
+    var onRoom: (() -> Unit)? = null
+    private var atBottom = false
+
+    private fun reach(w: Int, h: Int) = minOf(w, h) * (0.010f + state.thickness * 0.050f)
+    private fun depth(w: Int, h: Int) =
+        ceil(reach(w, h) * EdgeLightShaders.shine(style) + state.cornerRadiusDp * resources.displayMetrics.density * 0.3f).toInt() + 8
+
+    /** How tall the layer has to be on a screen this big, or null for all of it. */
+    fun strip(w: Int, h: Int): Int? = if (overApps && atBottom && state.place == EdgeLightStateBox.BOTTOM) depth(w, h).coerceAtMost(h) else null
+
+    private fun findParts(w: Int, h: Int) {
+        parts.clear()
+        val d = depth(w, h)
+        if (whole || d * 2 >= minOf(w, h)) { parts += Rect(0, 0, w, h); return }
+        val risen = fill > 0f
+        val top = risen && state.edgeMask < 2
+        val bottom = state.edgeMask != 2 || fill < 0.999f
+        val from = if (top) d else 0
+        val to = if (bottom) h - d else h
+        if (top) parts += Rect(0, 0, w, d)
+        if (bottom) parts += Rect(0, h - d, w, h)
+        if (risen && state.edgeMask % 2 == 0) { parts += Rect(0, from, d, to); parts += Rect(w - d, from, w, to) }
+    }
+
+    private var seen = true
     private val wake: () -> Unit = { post { wakeUpIfNeeded() } }
     private var frameLoopActive = false
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
-            if (!isAttachedToWindow) {
+            if (!isAttachedToWindow || !seen) {
                 frameLoopActive = false
                 return
             }
-            val minIntervalNs = if (state.ecoModeActive) 33_000_000L else 15_000_000L
+            val minIntervalNs = when {
+                state.ecoModeActive || !state.isPlaying -> 32_000_000L
+                state.calm -> 24_000_000L
+                else -> 15_000_000L
+            }
             if (frameTimeNanos - lastFrameNanos >= minIntervalNs) {
                 lastFrameNanos = frameTimeNanos
                 invalidate()
@@ -80,6 +133,7 @@ class EdgeLightOverlayView(
             } else {
                 frameLoopActive = false
                 movedAt = 0L
+                drawnAt = 0L
                 invalidate() // Clear final frame
             }
         }
@@ -92,7 +146,7 @@ class EdgeLightOverlayView(
     }
 
     fun wakeUpIfNeeded() {
-        if (!frameLoopActive && isAttachedToWindow && needsFrames()) {
+        if (!frameLoopActive && isAttachedToWindow && seen && needsFrames()) {
             frameLoopActive = true
             Choreographer.getInstance().postFrameCallback(frameCallback)
         }
@@ -105,7 +159,14 @@ class EdgeLightOverlayView(
         Choreographer.getInstance().postFrameCallback(frameCallback)
     }
 
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        seen = isVisible
+        if (isVisible) wakeUpIfNeeded()
+    }
+
     override fun onDetachedFromWindow() {
+        layer.forget()
         state.watchers.remove(wake)
         frameLoopActive = false
         Choreographer.getInstance().removeFrameCallback(frameCallback)
@@ -113,11 +174,15 @@ class EdgeLightOverlayView(
     }
 
     override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat()
-        val h = height.toFloat()
+        val across = width
+        val tall = maxOf(height, screenHeight)
+        val w = across.toFloat()
+        val h = tall.toFloat()
         if (w <= 1f || h <= 1f) return
 
         moveLight()
+        val settled = state.place == EdgeLightStateBox.BOTTOM && fill <= 0f
+        if (settled != atBottom) { atBottom = settled; onRoom?.let { post(it) } }
         if (dark()) return
         val shouldGlow = state.shouldGlow()
         if (!shouldGlow && currentIntensity < 0.004f) {
@@ -125,71 +190,102 @@ class EdgeLightOverlayView(
             return
         }
 
-        val targets = state.targetColors
-        for (i in 0 until 4) {
-            val t = if (i < targets.size) targets[i] else floatArrayOf(0.7f, 0.7f, 0.7f)
-            currentColors[i][0] += (t[0] - currentColors[i][0]) * 0.06f
-            currentColors[i][1] += (t[1] - currentColors[i][1]) * 0.06f
-            currentColors[i][2] += (t[2] - currentColors[i][2]) * 0.06f
-        }
+        step()
 
-        val targetIntensity = if (shouldGlow) state.intensity else 0f
-        currentIntensity += (targetIntensity - currentIntensity) * 0.11f
-
-        val active = state.audioReactive && state.isPlaying
-        val tEnergy = if (active) state.audioEnergy else 0.12f
-        val tBass = if (active) state.bassEnergy else 0.08f
-        val tMid = if (active) state.midEnergy else 0.08f
-        val tTreble = if (active) state.trebleEnergy else 0.08f
-        val tPulse = if (active) state.beatPulse else 0.0f
-
-        smoothedEnergy += (tEnergy - smoothedEnergy) * (if (tEnergy > smoothedEnergy) 0.55f else 0.18f)
-        smoothedBass += (tBass - smoothedBass) * (if (tBass > smoothedBass) 0.68f else 0.22f)
-        smoothedMid += (tMid - smoothedMid) * 0.30f
-        smoothedTreble += (tTreble - smoothedTreble) * 0.34f
-        smoothedPulse += (tPulse - smoothedPulse) * (if (tPulse > smoothedPulse) 0.88f else 0.24f)
-
-        val liveBands = state.spectrumBands
-        for (i in 0 until 24) {
-            val targetBand = if (active && i < liveBands.size) liveBands[i] else 0.08f
-            val alpha = if (targetBand > smoothedBands[i]) 0.52f else 0.20f
-            smoothedBands[i] += (targetBand - smoothedBands[i]) * alpha
-        }
-
-        val elapsed = (SystemClock.elapsedRealtime() - startMs) / 1000f
         val density = resources.displayMetrics.density
-
         shader.setFloatUniform("uResolution", w, h)
-        shader.setFloatUniform("uTime", elapsed)
+        shader.setFloatUniform("uFlow", flow)
+        shader.setFloatUniform("uDirection", if (state.direction < 0f) -1f else 1f)
         shader.setFloatUniform("uIntensity", currentIntensity * level)
+        shader.setFloatUniform("uReach", reach(across, tall))
+        shader.setFloatUniform("uSoftness", state.softness.coerceIn(0f, 1f))
+        shader.setFloatUniform("uCorner", (state.cornerRadiusDp * density).coerceIn(0f, minOf(w, h) * 0.25f))
+        shader.setFloatUniform("uMask", state.edgeMask.toFloat())
         shader.setFloatUniform("uFill", fill * fill * (3f - 2f * fill))
-        shader.setFloatUniform("uThickness", state.thickness)
-        shader.setFloatUniform("uSpeed", state.speed)
-        shader.setFloatUniform("uAudioEnergy", smoothedEnergy)
-        shader.setFloatUniform("uBassEnergy", smoothedBass)
-        shader.setFloatUniform("uMidEnergy", smoothedMid)
-        shader.setFloatUniform("uTrebleEnergy", smoothedTreble)
-        shader.setFloatUniform("uBeatPulse", smoothedPulse)
-        shader.setFloatUniform("uBeatPhase", state.beatPhase)
-        shader.setFloatUniform("uCornerRadius", state.cornerRadiusDp * density)
-        shader.setFloatUniform("uSoftness", state.softness)
-        shader.setFloatUniform("uDirection", state.direction)
-        shader.setFloatUniform("uStyle", state.style.toFloat())
-        shader.setFloatUniform("uEdgeMask", state.edgeMask.toFloat())
+        shader.setFloatUniform("uBeat", beat)
+        shader.setFloatUniform("uSwell", swell)
+        shader.setFloatUniform("uKick", kick)
+        shader.setFloatUniform("uBass", bass)
+        shader.setFloatUniform("uCut", EdgeLightShaders.depth(style))
+        shader.setFloatUniform("uMid", mid)
+        shader.setFloatUniform("uTreble", treble)
+        shader.setFloatUniform("uRings", rings[0], rings[1], rings[2])
+        shader.setFloatUniform("uRingPower", ringPower[0], ringPower[1], ringPower[2])
+        for (i in 0 until 4) shader.setFloatUniform(COLOR[i], currentColors[i][0], currentColors[i][1], currentColors[i][2], 1f)
+        // Neighbouring bands lean on each other a little, so waves stay round
+        fun band(i: Int) = bands[i] * 0.6f + (bands[(i - 1).coerceAtLeast(0)] + bands[(i + 1).coerceAtMost(23)]) * 0.2f
+        for (g in 0 until 6) shader.setFloatUniform(SPEC[g], band(g * 4), band(g * 4 + 1), band(g * 4 + 2), band(g * 4 + 3))
 
-        shader.setFloatUniform("uColor0", currentColors[0][0], currentColors[0][1], currentColors[0][2], 1f)
-        shader.setFloatUniform("uColor1", currentColors[1][0], currentColors[1][1], currentColors[1][2], 1f)
-        shader.setFloatUniform("uColor2", currentColors[2][0], currentColors[2][1], currentColors[2][2], 1f)
-        shader.setFloatUniform("uColor3", currentColors[3][0], currentColors[3][1], currentColors[3][2], 1f)
+        findParts(across, tall)
+        val shrink = if (whole) 1f else EdgeLightShaders.shrink(style, reach(across, tall))
+        val saved = canvas.save()
+        canvas.translate(0f, height - h) // cut down, the layer shows the bottom end of the picture
+        if (shrink > 1.05f && canvas.isHardwareAccelerated) {
+            layer.record(across, tall, shrink, parts, paint)
+            layer.draw(canvas, shrink, parts)
+        } else parts.forEach { canvas.drawRect(it, paint) }
+        canvas.restoreToCount(saved)
+    }
 
-        shader.setFloatUniform("uSpec0", smoothedBands[0], smoothedBands[1], smoothedBands[2], smoothedBands[3])
-        shader.setFloatUniform("uSpec1", smoothedBands[4], smoothedBands[5], smoothedBands[6], smoothedBands[7])
-        shader.setFloatUniform("uSpec2", smoothedBands[8], smoothedBands[9], smoothedBands[10], smoothedBands[11])
-        shader.setFloatUniform("uSpec3", smoothedBands[12], smoothedBands[13], smoothedBands[14], smoothedBands[15])
-        shader.setFloatUniform("uSpec4", smoothedBands[16], smoothedBands[17], smoothedBands[18], smoothedBands[19])
-        shader.setFloatUniform("uSpec5", smoothedBands[20], smoothedBands[21], smoothedBands[22], smoothedBands[23])
+    /** Moves everything on by the time since the last frame. */
+    private fun step() {
+        val now = SystemClock.elapsedRealtime()
+        val dt = if (drawnAt == 0L) 0f else (now - drawnAt).coerceIn(0L, 100L) / 1000f
+        drawnAt = now
+        if (state.style != style) {
+            style = state.style
+            shader = RuntimeShader(EdgeLightShaders.source(style))
+            paint.shader = shader
+            currentIntensity *= 0.15f // the new one fades in
+        }
+        listen(dt, state.shouldGlow())
+    }
 
-        canvas.drawRect(0f, 0f, w, h, paint)
+    /** Eases everything towards what is heard now: quick to rise, slow to sink. */
+    private fun listen(dt: Float, shouldGlow: Boolean) {
+        fun ease(v: Float, to: Float, up: Float, down: Float = up) = v + (to - v) * (1f - exp(-dt / (if (to > v) up else down)))
+
+        for (i in 0 until 4) for (c in 0 until 3) {
+            val t = state.targetColors.getOrNull(i)?.getOrNull(c) ?: 0.7f
+            currentColors[i][c] = ease(currentColors[i][c], t, 0.28f)
+        }
+        currentIntensity = ease(currentIntensity, if (shouldGlow) state.intensity else 0f, 0.16f)
+
+        val hears = state.audioReactive && state.isPlaying
+        val pulse = if (hears) state.beatPulse else 0f
+        beat = ease(beat, pulse, 0.020f, 0.15f)
+        kick = ease(kick, pulse, 0.008f, 0.055f)
+        bass = ease(bass, if (hears) state.swell else 0.08f, 0.012f, 0.060f)
+        swell = ease(swell, if (hears) state.swell else 0.10f, 0.070f, 0.30f)
+        mid = ease(mid, if (hears) state.midEnergy else 0.10f, 0.080f, 0.25f)
+        treble = ease(treble, if (hears) state.trebleEnergy else 0.15f, 0.050f, 0.22f)
+        tempo = ease(tempo, if (hears) (0.72f + 0.28f * state.tempo / 120f) * (0.85f + 0.45f * state.audioEnergy) else 0.6f, 0.8f)
+        flow = (flow + dt * (state.speed / 0.65f) * tempo * if (state.direction < 0f) -1f else 1f) % 8192f
+
+        val live = state.spectrumBands
+        for (i in 0 until 24) {
+            // High notes are always weaker, so they get a little help; at rest a slow swell keeps the waves alive
+            val to = if (hears) ((live.getOrNull(i) ?: 0f) * (0.86f + i * 0.030f)).coerceAtMost(1f) else 0.10f + 0.06f * sin(flow * 0.7f + i * 0.55f)
+            bands[i] = ease(bands[i], to, 0.055f, 0.24f)
+        }
+
+        // A beat stands out from the ones before it; without music, a quiet one now and then
+        sinceRing += dt
+        val strong = pulse > 0.30f && pulse > usualBeat + 0.16f && sinceRing > 0.30f
+        usualBeat = ease(usualBeat, pulse, 0.45f)
+        if (strong || (!hears && sinceRing > 3.4f) || (hears && sinceRing > 2.6f)) {
+            sinceRing = 0f
+            rings[nextRing] = 0f
+            ringPower[nextRing] = if (strong) 0.55f + 0.45f * pulse else 0.38f
+            nextRing = (nextRing + 1) % 3
+        }
+        val pace = 0.62f + 0.38f * (state.speed / 0.65f)
+        for (i in 0 until 3) rings[i] = (rings[i] + dt * pace / 1.25f).coerceAtMost(1f)
+    }
+
+    private companion object {
+        val COLOR = Array(4) { "uColor$it" }
+        val SPEC = Array(6) { "uSpec$it" }
     }
 }
 

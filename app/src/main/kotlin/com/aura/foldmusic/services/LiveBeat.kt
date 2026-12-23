@@ -24,6 +24,10 @@ object LiveBeat {
         private set
     var tempo by mutableFloatStateOf(120f)
         private set
+    /** For the edge lights only, so nothing on screen has to follow them. */
+    @Volatile var swell = 0f
+    @Volatile var mid = 0f
+    @Volatile var treble = 0f
     /** True while the phone really hears the music, rather than Aura keeping time by itself. */
     var isHeard by mutableStateOf(false)
         private set
@@ -47,6 +51,7 @@ object LiveBeat {
     fun fade(): Boolean {
         if (energy <= 0.01f && bass <= 0.01f && pulse <= 0.01f) return false
         fun down(v: Float) = if (v < 0.02f) 0f else v * 0.72f
+        swell = down(swell); mid = down(mid); treble = down(treble)
         set(bands.map { maxOf(0.05f, it * 0.72f) }, down(energy), down(bass), down(pulse), down(snare))
         return true
     }

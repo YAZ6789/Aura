@@ -196,16 +196,19 @@ object LyricsService {
     suspend fun fetchArtistProfile(artist: String): ArtistProfile? = withContext(Dispatchers.IO) {
         val cleanArtist = normalizeArtist(artist)
         if (cleanArtist.isBlank()) return@withContext null
-        val url = "https://itunes.apple.com/search?term=${encode(cleanArtist)}&entity=song&limit=8"
+        val url = "https://itunes.apple.com/search?term=${encode(cleanArtist)}&entity=song&limit=40"
         val body = httpGet(url, 5000) ?: return@withContext null
 
         runCatching {
             val decoded = json.decodeFromString<ITunesSearchResponse>(body)
-            val first = decoded.results.firstOrNull() ?: return@runCatching null
+            // A search for a name also finds songs about it, and other artists who share a word of it
+            val all = decoded.results
+            val own = all.filter { it.artistName.orEmpty().contains(cleanArtist, true) }.ifEmpty { all }
+            val first = own.firstOrNull { it.artistName.equals(cleanArtist, true) } ?: own.firstOrNull() ?: return@runCatching null
 
             fun hiRes(raw: String?): String? = raw?.replace("100x100bb", "600x600bb")
 
-            val topSongs = decoded.results.take(6).map { item ->
+            val topSongs = own.distinctBy { normalizeTitle(it.trackName.orEmpty()).lowercase() }.take(6).map { item ->
                 ArtistSongItem(
                     title = item.trackName ?: "Untitled",
                     album = item.collectionName ?: "",
@@ -216,14 +219,14 @@ object LyricsService {
 
             val seenAlbums = mutableSetOf<String>()
             val albums = mutableListOf<ArtistRelease>()
-            for (item in decoded.results) {
+            for (item in own) {
                 val name = item.collectionName.orEmpty()
                 if (name.isNotBlank() && seenAlbums.add(name)) {
                     albums.add(
                         ArtistRelease(
                             title = name,
                             releaseDate = (item.releaseDate ?: "").take(4),
-                            subtitle = "Album",
+                            subtitle = if (name.endsWith(" - Single")) "Single" else "Album",
                             artworkUrl = hiRes(item.artworkUrl100)
                         )
                     )
@@ -239,8 +242,22 @@ object LyricsService {
                 heroArtworkUrl = hiRes(first.artworkUrl100),
                 latestRelease = albums.firstOrNull(),
                 topSongs = topSongs,
-                albums = albums.take(5)
+                albums = albums.take(10)
             )
+        }.getOrNull()
+    }
+
+    /** The address of a song's cover, when a song with this name by this artist is found. */
+    suspend fun fetchCover(title: String, artist: String): String? = withContext(Dispatchers.IO) {
+        val name = normalizeTitle(title)
+        val by = normalizeArtist(artist)
+        val body = httpGet("https://itunes.apple.com/search?term=${encode("$name $by")}&entity=song&limit=5", 6000) ?: return@withContext null
+        runCatching {
+            json.decodeFromString<ITunesSearchResponse>(body).results.firstOrNull { r ->
+                val a = key(r.artistName.orEmpty())
+                val b = key(by)
+                b.isNotEmpty() && a.isNotEmpty() && (b in a || a in b)
+            }?.artworkUrl100?.replace("100x100bb", "300x300bb")
         }.getOrNull()
     }
 

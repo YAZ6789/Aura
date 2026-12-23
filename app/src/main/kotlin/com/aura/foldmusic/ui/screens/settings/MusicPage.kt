@@ -1,5 +1,6 @@
 package com.aura.foldmusic.ui.screens.settings
 
+import com.aura.foldmusic.services.HeardMonth
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -72,6 +73,18 @@ internal fun MusicPage(
 
     Group("Your playlists", "See and play your Spotify playlists, albums and Liked Songs inside Aura. Playing music works without this.") {
         Box(Modifier.findable("playlists")) { Playlists(controller) }
+    }
+
+    Group("Your listening", "Counted by Aura and kept only on this phone.") {
+        val month by controller.stats.month.collectAsState()
+        var asking by remember { mutableStateOf(false) }
+        Column(Modifier.findable("listening")) {
+            if (state.isCurrentlyUnfolded) ActionRow("See this month", if (month.isEmpty) "Just started" else "${HeardMonth.words(month.seconds)} in ${month.short}", AuraIcons.Record) { controller.closeSettings(); controller.showStats(true) }
+            else Note(if (month.isEmpty) "Just started. Look under Extras, Listening on the iPod." else "${HeardMonth.words(month.seconds)} in ${month.short}. See it on the iPod under Extras, Listening.", Modifier.padding(horizontal = Edge, vertical = 8.dp))
+            Line()
+            if (asking) Confirm("Forget everything Aura counted, all months?", "Forget it", { asking = false }) { controller.stats.forget(); asking = false }
+            else ActionRow("Start counting from zero", ending = null) { asking = true }
+        }
     }
 
     Group("On this phone") {

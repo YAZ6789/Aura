@@ -1,5 +1,11 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import com.aura.foldmusic.ui.components.paced
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.runtime.collectAsState
+import com.aura.foldmusic.services.HeardMonth
+import com.aura.foldmusic.services.InkLine
+import com.aura.foldmusic.services.Mixtape
 import com.aura.foldmusic.services.LiveBeat
 import android.graphics.Typeface
 import androidx.compose.animation.core.Animatable
@@ -42,7 +48,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -123,6 +128,8 @@ fun CassetteTapeDeck(state: AuraUiState, controller: AuraController, onTable: Bo
     val on = state.glowSettings.hapticControls
     val haptics = controller.haptics
     val design = CassetteDesign.byId(state.glowSettings.cassetteDesignId)
+    val tapes by controller.mixtapes.all.collectAsState()
+    val tape = state.glowSettings.tapeId.takeIf { it.isNotEmpty() }?.let { id -> tapes.firstOrNull { it.id == id } }
     val scope = rememberCoroutineScope()
     val motion = remember { TapeMotion() }
     val now by rememberUpdatedState(state)
@@ -143,14 +150,10 @@ fun CassetteTapeDeck(state: AuraUiState, controller: AuraController, onTable: Bo
     LaunchedEffect(Unit) {
         // Runs only while something turns; when the tape has stopped and the needles rest, no frames are drawn
         snapshotFlow { moving }.collectLatest { wanted ->
-            var last = 0L
             var held = 0f
             var ratio = 0f
             var winding = 0
-            var busy = true
-            while (wanted || busy) withFrameNanos { t ->
-                val dt = if (last == 0L) 0f else ((t - last) / 1e9f).coerceAtMost(0.05f)
-                last = t
+            paced { dt ->
                 val s = now
                 val target = if (wind != 0) wind * 13f else if (s.isPlaying && s.hasActiveTrack && !reelHeld) 1f else 0f
                 motion.velocity += (target - motion.velocity) * (dt * if (wind != 0) 6f else 7f).coerceAtMost(1f)
@@ -183,7 +186,7 @@ fun CassetteTapeDeck(state: AuraUiState, controller: AuraController, onTable: Bo
                 }
                 follow(motion.levelLeft, LiveBeat.energy * 0.55f + LiveBeat.bass * 0.35f + low * 0.25f)
                 follow(motion.levelRight, LiveBeat.energy * 0.65f + LiveBeat.bass * 0.15f + high * 0.40f)
-                busy = abs(motion.velocity) > 0.01f || motion.levelLeft.floatValue > 0.004f || motion.levelRight.floatValue > 0.004f
+                wanted || abs(motion.velocity) > 0.01f || motion.levelLeft.floatValue > 0.004f || motion.levelRight.floatValue > 0.004f
             }
         }
     }
@@ -243,7 +246,7 @@ fun CassetteTapeDeck(state: AuraUiState, controller: AuraController, onTable: Bo
             ) {
                 val back = flip.value > 90f
                 Box(Modifier.fillMaxSize().graphicsLayer { rotationY = if (back) 180f else 0f }) {
-                    Cassette(design, state, cassetteW, progress, motion, back)
+                    Cassette(tape?.let { CassetteDesign.byId(it.shell) } ?: design, state, cassetteW, progress, motion, back, tape)
                 }
             }
             Box(Modifier.fillMaxSize().doorGlass(design))
@@ -574,10 +577,10 @@ private fun Modifier.doorGlass(design: CassetteDesign): Modifier = drawWithCache
 // ---------------------------------------------------------------------------------------------------------------------
 
 @Composable
-private fun Cassette(design: CassetteDesign, state: AuraUiState, width: Dp, progress: Float, motion: TapeMotion, sideB: Boolean) {
+private fun Cassette(design: CassetteDesign, state: AuraUiState, width: Dp, progress: Float, motion: TapeMotion, sideB: Boolean, tape: Mixtape? = null) {
     val clear = design == CassetteDesign.CLEAR
     val art = remember(state.currentArtwork) { state.currentArtwork?.takeIf { !it.isRecycled }?.asImageBitmap() }
-    val colors = remember(state.albumPalette) {
+    val colors = if (tape != null) design.bands else remember(state.albumPalette) {
         val p = state.albumPalette.ifEmpty { RGBColor.defaultPalette }
         // Printed ink on paper: never paler than the paper, never pure black
         List(3) { i -> ColorLab.toLch(p[i % p.size]).let { ColorLab.fromLch(it.l.coerceIn(0.42, 0.76), it.c, it.h).composeColor } }
@@ -592,13 +595,79 @@ private fun Cassette(design: CassetteDesign, state: AuraUiState, width: Dp, prog
         Box(Modifier.fillMaxSize().cassetteShell(design))
         if (clear) {
             Box(Modifier.fillMaxSize().tapeWell(true, leftR, rightR, leftTurn, rightTurn))
-            Box(Modifier.fillMaxSize().paperLabel(colors, clear))
+            Box(Modifier.fillMaxSize().paperLabel(colors, clear, tape != null))
         } else {
             Box(Modifier.fillMaxSize().paperLabel(colors, clear))
             Box(Modifier.fillMaxSize().tapeWell(false, leftR, rightR, leftTurn, rightTurn))
         }
-        LabelWriting(state, width, colors, art, sideB, clear)
+        if (tape != null && !sideB && tape.ink.isNotEmpty()) Box(Modifier.fillMaxSize().ink(tape.ink))
+        LabelWriting(state, width, colors, art, sideB, clear, tape)
     }
+}
+
+/** Where a pen can write on the label, in cassette widths. */
+internal val TapePaper = Rect(0.155f, 0.034f, 0.932f, 0.240f)
+
+/** The printed bands of a cassette you filled yourself. */
+private val CassetteDesign.bands get() = listOf(accent.lighter(0.24f), accent, accent.darker(0.20f))
+
+/** What was written by hand, drawn as one smooth stroke per line. */
+private fun Modifier.ink(lines: List<InkLine>): Modifier = drawWithCache {
+    val w = size.width
+    val pen = Stroke(w * 0.0095f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val strokes = lines.filter { it.points.size >= 2 }.map { l ->
+        val p = l.points
+        Color(l.color) to Path().apply {
+            moveTo(p[0] * w, p[1] * w)
+            if (p.size == 2) lineTo(p[0] * w + 0.1f, p[1] * w)
+            for (i in 2 until p.size - 1 step 2) quadraticTo(p[i - 2] * w, p[i - 1] * w, (p[i - 2] + p[i]) / 2 * w, (p[i - 1] + p[i + 1]) / 2 * w)
+            if (p.size > 2) lineTo(p[p.size - 2] * w, p[p.size - 1] * w)
+        }
+    }
+    onDrawBehind { strokes.forEach { (c, path) -> drawPath(path, c, style = pen) } }
+}
+
+/** A mixtape lying on its own, wound back to the start. [writing] is the line under the pen right now. */
+@Composable
+internal fun MixtapeFace(tape: Mixtape, width: Dp, modifier: Modifier = Modifier, writing: InkLine? = null, hint: Boolean = false) {
+    val design = CassetteDesign.byId(tape.shell)
+    val clear = design == CassetteDesign.CLEAR
+    val colors = design.bands
+    val density = LocalDensity.current
+    fun at(f: Float) = with(density) { (width * f).toSp() }
+    Box(modifier.size(width, width * TapeGeometry.HEIGHT)) {
+        Box(Modifier.fillMaxSize().cassetteShell(design))
+        val well = Modifier.fillMaxSize().tapeWell(clear, TapeGeometry.FULL, TapeGeometry.EMPTY, { 12f }, { -20f })
+        if (clear) Box(well)
+        Box(Modifier.fillMaxSize().paperLabel(colors, clear, true))
+        if (!clear) Box(well)
+        if (tape.ink.isNotEmpty()) Box(Modifier.fillMaxSize().ink(tape.ink))
+        if (writing != null) Box(Modifier.fillMaxSize().ink(listOf(writing)))
+        SideLetter("A", width, colors[1])
+        if (tape.ink.isEmpty() && writing == null) Box(Modifier.offset(width * 0.170f, width * 0.043f).size(width * 0.755f, width * 0.080f), contentAlignment = Alignment.BottomStart) {
+            Text(
+                if (hint) "Write here with your finger" else tape.name, color = Color(0xFF1F2B4D).copy(alpha = if (hint) 0.45f else 1f), fontFamily = Pen, fontWeight = FontWeight.Bold,
+                fontSize = at(0.052f), lineHeight = at(0.078f), maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (!clear) Row(
+            Modifier.offset(width * 0.080f, width * 0.428f).size(width * 0.84f, width * 0.076f), Arrangement.SpaceBetween, Alignment.CenterVertically
+        ) {
+            val print = TextStyle(color = Color(0xFF5B5348), fontSize = at(0.031f), lineHeight = at(0.036f), fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+            Text(if (tape.ink.isEmpty()) "Side A" else tape.name, Modifier.weight(1f), style = print, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (tape.songs.isNotEmpty()) Text(HeardMonth.words(tape.seconds), style = print)
+        }
+    }
+}
+
+/** Side letter in a printed box. */
+@Composable
+private fun SideLetter(letter: String, width: Dp, color: Color) = Box(
+    Modifier.offset(width * 0.080f, width * 0.060f).size(width * 0.066f).clip(RoundedCornerShape(width * 0.010f)).background(color), contentAlignment = Alignment.Center
+) {
+    val density = LocalDensity.current
+    fun at(f: Float) = with(density) { (width * f).toSp() }
+    Text(letter, color = Color.White, fontSize = at(0.050f), lineHeight = at(0.052f), fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
 }
 
 private fun Modifier.cassetteShell(design: CassetteDesign): Modifier = drawWithCache {
@@ -653,11 +722,11 @@ private fun DrawScope.screw(c: Offset, r: Float, turn: Float, shell: Color) {
     }
 }
 
-private fun Modifier.paperLabel(colors: List<Color>, clear: Boolean): Modifier = drawWithCache {
+private fun Modifier.paperLabel(colors: List<Color>, clear: Boolean, roomy: Boolean = false): Modifier = drawWithCache {
     val w = size.width
     val left = w * 0.062f
     val top = w * 0.030f
-    val bottom = if (clear) w * 0.200f else w * 0.505f
+    val bottom = if (clear) w * (if (roomy) 0.252f else 0.200f) else w * 0.505f
     val r = CornerRadius(w * 0.014f)
     val area = Size(w - left * 2, bottom - top)
     val clip = Path().apply { addRoundRect(RoundRect(Rect(Offset(left, top), area), r)) }
@@ -778,7 +847,7 @@ private fun DrawScope.hub(c: Offset, w: Float, turn: Float) {
 }
 
 @Composable
-private fun LabelWriting(state: AuraUiState, width: Dp, colors: List<Color>, art: ImageBitmap?, sideB: Boolean, clear: Boolean) {
+private fun LabelWriting(state: AuraUiState, width: Dp, colors: List<Color>, art: ImageBitmap?, sideB: Boolean, clear: Boolean, tape: Mixtape? = null) {
     val density = LocalDensity.current
     fun at(f: Float) = with(density) { (width * f).toSp() }
     val ink = Color(0xFF1F2B4D)
@@ -793,23 +862,22 @@ private fun LabelWriting(state: AuraUiState, width: Dp, colors: List<Color>, art
         Text(text, color = color, fontFamily = Pen, fontWeight = FontWeight.Bold, fontSize = at(fit), lineHeight = at(size * 1.5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 
-    // Side letter in a printed box
-    Box(
-        Modifier.offset(width * 0.080f, width * 0.060f).size(width * 0.066f).clip(RoundedCornerShape(width * 0.010f)).background(colors[0]),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(if (sideB) "B" else "A", color = Color.White, fontSize = at(0.050f), lineHeight = at(0.052f), fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
-    }
+    SideLetter(if (sideB) "B" else "A", width, colors[if (tape != null) 1 else 0])
 
     val track = state.currentTrack
-    val showArt = art != null && !sideB
+    val showArt = art != null && !sideB && tape == null
+    // On a mixtape side B lists what comes after this song
+    val after = tape?.songs?.let { all -> val at = all.indexOfFirst { it.title.equals(track?.title, true) }; all.drop(at + 1).take(2).map { it.title to it.artist } }
     val end = if (showArt) 0.765f else 0.930f
     if (sideB) {
-        val next = state.upcomingTracks.take(2)
+        val next = after ?: state.upcomingTracks.take(2).map { it.title to it.artist }
         if (next.isEmpty()) {
-            line("Nothing queued yet", 0.043f, 0.046f, end)
-            line("Your next songs show up here", 0.109f, 0.038f, end)
-        } else next.forEachIndexed { i, t -> line("${i + 1}. ${t.title} - ${t.artist}", 0.044f + i * 0.065f, 0.042f, end) }
+            line(if (tape != null) "That was the last song" else "Nothing queued yet", 0.043f, 0.046f, end)
+            line(if (tape != null) tape.name else "Your next songs show up here", 0.109f, 0.038f, end)
+        } else next.forEachIndexed { i, (title, artist) -> line("${i + 1}. $title - $artist", 0.044f + i * 0.065f, 0.042f, end) }
+    } else if (tape != null) {
+        if (tape.ink.isEmpty()) line(tape.name, 0.043f, 0.052f, end)
+        Box(Modifier.offset(width * 0.40f, width * 0.25f).size(width * 0.20f).artSpot(CoverDeckStyle.CASSETTE.name)) // where the cover lands when the phone closes
     } else {
         line(track?.title ?: "Blank tape", 0.043f, 0.052f, end)
         line(track?.artist ?: "Play a song to fill it", 0.109f, 0.040f, end)
@@ -827,7 +895,7 @@ private fun LabelWriting(state: AuraUiState, width: Dp, colors: List<Color>, art
         val album = track?.album.orEmpty()
         val style = TextStyle(fontFeatureSettings = "tnum")
         Text(
-            if (sideB) (if (state.upcomingTracks.isEmpty()) "Side B" else state.upcomingTitle) else album.ifBlank { "Side A" }, color = print, fontSize = at(0.031f), lineHeight = at(0.036f), fontWeight = FontWeight.SemiBold,
+            if (sideB) (if (tape != null) tape.name else if (state.upcomingTracks.isEmpty()) "Side B" else state.upcomingTitle) else if (tape != null && track != null) "${track.title} - ${track.artist}" else album.ifBlank { "Side A" }, color = print, fontSize = at(0.031f), lineHeight = at(0.036f), fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
         )
         if (track != null) Text(formatPlaybackTime(state.duration), color = print, fontSize = at(0.031f), lineHeight = at(0.036f), fontWeight = FontWeight.SemiBold, style = style)

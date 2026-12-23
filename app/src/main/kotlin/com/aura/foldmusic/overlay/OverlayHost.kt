@@ -4,8 +4,13 @@ import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.PixelFormat
+import android.graphics.Point
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.Display
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -36,16 +41,46 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
 
     init {
         context.registerComponentCallbacks(object : ComponentCallbacks {
-            // Opening or closing the phone, also while another app is in front
-            override fun onConfigurationChanged(newConfig: Configuration) {
-                controller.updateFoldUnfoldedState(newConfig.screenWidthDp >= 580)
-                edgeLightView?.let { v -> runCatching { windowManager.updateViewLayout(v, buildFullScreenEdgeOverlayParams()) } }
-                sync()
-            }
+            override fun onConfigurationChanged(newConfig: Configuration) = screenChanged()
 
             @Deprecated("Deprecated in Java")
             override fun onLowMemory() = Unit
         })
+        displays.registerDisplayListener(object : DisplayManager.DisplayListener {
+            override fun onDisplayChanged(id: Int) { if (id == Display.DEFAULT_DISPLAY && screen() != knownScreen) screenChanged() }
+            override fun onDisplayAdded(id: Int) = Unit
+            override fun onDisplayRemoved(id: Int) = Unit
+        }, Handler(Looper.getMainLooper()))
+    }
+
+    private val displays get() = context.getSystemService(DisplayManager::class.java)
+    private var knownScreen = Point()
+
+    /**
+     * The screen that is lit right now. Asked of the display itself: the sizes an app is told in its configuration can
+     * still be those of the other screen just after the phone was opened, and then the lights stayed dark.
+     */
+    private fun screen(): Point = Point().also {
+        @Suppress("DEPRECATION") displays.getDisplay(Display.DEFAULT_DISPLAY)?.getRealSize(it)
+    }
+
+    /** The inner screen is nearly square, the cover never is. */
+    fun isOpen(): Boolean = screen().let { it.x > 0 && maxOf(it.x, it.y) / minOf(it.x, it.y).toFloat() < 1.45f }
+
+    /** Opening, closing or turning the phone, also while another app is in front. */
+    private fun screenChanged() {
+        knownScreen = screen()
+        controller.screenChanged(isOpen())
+        fit()
+        sync()
+    }
+
+    /** Gives the light as much room as it needs: all of the screen, or only the strip along the bottom once it rests there. */
+    private fun fit() {
+        val v = edgeLightView ?: return
+        val now = v.layoutParams as? WindowManager.LayoutParams ?: return
+        val next = edgeParams(v)
+        if (now.width != next.width || now.height != next.height || now.y != next.y) runCatching { windowManager.updateViewLayout(v, next) }
     }
 
     /** Puts a layer on the screen, or gives null when the phone won't have it; then it is left alone for a while. */
@@ -65,16 +100,18 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
         val state = controller.uiState.value
         val gs = state.glowSettings
 
-        // Check live configuration width so edge lights NEVER show on the closed cover screen,
-        // and completely detach overlay whenever music isn't playing (so it never appears over movies!)
-        val isUnfoldedNow = context.resources.configuration.screenWidthDp >= 580
+        // Never on the closed cover screen, and gone altogether while no music plays, so it never appears over movies
+        val isUnfoldedNow = state.isCurrentlyUnfolded
         val hasActiveMusic = !gs.onlyGlowWhilePlaying || state.isPlaying
         val showEdge = gs.isEnabled && gs.showAcrossAllApps && hasActiveMusic && !state.isAppMinimized && isUnfoldedNow
 
         if (showEdge) {
             if (edgeLightView == null) {
-                edgeLightView = add(buildFullScreenEdgeOverlayParams()) { EdgeLightOverlayView(context, controller.edgeLightState, overApps = true) }
+                edgeLightView = add(edgeParams(null)) {
+                    EdgeLightOverlayView(context, controller.edgeLightState, overApps = true).apply { onRoom = ::fit; screenHeight = screen().y }
+                }
             } else {
+                fit()
                 edgeLightView?.wakeUpIfNeeded()
             }
         } else {
@@ -118,8 +155,8 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
             floatingLyricsBarView = null
         }
 
-        // Aura draws the lights itself where this layer can't
-        controller.setOverlayServiceRunning(gs.showAcrossAllApps && (!showEdge || edgeLightView != null))
+        // Whenever this layer isn't really there, Aura draws the lights itself
+        controller.setOverlayServiceRunning(edgeLightView != null)
     }
 
     /**
@@ -127,11 +164,13 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
      * + LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS ensures the edge light draws 100% flush to ALL 4 physical
      * edges behind both the status bar and the gesture navigation bar!
      */
-    private fun buildFullScreenEdgeOverlayParams(): WindowManager.LayoutParams {
-        val bounds = windowManager.maximumWindowMetrics.bounds
+    private fun edgeParams(v: EdgeLightOverlayView?): WindowManager.LayoutParams {
+        val size = screen()
+        v?.screenHeight = size.y
+        val tall = v?.strip(size.x, size.y) ?: size.y
         return WindowManager.LayoutParams(
-            bounds.width(),
-            bounds.height(),
+            size.x,
+            tall,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -141,7 +180,7 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 0
-            y = 0
+            y = size.y - tall
             fitInsetsTypes = 0
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }

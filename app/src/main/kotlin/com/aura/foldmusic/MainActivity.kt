@@ -1,5 +1,7 @@
 package com.aura.foldmusic
 
+import com.aura.foldmusic.ui.screens.TapeDesk
+import com.aura.foldmusic.ui.screens.StatsView
 import com.aura.foldmusic.ui.screens.upperHalf
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.services.AuraController
@@ -70,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.aura.foldmusic.models.OpeningAnimation
 import com.aura.foldmusic.rendering.InAppEdgeLightOverlay
 import com.aura.foldmusic.ui.components.ArtSpots
@@ -165,21 +168,29 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val screenOn = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
         leftAtMs = if (screenOn) SystemClock.elapsedRealtime() else 0L
         opening = null
+        controller.setNightClock(false) // put away for the day, not found again in the evening
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        controller.setFocused(hasFocus)
     }
 
     override fun onResume() {
         super.onResume()
         controller.setInFront(true)
         controller.refreshPermissions()
-        sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { accel ->
-            sensorManager?.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI)
-        }
     }
 
     override fun onPause() {
         controller.setInFront(false)
-        sensorManager?.unregisterListener(this)
         super.onPause()
+    }
+
+    /** The motion sensor only runs for those who shake for new colors. */
+    fun watchShaking(on: Boolean) {
+        sensorManager?.unregisterListener(this)
+        if (on) sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
@@ -227,14 +238,20 @@ private fun AuraFoldRoot(activity: MainActivity) {
     val isUnfolded = foldInfo.posture != FoldPosture.COVER_FOLDED
 
     // Sync Fold posture immediately -> Unfolded gets Full-Screen Stage + Edge Lights; Closed gets Cover Hardware Decks with ZERO edge lighting!
-    LaunchedEffect(isUnfolded) {
+    // Said again each time Aura comes back, in case the phone was opened or closed meanwhile.
+    LifecycleResumeEffect(isUnfolded) {
         controller.updateFoldUnfoldedState(isUnfolded)
+        onPauseOrDispose { }
+    }
+    LifecycleResumeEffect(state.glowSettings.shakeToShuffleColors) {
+        activity.watchShaking(state.glowSettings.shakeToShuffleColors)
+        onPauseOrDispose { activity.watchShaking(false) }
     }
 
     // Opening the phone starts at your covers; closing it plays what you picked
     var handledFold by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(isUnfolded) {
-        if (isUnfolded) controller.openShelf() else { controller.playPicked(closing = true); controller.closeShelf() }
+        if (isUnfolded) controller.openShelf() else { controller.playPicked(closing = true); controller.closeShelf(); controller.showStats(false); controller.editTape(null) }
         handledFold = isUnfolded
     }
     LaunchedEffect(foldInfo.posture) { controller.setHalfFolded(foldInfo.isFlex, laptop = foldInfo.posture == FoldPosture.FLEX_TABLETOP) }
@@ -350,12 +367,20 @@ private fun AuraFoldRoot(activity: MainActivity) {
             open = isUnfolded,
             target = if (isUnfolded) (if (shelf) ArtSpots.SHELF else ArtSpots.STAGE) else state.glowSettings.coverDeckStyle.name,
             art = remember(state.currentArtwork) { state.currentArtwork?.takeIf { !it.isRecycled }?.asImageBitmap() },
-            enabled = !state.showLibrary && !state.showSettingsSheet && !foldInfo.isFlex,
+            enabled = !state.showLibrary && !state.showSettingsSheet && !state.showStats && state.tapeOnDesk == null && !foldInfo.isFlex,
             onLand = { controller.haptics.deckSwitchThump(state.glowSettings.hapticControls) }
         )
 
         // Spotify library, laid out like the original iTunes
         SpillReveal(state.showLibrary) { LibraryView(state, controller, isUnfolded, onClose = controller::closeLibrary) }
+
+        // The month's record, and the desk where tapes are made
+        val rise = fadeIn(tween(260)) + scaleIn(spring(0.88f, 300f), initialScale = 0.94f)
+        val sink = fadeOut(tween(200)) + scaleOut(tween(240), targetScale = 0.96f)
+        AnimatedVisibility(state.showStats && isUnfolded, enter = rise, exit = sink) { StatsView(state, controller) }
+        var lastTape by remember { mutableStateOf(state.tapeOnDesk) }
+        LaunchedEffect(state.tapeOnDesk) { state.tapeOnDesk?.let { lastTape = it } }
+        AnimatedVisibility(state.tapeOnDesk != null && isUnfolded, enter = rise, exit = sink) { (state.tapeOnDesk ?: lastTape)?.let { TapeDesk(it, state, controller) } }
 
         // Settings: the whole cover screen, or a panel over the dimmed big screen
         AnimatedVisibility(visible = state.showSettingsSheet && isUnfolded, enter = fadeIn(tween(260)), exit = fadeOut(tween(220))) {

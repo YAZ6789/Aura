@@ -61,7 +61,7 @@ internal fun CoverPage(state: AuraUiState, controller: AuraController) {
     // Search can land on a design whose deck isn't showing yet
     LaunchedEffect(kit.found) {
         val wanted = when (kit.found) {
-            "ipodModel", "ipodFinish", "backlight" -> CoverDeckStyle.IPOD
+            "ipodModel", "ipodFinish", "ipodScreen", "ipodDark", "backlight" -> CoverDeckStyle.IPOD
             "turntable", "record", "recordButtons" -> CoverDeckStyle.VINYL
             "tape" -> CoverDeckStyle.CASSETTE
             else -> null
@@ -76,7 +76,7 @@ internal fun CoverPage(state: AuraUiState, controller: AuraController) {
             label = "deck"
         ) { d ->
             when (d) {
-                CoverDeckStyle.IPOD -> IpodDrawing(skin, state.currentArtwork, palette, Modifier.fillMaxSize())
+                CoverDeckStyle.IPOD -> IpodDrawing(skin, gs.ipodOneColor, gs.ipodDarkScreen, state.currentArtwork, palette, Modifier.fillMaxSize())
                 CoverDeckStyle.VINYL -> TurntableDrawing(TurntableDesign.byId(gs.turntableDesignId), RecordStyle.byId(gs.recordStyleId), state.currentArtwork, palette, state.isPlaying, Modifier.fillMaxSize().padding(vertical = 8.dp))
                 CoverDeckStyle.CASSETTE -> TapeDrawing(tape, state.currentArtwork, palette, state.isPlaying, Modifier.fillMaxSize().padding(vertical = 8.dp))
             }
@@ -102,6 +102,14 @@ internal fun CoverPage(state: AuraUiState, controller: AuraController) {
             Group("Color") {
                 Box(Modifier.findable("ipodFinish")) {
                     SwatchGrid(skin.era.skins, skin, { it.title }, { listOf(it.body, it.wheel) }) { s -> controller.updateGlowSettings { it.copy(ipodSkinId = s.id) } }
+                }
+            }
+            Group("Screen", if (skin.era.colorScreen) null else "This iPod really had a black-and-white one.") {
+                Box(Modifier.findable("ipodDark")) {
+                    Segments(listOf(false to "White", true to "Black"), gs.ipodDarkScreen) { v -> controller.updateGlowSettings { it.copy(ipodDarkScreen = v) } }
+                }
+                if (!skin.era.colorScreen) Box(Modifier.padding(top = 10.dp).findable("ipodScreen")) {
+                    Segments(listOf(false to "Color", true to "Black and white"), gs.ipodOneColor) { v -> controller.updateGlowSettings { it.copy(ipodOneColor = v) } }
                 }
             }
             Group("Screen light", "How long the iPod's screen stays lit after you touch it.") {

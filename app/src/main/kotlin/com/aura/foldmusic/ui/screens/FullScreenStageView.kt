@@ -1,5 +1,9 @@
 package com.aura.foldmusic.ui.screens
 
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -48,11 +52,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.FormatQuote
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -155,9 +156,14 @@ fun FullScreenStageView(
     val shiftX = if (state.glowSettings.oledBurnInShift) (sin(clockTickMs / 60_000.0) * 2.5).dp else 0.dp
     val shiftY = if (state.glowSettings.oledBurnInShift) (sin(clockTickMs / 90_000.0) * 2.0).dp else 0.dp
 
+    // Once the night clock covers everything, there is nothing left to draw underneath it all night
+    var clockIsIn by remember { mutableStateOf(false) }
+    LaunchedEffect(state.nightClock) { clockIsIn = false; if (state.nightClock) { delay(1200); clockIsIn = true } }
+    val night = clockIsIn && state.nightClock && foldInfo.posture == FoldPosture.FLEX_TABLETOP
+
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         // Layer 1: Dynamic Stage Backdrop
-        StageBackdropLayer(state = state, accent = accent)
+        if (!night) StageBackdropLayer(state = state, accent = accent)
 
         // Layer 2: Unfolded Split / Cinema OR Flex Tabletop Stage
         val layout = when {
@@ -176,7 +182,8 @@ fun FullScreenStageView(
             label = "stage_layout",
             modifier = Modifier.fillMaxSize()
         ) { shown ->
-        if (shown == StageLayout.TABLETOP) {
+        if (night) Unit
+        else if (shown == StageLayout.TABLETOP) {
             FlexTabletopStage(
                 state = state,
                 controller = controller,
@@ -276,6 +283,9 @@ fun FullScreenStageView(
         }
         }
 
+        // A little shade, so the buttons are still there on a white cover
+        Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(110.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.34f), Color.Transparent))))
+
         // Layer 3: Ultra-Clean Top Bar — ONE Single Settings Gear Button (top-left) + Stage Clock (top-right)
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -355,7 +365,11 @@ fun FullScreenStageView(
         }
 
         // Layer 4: Bottom-Right Panel Switcher Dock (Click active Lyrics/Queue/Artist again -> Centered Cinema!)
-        if (foldInfo.posture != FoldPosture.FLEX_TABLETOP) {
+        if (foldInfo.posture != FoldPosture.FLEX_TABLETOP) Row(
+            Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 24.dp, bottom = 22.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showingRightPanel && state.stageRightPanel == StageRightPanel.LYRICS && state.areLyricsTimed && state.currentLyrics.isNotEmpty()) LyricTiming(state, controller)
             BottomRightPanelDock(
                 showingRightPanel = showingRightPanel,
                 activePanel = state.stageRightPanel,
@@ -370,12 +384,20 @@ fun FullScreenStageView(
                         controller.setStageRightPanel(panel)
                         isRightPanelVisible = true
                     }
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 24.dp, bottom = 22.dp)
+                }
             )
+        }
+
+        // Layer 5: the night clock, over all of it
+        AnimatedVisibility(
+            state.nightClock && foldInfo.posture == FoldPosture.FLEX_TABLETOP, enter = fadeIn(tween(900)), exit = fadeOut(tween(500)), modifier = Modifier.fillMaxSize()
+        ) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val density = LocalDensity.current
+                val top = with(density) { foldInfo.hingeStartPx.toDp() }
+                val gap = with(density) { (foldInfo.hingeEndPx - foldInfo.hingeStartPx).coerceAtLeast(0).toDp() }
+                NightClock(state, controller, if (top > maxHeight * 0.25f && top < maxHeight * 0.75f) top else maxHeight / 2, gap)
+            }
         }
     }
 }
@@ -389,6 +411,7 @@ private fun Modifier.stagePage() = clip(RoundedCornerShape(28.dp)).background(Co
 private fun StageBackdropLayer(state: AuraUiState, accent: Color) {
     val gs = state.glowSettings
     val eco = gs.ecoModeOnBattery && state.batteryStatus.isOnBattery
+    val covered = state.showLibrary || state.showStats || state.tapeOnDesk != null
 
     Crossfade(gs.backgroundMode, animationSpec = tween(600), label = "backdrop") { mode ->
     when (mode) {
@@ -397,7 +420,9 @@ private fun StageBackdropLayer(state: AuraUiState, accent: Color) {
                 AgslMotionBackdrop(
                     colors = state.activeGlowColors,
                     preset = 4,
-                    ecoMode = eco
+                    ecoMode = eco,
+                    isPlaying = state.isPlaying,
+                    resting = covered
                 )
                 Crossfade(state.currentArtwork, animationSpec = tween(900), label = "backdrop_art") { bmp ->
                 if (bmp != null && !bmp.isRecycled) {
@@ -425,7 +450,11 @@ private fun StageBackdropLayer(state: AuraUiState, accent: Color) {
                 AgslMotionBackdrop(
                     colors = colors,
                     preset = gs.motionWallpaper.presetIndex,
-                    ecoMode = eco
+                    ecoMode = eco,
+                    pieces = gs.wallpaperPieces.amount,
+                    strength = gs.wallpaperStrength.toFloat(),
+                    isPlaying = state.isPlaying,
+                    resting = covered
                 )
                 Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.18f)))
             }
@@ -454,7 +483,8 @@ private fun WallpaperBackdrop(url: String?, state: AuraUiState, accent: Color) {
         } else {
             AgslMotionBackdrop(
                 colors = state.activeGlowColors,
-                preset = 0
+                preset = 0,
+                isPlaying = state.isPlaying
             )
         }
         if (state.glowSettings.wallpaperTintWithGlowColors) {
@@ -625,7 +655,14 @@ private fun FlexTabletopStage(
     turned: Boolean,
     modifier: Modifier = Modifier
 ) {
-    BoxWithConstraints(modifier = modifier) {
+    // Left alone at night, it becomes a night clock by itself
+    var touches by remember { mutableIntStateOf(0) }
+    LaunchedEffect(touches, state.nightClock, state.glowSettings.nightClockAlone, state.showSettingsSheet, state.showLibrary) {
+        if (state.nightClock || !state.glowSettings.nightClockAlone || state.showSettingsSheet || state.showLibrary) return@LaunchedEffect
+        while (true) { delay(180_000); if (isNight()) controller.setNightClock(true) }
+    }
+    val touch = Modifier.pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); touches++ } }
+    BoxWithConstraints(modifier = modifier.then(touch)) {
         val density = LocalDensity.current
         val hingeTop = with(density) { hingeTopPx.toDp() }
         val hingeGap = with(density) { (hingeBottomPx - hingeTopPx).coerceAtLeast(0).toDp() }
@@ -654,6 +691,10 @@ private fun FlexTabletopStage(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 14.dp)) {
+                    GlassCircleButton(
+                        icon = AuraIcons.Moon.vector, contentDescription = "Night clock", size = 44.dp, iconSize = 20.dp,
+                        onClick = { controller.triggerControlHaptic(); controller.setNightClock(true) }
+                    )
                     if (turned) GlassCircleButton(
                         icon = Icons.Rounded.ScreenRotation, contentDescription = "Turn upside down", size = 44.dp, iconSize = 20.dp,
                         onClick = { controller.triggerControlHaptic(); controller.updateGlowSettings { it.copy(flexFlipped = !it.flexFlipped) } }
@@ -714,7 +755,7 @@ private fun RightContentStage(
         when (panel) {
             StageRightPanel.LYRICS -> SyncedLyricsView(state = state, controller = controller, compactMode = false)
             StageRightPanel.QUEUE -> QueueView(state = state, controller = controller, onImportLocalAudio = onImportLocalAudio)
-            StageRightPanel.ARTIST -> ArtistDrawerView(state = state, controller = controller, onImportLocalAudio = onImportLocalAudio)
+            StageRightPanel.ARTIST -> ArtistDrawerView(state = state, controller = controller)
         }
     }
 }
@@ -849,9 +890,9 @@ private fun BottomRightPanelDock(
         StageRightPanel.entries.forEach { panel ->
             val selected = showingRightPanel && activePanel == panel
             val icon = when (panel) {
-                StageRightPanel.LYRICS -> Icons.Rounded.FormatQuote
-                StageRightPanel.QUEUE -> Icons.AutoMirrored.Rounded.QueueMusic
-                StageRightPanel.ARTIST -> Icons.Rounded.Mic
+                StageRightPanel.LYRICS -> AuraIcons.Lyrics
+                StageRightPanel.QUEUE -> AuraIcons.Playlist
+                StageRightPanel.ARTIST -> AuraIcons.Person
             }
             val fill by animateColorAsState(if (selected) Color.White else Color.White.copy(alpha = 0.10f), tween(240), label = "dock_fill")
             val ink by animateColorAsState(if (selected) Color.Black else Color.White.copy(alpha = 0.86f), tween(240), label = "dock_ink")
@@ -864,7 +905,7 @@ private fun BottomRightPanelDock(
                     .heightIn(min = 44.dp)
                     .padding(horizontal = 14.dp)
             ) {
-                Icon(icon, panel.label, tint = ink, modifier = Modifier.size(18.dp))
+                Icon(icon.vector, panel.label, tint = ink, modifier = Modifier.size(20.dp))
                 AnimatedVisibility(
                     selected,
                     enter = expandHorizontally(spring(0.8f, 420f), Alignment.Start) + fadeIn(tween(200, 60)),

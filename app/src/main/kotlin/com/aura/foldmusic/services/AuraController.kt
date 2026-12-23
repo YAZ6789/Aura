@@ -15,7 +15,6 @@ import android.widget.Toast
 import com.aura.foldmusic.models.ArtistProfile
 import com.aura.foldmusic.models.ColorMix
 import com.aura.foldmusic.models.CuratedWallpaper
-import com.aura.foldmusic.models.BeatReactivityMode
 import com.aura.foldmusic.models.GlowColorMode
 import com.aura.foldmusic.models.GlowColorPreset
 import com.aura.foldmusic.models.CoverDeckStyle
@@ -42,14 +41,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 import java.net.URL
 import java.util.UUID
 import kotlin.math.exp
@@ -89,6 +91,12 @@ data class AuraUiState(
     val showLibrary: Boolean = false,
     /** The covers the open phone starts with. */
     val showShelf: Boolean = false,
+    /** The month you listened to, as a record sleeve. */
+    val showStats: Boolean = false,
+    /** The mixtape being made or changed. */
+    val tapeOnDesk: Mixtape? = null,
+    /** The dim clock on the half-folded phone. */
+    val nightClock: Boolean = false,
     val picked: ShelfPick? = null,
     val selectedSettingsCategory: SettingsCategory? = null,
     val stageRightPanel: StageRightPanel = StageRightPanel.LYRICS,
@@ -157,11 +165,15 @@ data class AuraUiState(
 class AuraController(private val context: Context) {
     private companion object {
         const val PICK_ID = "pick:"
+        const val SINGLE = "aura:song"
+        const val MONTH = "aura:month"
+        /** The longest the shown time stands still while music plays. */
+        const val STEP_MS = 200L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + TroubleLog.catcher)
     private val prefs = context.getSharedPreferences("aura_fold_prefs_v1", Context.MODE_PRIVATE)
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; coerceInputValues = true }
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     private val _uiState = MutableStateFlow(AuraUiState(glowSettings = loadSavedSettings()))
@@ -170,9 +182,13 @@ class AuraController(private val context: Context) {
     val calmState: StateFlow<AuraUiState> = _uiState.map { it.copy(currentTime = 0.0) }.stateIn(scope, SharingStarted.Eagerly, _uiState.value)
 
     val edgeLightState = EdgeLightStateBox()
+    private val follower = BeatFollower()
     private val overlays = OverlayHost(context, this)
     val offlineVault = OfflineAuraVault(context)
     val spotify = SpotifyLibrary(context)
+    val covers = CoverFinder(context, spotify, offlineVault)
+    val stats = ListeningStats(File(context.filesDir, "listening"))
+    val mixtapes = Mixtapes(File(context.filesDir, "mixtapes.json"))
     val haptics = AuraHaptics(context).apply { strength = _uiState.value.glowSettings.hapticStrength.scale }
 
     private val artworkCache = LinkedHashMap<String, Bitmap>()
@@ -203,6 +219,9 @@ class AuraController(private val context: Context) {
     private var lastLiveTapMs = 0L
     private var lastUiSpectrumMs = 0L
     private var fallbackBeatPhase = 0f
+
+    /** Aura is on the screen. */
+    private val front = MutableStateFlow(false)
 
     private val localPlayer = LocalAudioPlayer(context) {
         scope.launch {
@@ -261,7 +280,8 @@ class AuraController(private val context: Context) {
             it.copy(
                 volume = readSystemVolume(),
                 batteryStatus = batteryMonitor.status,
-                vaultStats = offlineVault.getStats()
+                vaultStats = offlineVault.getStats(),
+                isCurrentlyUnfolded = overlays.isOpen()
             )
         }
         refreshPermissions()
@@ -269,31 +289,70 @@ class AuraController(private val context: Context) {
         startLoops()
     }
 
+    /** Somebody can see the time or the lyrics move. */
+    private fun isWatched(s: AuraUiState) = !s.isScreenOff && !s.nightClock && (front.value || (s.glowSettings.showFloatingLyricsBar && s.canDrawOverlays && !s.isAppMinimized))
+
+    /** Listening to the sound costs the most of all that goes on in the background, so only while something moves with it. */
+    private fun wantsBeat(s: AuraUiState): Boolean {
+        val gs = s.glowSettings
+        if (gs.hapticBeatFeedback) return true
+        if (s.isScreenOff) return false
+        val lights = edgeLightState.shouldGlow() && edgeLightState.place != EdgeLightStateBox.HIDDEN && gs.audioReactive
+        return if (front.value) (s.isCurrentlyUnfolded && !s.nightClock) || s.showSettingsSheet || gs.coverDeckStyle == CoverDeckStyle.CASSETTE
+        else lights && gs.showAcrossAllApps && s.canDrawOverlays
+    }
+
+    /** Milliseconds until something on screen has to change: the next line or word, or the clock moving on a little. */
+    private fun untilNext(s: AuraUiState): Long {
+        if (!s.areLyricsTimed || s.currentLyrics.isEmpty()) return STEP_MS
+        val shift = s.lyricOffset + s.glowSettings.lyricDelay
+        val t = clockNow() + shift
+        val next = s.currentLyrics.indexOfFirst { it.timestamp - 0.10 > t }
+        val line = s.currentLyrics.getOrNull(if (next < 0) s.currentLyrics.lastIndex else next - 1)
+        val word = line?.words?.firstOrNull { it.startTime - 0.05 > t }?.let { it.startTime - 0.05 } ?: Double.MAX_VALUE
+        val at = min(word, if (next < 0) Double.MAX_VALUE else s.currentLyrics[next].timestamp - 0.10)
+        return if (at == Double.MAX_VALUE) STEP_MS else (((at - t) * 1000).toLong() + 6).coerceIn(16L, STEP_MS)
+    }
+
     private fun startLoops() {
-        // 10Hz playback clock + rhythmic tempo pulse fallback when live Visualizer isn't active
+        // Moves the clock on, counts what is heard, and keeps time for the lights when Aura can't hear the music.
+        // Sleeps altogether while nothing plays, and takes it slowly while nobody is watching.
         scope.launch {
+            var last = SystemClock.elapsedRealtime()
             while (isActive) {
-                delay(100)
+                val before = _uiState.value
+                val pausing = !before.isPlaying || !before.hasActiveTrack
+                delay(
+                    when {
+                        pausing -> 100L
+                        !isWatched(before) && !(wantsBeat(before) && !beatEngine.isRunning) -> 1000L
+                        wantsBeat(before) && SystemClock.elapsedRealtime() - lastLiveTapMs > 450L -> 100L
+                        else -> untilNext(before)
+                    }
+                )
                 val s = _uiState.value
-                if (s.activeSource == MusicSourceKind.LOCAL_FILES) {
-                    if (!isScrubbing && s.isPlaying) {
-                        val pos = localPlayer.currentTimeSeconds()
-                        _uiState.update { it.copy(currentTime = pos) }
-                        if (!beatEngine.isRunning) {
-                            beatEngine.startIfNeeded(localPlayer.audioSessionId)
-                        }
-                        runFallbackPulseIfNeeded()
-                    } else if (!s.isPlaying) {
-                        decaySpectrum()
-                    }
-                } else if (s.isPlaying && s.hasActiveTrack) {
-                    if (!isScrubbing) {
-                        _uiState.update { it.copy(currentTime = clockNow().coerceIn(0.0, it.duration)) }
-                    }
-                    if (!beatEngine.isRunning) {
-                        beatEngine.startIfNeeded(0)
-                    }
-                    runFallbackPulseIfNeeded()
+                val now = SystemClock.elapsedRealtime()
+                val gone = (now - last) / 1000.0
+                last = now
+                val track = s.currentTrack
+                if (!s.isPlaying || track == null) {
+                    stats.save()
+                    if (beatEngine.isRunning) beatEngine.stop()
+                    if (decaySpectrum()) continue
+                    uiState.first { it.isPlaying && it.hasActiveTrack }
+                    last = SystemClock.elapsedRealtime()
+                    continue
+                }
+                // A long gap means the phone slept, and nothing is known about that time
+                if (!isScrubbing) stats.hear(track, gone.coerceAtMost(5.0), s.currentTime)
+                val own = s.activeSource == MusicSourceKind.LOCAL_FILES
+                if (!isScrubbing) {
+                    val at = if (own) localPlayer.currentTimeSeconds() else clockNow()
+                    _uiState.update { it.copy(currentTime = if (own) at else at.coerceIn(0.0, it.duration)) }
+                }
+                if (wantsBeat(s)) {
+                    if (!beatEngine.isRunning) beatEngine.startIfNeeded(if (own) localPlayer.audioSessionId else 0)
+                    runFallbackPulseIfNeeded(gone.coerceAtMost(0.5).toFloat())
                 } else {
                     if (beatEngine.isRunning) beatEngine.stop()
                     decaySpectrum()
@@ -303,23 +362,18 @@ class AuraController(private val context: Context) {
 
         // Auto-cycle harmonious random colors every 10s when playing
         scope.launch {
+            fun cycles(s: AuraUiState) = s.glowSettings.colorMode == GlowColorMode.RANDOM && s.glowSettings.autoCycleRandomColors && s.glowSettings.isEnabled && s.isPlaying && !s.isScreenOff
             while (isActive) {
+                uiState.first(::cycles)
                 delay(10_000)
-                val s = _uiState.value
-                if (s.glowSettings.colorMode == GlowColorMode.RANDOM &&
-                    s.glowSettings.autoCycleRandomColors &&
-                    s.glowSettings.isEnabled &&
-                    s.isPlaying
-                ) {
-                    updateGlowSettings { it.copy(randomColors = GlowSettings.generateHarmoniousRandomPalette()) }
-                }
+                if (cycles(_uiState.value)) updateGlowSettings { it.copy(randomColors = GlowSettings.generateHarmoniousRandomPalette()) }
             }
         }
 
-        // 2.5s sync for system volume, active media sessions, and output devices
+        // The volume and the player are looked at now and then while Aura is open; otherwise the player reports by itself
         scope.launch {
             while (isActive) {
-                delay(2500)
+                if (front.value) delay(2500) else withTimeoutOrNull(20_000) { front.first { it } } ?: uiState.first { it.isPlaying || front.value }
                 if (!isScrubbing) {
                     val sysVol = readSystemVolume()
                     if (kotlin.math.abs(_uiState.value.volume - sysVol) > 0.02f) {
@@ -342,19 +396,15 @@ class AuraController(private val context: Context) {
 
         lastLiveTapMs = now
         val s = _uiState.value
-        val effectivePulse = when (s.glowSettings.beatReactivityMode) {
-            BeatReactivityMode.DRUM_KICKS -> min(1f, snap.drumKick * 1.15f + snap.snareHit * 0.35f)
-            BeatReactivityMode.SMOOTH_BASS -> min(1f, snap.bassEnergy * 0.85f + snap.drumKick * 0.35f)
-            BeatReactivityMode.FULL_SPECTRUM -> min(1f, snap.drumKick * 0.75f + snap.snareHit * 0.55f + snap.overallEnergy * 0.5f)
-        }
+        follower.hear(snap, s.glowSettings.beatReactivityMode, s.glowSettings.kickSensitivity.toFloat())
 
         edgeLightState.spectrumBands = snap.bands
         edgeLightState.audioEnergy = snap.overallEnergy
-        edgeLightState.bassEnergy = snap.bassEnergy
         edgeLightState.midEnergy = snap.midEnergy
         edgeLightState.trebleEnergy = max(snap.trebleEnergy, snap.snareHit)
-        edgeLightState.beatPulse = effectivePulse
-        edgeLightState.beatPhase = snap.beatPhase
+        edgeLightState.beatPulse = follower.pulse
+        edgeLightState.swell = follower.swell
+        edgeLightState.tempo = snap.estimatedBPM
 
         val eco = s.glowSettings.ecoModeOnBattery && s.batteryStatus.isOnBattery
         val minInterval = if (eco) 83L else 55L
@@ -364,17 +414,18 @@ class AuraController(private val context: Context) {
                 lastHapticKickMs = now
                 haptics.beatKickTick(true)
             }
-            LiveBeat.set(snap.bands.toList(), snap.overallEnergy, snap.bassEnergy, effectivePulse, snap.snareHit)
+            LiveBeat.set(snap.bands.toList(), snap.overallEnergy, snap.bassEnergy, follower.pulse, snap.snareHit)
+            shareWithPreview()
             LiveBeat.heard(snap.estimatedBPM)
         }
     }
 
-    private fun runFallbackPulseIfNeeded() {
+    private fun runFallbackPulseIfNeeded(seconds: Float) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastLiveTapMs < 450L) return
 
         val bpm = 120f
-        fallbackBeatPhase += 0.1f * (bpm / 60f)
+        fallbackBeatPhase += seconds * (bpm / 60f)
         val frac = fallbackBeatPhase - floor(fallbackBeatPhase)
         val kickEnv = exp((-frac * 7.5f).toDouble()).toFloat()
         val t = now / 1000.0
@@ -387,22 +438,34 @@ class AuraController(private val context: Context) {
         val energy = min(1f, 0.28f + kickEnv * 0.55f)
 
         edgeLightState.spectrumBands = bands
-        edgeLightState.bassEnergy = bass
+        follower.guess(fallbackBeatPhase, _uiState.value.glowSettings.beatReactivityMode)
         edgeLightState.midEnergy = 0.35f + kickEnv * 0.35f
         edgeLightState.trebleEnergy = 0.28f + (sin(t * 7.5) * 0.5 + 0.5).toFloat() * 0.35f
         edgeLightState.audioEnergy = energy
-        edgeLightState.beatPulse = kickEnv
-        edgeLightState.beatPhase = fallbackBeatPhase
+        edgeLightState.beatPulse = follower.pulse
+        edgeLightState.swell = follower.swell
+        edgeLightState.tempo = bpm
 
-        LiveBeat.set(bands.toList(), energy, bass, kickEnv, (sin(t * 7.5) * 0.5 + 0.5).toFloat() * 0.4f)
+        LiveBeat.set(bands.toList(), energy, bass, follower.pulse, (sin(t * 7.5) * 0.5 + 0.5).toFloat() * 0.4f)
+        shareWithPreview()
     }
 
-    private fun decaySpectrum() {
-        if (!LiveBeat.fade()) return
+    private fun shareWithPreview() {
+        LiveBeat.swell = edgeLightState.swell
+        LiveBeat.mid = edgeLightState.midEnergy
+        LiveBeat.treble = edgeLightState.trebleEnergy
+    }
+
+    /** False once everything has come to rest. */
+    private fun decaySpectrum(): Boolean {
+        if (!LiveBeat.fade()) return false
         edgeLightState.audioEnergy = LiveBeat.energy
-        edgeLightState.bassEnergy = LiveBeat.bass
+        edgeLightState.swell = LiveBeat.swell
+        edgeLightState.midEnergy = LiveBeat.mid
+        edgeLightState.trebleEnergy = LiveBeat.treble
         edgeLightState.beatPulse = LiveBeat.pulse
         edgeLightState.spectrumBands = LiveBeat.bands.toFloatArray()
+        return true
     }
 
     // MARK: - Live External System Media Sync
@@ -473,6 +536,7 @@ class AuraController(private val context: Context) {
                 }
 
                 fetchOnlineMetadata(newTrack)
+                mixtape?.let { if (!it.has(newTrack.title, newTrack.artist)) eject() }
             } else {
                 // Right after a seek the player still reports the old spot for a moment
                 val trust = SystemClock.elapsedRealtime() > ignorePlayerUntilMs || kotlin.math.abs(info.elapsed - clockNow()) < 1.0
@@ -797,15 +861,55 @@ class AuraController(private val context: Context) {
         if (idx >= 0 && _uiState.value.tracks[idx].source == MusicSourceKind.LOCAL_FILES) {
             selectLocalTrack(idx)
         } else if (idx >= 0) {
-            val t = _uiState.value.tracks[idx]
-            // A song from your library can be asked for by its address; anything else only by name
-            val known = spotify.state.value.tracks.entries.firstNotNullOfOrNull { (from, songs) ->
-                songs.firstOrNull { it.title.equals(t.title, true) && it.mainArtist.isNotBlank() && t.artist.contains(it.mainArtist, true) }?.let { from to it.uri }
-            }
-            if (known != null) playFromLibrary(known.first, known.second)
-            else AuraMediaListenerService.instance?.playFromSearch("${t.title} ${t.artist}")
+            _uiState.value.tracks[idx].let { playByName(it.title, it.artist) }
         }
     }
+
+    /** Plays a song known only by name: from your library, else from Spotify's catalogue, else by asking the player to search. */
+    fun playByName(title: String, artist: String) {
+        val known = spotify.state.value.tracks.entries.firstNotNullOfOrNull { (from, songs) ->
+            songs.firstOrNull { it.title.equals(title, true) && it.mainArtist.isNotBlank() && artist.contains(it.mainArtist, true) }?.let { from to it.uri }
+        }
+        if (known != null) return playFromLibrary(known.first, known.second)
+        scope.launch {
+            val song = if (title.isBlank()) null else spotify.findSong(title, artist)
+            if (song == null) { AuraMediaListenerService.instance?.playFromSearch("$title $artist".trim()); return@launch }
+            spotify.lists[SINGLE] = listOf(song)
+            start(
+                Track(
+                    id = PICK_ID + song.uri, title = song.title, artist = song.artist, album = song.album, duration = song.duration,
+                    source = MusicSourceKind.SPOTIFY, remoteArtworkUrl = song.artworkUrl, fallbackColors = GlowSettings.generateHarmoniousRandomPalette()
+                ), SINGLE, song.uri
+            )
+        }
+    }
+
+    /** The best songs of a month as one list, as far as they can be found; else the first of them. */
+    fun playMonth(month: HeardMonth) {
+        val best = month.topSongs(50)
+        scope.launch {
+            val mine = withContext(Dispatchers.Default) {
+                val all = spotify.state.value.tracks.values.flatten().groupBy { it.title.lowercase() }
+                best.mapNotNull { h -> all[h.title.lowercase()]?.firstOrNull { it.mainArtist.isNotBlank() && h.artist.contains(it.mainArtist, true) && it.uri.startsWith("spotify:track:") } }.distinctBy { it.uri }
+            }
+            val first = mine.firstOrNull() ?: return@launch best.firstOrNull()?.let { playByName(it.title, it.artist) } ?: Unit
+            spotify.lists[MONTH] = mine
+            start(
+                Track(
+                    id = PICK_ID + first.uri, title = first.title, artist = first.artist, album = first.album, duration = first.duration,
+                    source = MusicSourceKind.SPOTIFY, remoteArtworkUrl = first.artworkUrl, fallbackColors = GlowSettings.generateHarmoniousRandomPalette()
+                ), MONTH
+            )
+        }
+    }
+
+    /** Plays an album or artist that needn't be in your library. */
+    fun play(c: LibraryCollection) = start(
+        Track(
+            id = PICK_ID + c.uri, title = c.title, artist = c.subtitle, album = "", duration = 0.0,
+            source = MusicSourceKind.SPOTIFY, remoteArtworkUrl = c.artworkUrl, fallbackColors = GlowSettings.generateHarmoniousRandomPalette()
+        ), c.uri
+    )
 
     private fun selectLocalTrack(index: Int) {
         val track = _uiState.value.tracks.getOrNull(index) ?: return
@@ -847,7 +951,14 @@ class AuraController(private val context: Context) {
         _uiState.update { it.copy(tracks = listOf(current) + upcoming, currentIndex = 0) }
     }
 
-    fun bitmapForKey(key: String?): Bitmap? = key?.let { artworkCache[it] }
+    /** A song's cover if it is at hand right now. */
+    fun peekCover(t: Track): Bitmap? = (artworkCache[t.artworkCacheKey] ?: artworkCache["track:${t.id}"])?.takeIf { !it.isRecycled }
+        ?: covers.peek(t.title, t.artist) ?: AuraImageCache.peek(t.remoteArtworkUrl)
+
+    /** A song's cover, wherever it can be found. */
+    suspend fun findCover(t: Track): Bitmap? = peekCover(t)
+        ?: if (t.source == MusicSourceKind.LOCAL_FILES) offlineVault.loadArtwork(t.title, t.artist) // your own files are nobody else's business
+        else covers.find(t.title, t.artist, t.remoteArtworkUrl, queued = t.id.startsWith(AuraMediaListenerService.QUEUE_ID_PREFIX))
 
     // MARK: - Audio Output Devices
 
@@ -887,6 +998,11 @@ class AuraController(private val context: Context) {
     /** Starts what was picked. Does nothing without a pick, so it is safe to call each time the phone closes. */
     fun playPicked(closing: Boolean) {
         val choice = _uiState.value.picked ?: return
+        mixtapes.all.value.firstOrNull { it.uri == choice.uri }?.let {
+            if (closing) haptics.heavyDeckKey(_uiState.value.glowSettings.hapticControls)
+            playTape(it)
+            return
+        }
         val s = _uiState.value
         if (closing) when (s.glowSettings.coverDeckStyle) {
             CoverDeckStyle.VINYL -> haptics.needleDrop(s.glowSettings.hapticControls)
@@ -899,6 +1015,53 @@ class AuraController(private val context: Context) {
                 source = MusicSourceKind.SPOTIFY, remoteArtworkUrl = choice.artworkUrl, fallbackColors = GlowSettings.generateHarmoniousRandomPalette()
             ), choice.uri
         )
+    }
+
+    // MARK: - Mixtapes
+
+    /** The mixtape in the player. */
+    val mixtape: Mixtape? get() = mixtapes.of(_uiState.value.glowSettings.tapeId.ifEmpty { null })
+
+    fun editTape(tape: Mixtape?) = _uiState.update { it.copy(tapeOnDesk = tape) }
+
+    fun saveTape(tape: Mixtape) {
+        mixtapes.put(tape)
+        spotify.lists[tape.uri] = tape.songs
+        _uiState.update { it.copy(tapeOnDesk = if (it.tapeOnDesk?.id == tape.id) tape else it.tapeOnDesk) }
+    }
+
+    fun deleteTape(id: String) {
+        if (_uiState.value.glowSettings.tapeId == id) eject()
+        mixtapes.delete(id)
+        _uiState.update { it.copy(tapeOnDesk = null) }
+    }
+
+    /** Puts a mixtape in the player: the cover screen becomes the tape deck for as long as it plays. */
+    fun playTape(tape: Mixtape, from: LibraryTrack? = null) {
+        val first = from ?: tape.songs.firstOrNull() ?: return
+        spotify.lists[tape.uri] = tape.songs
+        start(
+            Track(
+                id = PICK_ID + first.uri, title = first.title, artist = first.artist, album = first.album, duration = first.duration,
+                source = MusicSourceKind.SPOTIFY, remoteArtworkUrl = first.artworkUrl, fallbackColors = GlowSettings.generateHarmoniousRandomPalette()
+            ), tape.uri, from?.uri
+        )
+        updateGlowSettings {
+            it.copy(tapeId = tape.id, deckBeforeTape = if (it.coverDeckStyle == CoverDeckStyle.CASSETTE) it.deckBeforeTape else it.coverDeckStyle, coverDeckStyle = CoverDeckStyle.CASSETTE)
+        }
+    }
+
+    /** Takes the mixtape out. The player from before returns, unless another one was chosen meanwhile. */
+    private fun eject() = updateGlowSettings {
+        it.copy(tapeId = "", deckBeforeTape = null, coverDeckStyle = if (it.coverDeckStyle == CoverDeckStyle.CASSETTE) it.deckBeforeTape ?: it.coverDeckStyle else it.coverDeckStyle)
+    }
+
+    fun showStats(show: Boolean) = _uiState.update { it.copy(showStats = show) }
+
+    fun setNightClock(on: Boolean) {
+        if (_uiState.value.nightClock == on) return
+        _uiState.update { it.copy(nightClock = on) }
+        placeLights()
     }
 
     /** Plays something from the user's Spotify library, over whatever is on. */
@@ -918,6 +1081,7 @@ class AuraController(private val context: Context) {
     /** Shows [stand] at once, resting; it starts moving when Spotify really plays. */
     private fun start(stand: Track, collection: String, track: String? = null, shuffle: Boolean = false) {
         if (_uiState.value.activeSource == MusicSourceKind.LOCAL_FILES) localPlayer.stop()
+        if (_uiState.value.glowSettings.tapeId.isNotEmpty()) eject()
         waitingPast = lastExternalTrackKey.takeIf { it.isNotEmpty() } ?: waitingPast
         waitingFrom = clockNow()
         waitingUntilMs = SystemClock.elapsedRealtime() + 40_000L // Spotify's answer normally ends the wait long before this
@@ -950,18 +1114,28 @@ class AuraController(private val context: Context) {
 
     // MARK: - Where the edge lights are
 
-    private var inFront = false
     private var halfFolded = false
 
     init { placeLights() } // woken in the background, the lights start where they belong there
 
     fun setInFront(front: Boolean) {
-        inFront = front
-        if (front) AuraOverlayService.forgive()
+        this.front.value = front
+        edgeLightState.calm = !front
+        if (front) {
+            AuraOverlayService.forgive()
+            // Aura is being looked at, so the screen is on, whatever was heard about it last
+            _uiState.update { it.copy(isScreenOff = false, currentTime = if (it.isPlaying && it.activeSource != MusicSourceKind.LOCAL_FILES) clockNow().coerceIn(0.0, it.duration) else it.currentTime) }
+        } else _uiState.update { it.copy(isCurrentlyUnfolded = overlays.isOpen()) }
         placeLights()
+        syncEdgeLightState()
     }
+
+    /** The notifications were pulled over Aura, or put away again. */
+    fun setFocused(focused: Boolean) { edgeLightState.calm = !focused || !front.value }
+
     fun setHalfFolded(half: Boolean, laptop: Boolean) {
         halfFolded = half
+        if (!laptop) setNightClock(false)
         edgeLightState.isLaptop = laptop
         placeLights()
     }
@@ -970,7 +1144,7 @@ class AuraController(private val context: Context) {
     private fun placeLights() {
         val s = _uiState.value
         val next = when {
-            inFront -> if (s.showShelf && !halfFolded) EdgeLightStateBox.HIDDEN else EdgeLightStateBox.FULL
+            front.value -> if ((s.showShelf && !halfFolded) || s.nightClock) EdgeLightStateBox.HIDDEN else EdgeLightStateBox.FULL
             !s.glowSettings.showAcrossAllApps -> edgeLightState.place
             s.glowSettings.outsideBottomOnly -> EdgeLightStateBox.BOTTOM
             else -> EdgeLightStateBox.FULL
@@ -1107,6 +1281,9 @@ class AuraController(private val context: Context) {
         overlays.sync()
         AuraOverlayService.follow(context, wantsOverlayService())
     }
+
+    /** From the phone itself. While Aura is on the screen, Aura knows better which one it is on. */
+    fun screenChanged(open: Boolean) { if (!front.value) updateFoldUnfoldedState(open) }
 
     fun updateFoldUnfoldedState(unfolded: Boolean) {
         if (_uiState.value.isCurrentlyUnfolded == unfolded) return

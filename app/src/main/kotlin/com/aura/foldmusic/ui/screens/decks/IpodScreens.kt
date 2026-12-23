@@ -1,13 +1,12 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import androidx.compose.runtime.mutableFloatStateOf
+import kotlin.math.cos
+import kotlin.math.PI
+import com.aura.foldmusic.ui.components.paced
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -92,22 +91,41 @@ internal class LcdTheme(
     val inkSoft: Color,
     val headerTop: Color,
     val headerBottom: Color,
-    val tall: Boolean = false
+    val tall: Boolean = false,
+    /** White on black. */
+    val dark: Boolean = false
 ) {
     val background: Brush
-        get() = if (color) Brush.verticalGradient(listOf(Color.White, paper))
+        get() = if (color) Brush.verticalGradient(if (dark) listOf(Color(0xFF17191D), paper) else listOf(Color.White, paper))
         else Brush.verticalGradient(listOf(paper.lighter(0.16f), paper))
     val selection: Brush
         get() = if (color) Brush.verticalGradient(listOf(Color(0xFF6FBCF7), Color(0xFF2F83E4), Color(0xFF1A62CB)))
         else Brush.verticalGradient(listOf(ink, ink))
-    val onSelection: Color get() = if (color) Color.White else paper.lighter(0.2f)
+    val onSelection: Color get() = if (color) Color.White else if (dark) paper else paper.lighter(0.2f)
     val barFill: Brush
         get() = if (color) Brush.verticalGradient(listOf(Color(0xFF8FD0FF), Color(0xFF3A92EE), Color(0xFF1D68CE), Color(0xFF3E8FE6)))
         else Brush.verticalGradient(listOf(ink, ink))
 
+    val rule: Color get() = if (!color) ink else if (dark) Color(0xFF3B414A) else Color(0xFF8E9BAA)
+    val mark: Color get() = if (!color) ink else if (dark) Color(0xFF62B2FF) else Color(0xFF2576DE)
+    val shell: Color get() = if (!color) ink else if (dark) Color(0xFFA7B0BC) else Color(0xFF55606D)
+    /** Words as they are sung, still to come, and already past. */
+    val sung: Color get() = if (!color) ink else if (dark) Color(0xFF6DBBFF) else Color(0xFF1560C8)
+    val waiting: Color get() = if (!color) ink.copy(alpha = 0.45f) else if (dark) Color(0xFF7C8796) else Color(0xFF93A2B4)
+    val past: Color get() = if (!color) inkSoft.copy(alpha = 0.6f) else if (dark) Color(0xFF6E7885) else Color(0xFF8C97A7)
+    val lyric: Color get() = if (!color) ink else if (dark) Color(0xFFE3E7EC) else Color(0xFF293342)
+    val picked: Color get() = if (!color) ink else if (dark) Color(0xFFA9D6FF) else Color(0xFF144DA8)
+    val pickedBar: Brush get() = Brush.verticalGradient(if (dark) listOf(Color(0xFF24364B), Color(0xFF1B2B3F)) else listOf(Color(0xFFE3F0FF), Color(0xFFCCE3FF)))
+    val page: Brush get() = if (!color) background else SolidColor(if (dark) Color(0xFF0B0C0E) else Color(0xFFF9FBFE))
+    val groove: Brush get() = Brush.verticalGradient(if (dark) listOf(Color(0xFF14161A), Color(0xFF2C313A)) else listOf(Color(0xFFB9C3CF), Color(0xFFF1F4F8)))
+    val grooveEdge: Color get() = if (!color) ink else if (dark) Color(0xFF5A636F) else Color(0xFF8391A1)
+
     companion object {
-        fun of(era: IpodEra) = if (era.colorScreen) {
-            LcdTheme(true, era.lcdPaper.darker(0.05f), Color(0xFF10151C), Color(0xFF5A6573), Color(0xFFF6F8FB), Color(0xFFC5CFDB), era.screenRatio > 1f)
+        fun of(era: IpodEra, oneColor: Boolean = false, dark: Boolean = false) = if (era.inColor(oneColor)) {
+            if (dark) LcdTheme(true, Color(0xFF060708), Color(0xFFF3F5F8), Color(0xFFA3ACB8), Color(0xFF343942), Color(0xFF17191D), era.screenRatio > 1f, true)
+            else LcdTheme(true, IpodEra.CLASSIC.lcdPaper.darker(0.05f), Color(0xFF10151C), Color(0xFF5A6573), Color(0xFFF6F8FB), Color(0xFFC5CFDB), era.screenRatio > 1f)
+        } else if (dark) {
+            LcdTheme(false, Color(0xFF1B2223), era.lcdPaper.lighter(0.22f), era.lcdPaper.darker(0.12f), Color(0xFF262F30), Color(0xFF262F30), dark = true)
         } else {
             LcdTheme(false, era.lcdPaper, Color(0xFF1A2222), Color(0xFF3E4A49), era.lcdPaper.lighter(0.16f), era.lcdPaper.lighter(0.16f))
         }
@@ -160,7 +178,7 @@ internal fun LcdHeader(theme: LcdTheme, title: String, state: AuraUiState) {
     ) {
         Canvas(Modifier.align(Alignment.CenterStart).padding(start = 9.dp).size(12.dp)) {
             if (!state.hasActiveTrack) return@Canvas
-            val c = if (theme.color) Color(0xFF2576DE) else theme.ink
+            val c = theme.mark
             if (state.isPlaying) {
                 drawPath(Path().apply {
                     moveTo(size.width * 0.1f, 0f); lineTo(size.width, size.height / 2); lineTo(size.width * 0.1f, size.height); close()
@@ -172,14 +190,14 @@ internal fun LcdHeader(theme: LcdTheme, title: String, state: AuraUiState) {
         }
         LcdText(title, theme.ink, 15, Modifier.align(Alignment.Center).padding(horizontal = 40.dp))
         LcdBattery(state.batteryStatus, theme, Modifier.align(Alignment.CenterEnd).padding(end = 8.dp))
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(if (theme.color) Color(0xFF8E9BAA) else theme.ink))
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(1.dp).background(theme.rule))
     }
 }
 
 @Composable
 private fun LcdBattery(battery: BatteryStatus, theme: LcdTheme, modifier: Modifier) {
     Canvas(modifier.size(27.dp, 13.dp)) {
-        val shell = if (theme.color) Color(0xFF55606D) else theme.ink
+        val shell = theme.shell
         val w = size.width - 3.dp.toPx()
         drawRoundRect(shell, size = Size(w, size.height), cornerRadius = CornerRadius(2.dp.toPx()), style = Stroke(1.4.dp.toPx()))
         drawRect(shell, Offset(w, size.height * 0.28f), Size(2.4.dp.toPx(), size.height * 0.44f))
@@ -275,15 +293,19 @@ internal fun LcdMenu(theme: LcdTheme, rows: List<LcdRow>, selected: Int, art: Im
 
 @Composable
 private fun DriftingCover(art: ImageBitmap?, palette: List<Color>, theme: LcdTheme, size: Dp, modifier: Modifier, shade: DrawScope.() -> Unit) {
-    val drift = rememberInfiniteTransition(label = "drift")
-    val t = drift.animateFloat(0f, 1f, infiniteRepeatable(tween(14000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "drift")
+    // There and back in half a minute, so slow that 30 steps a second are plenty
+    val t = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var at = 0f
+        paced(30) { dt -> at = (at + dt / 28f) % 1f; t.floatValue = 0.5f - 0.5f * cos(at * 2f * PI.toFloat()); true }
+    }
     Box(modifier.clipToBounds().background(Color.Black).drawWithContent { drawContent(); shade() }) {
         LcdArt(
             art, palette, size, theme,
             Modifier.wrapContentSize(Alignment.Center, unbounded = true).graphicsLayer {
-                val s = 1.02f + t.value * 0.16f
+                val s = 1.02f + t.floatValue * 0.16f
                 scaleX = s; scaleY = s
-                val far = (t.value - 0.5f) * 58f * density
+                val far = (t.floatValue - 0.5f) * 58f * density
                 if (theme.tall) translationY = far else translationX = far
             }
         )
@@ -300,7 +322,11 @@ internal fun LcdArt(art: ImageBitmap?, palette: List<Color>, size: Dp, theme: Lc
         )
     ) {
         if (art != null) {
-            val tint = remember(theme) { if (theme.color) null else lcdTint(theme.ink, theme.paper.lighter(0.2f)) }
+            val tint = remember(theme) { when {
+                theme.color -> null
+                theme.dark -> lcdTint(theme.paper, theme.ink) // the light parts of a cover stay light
+                else -> lcdTint(theme.ink, theme.paper.lighter(0.2f))
+            } }
             Image(art, "Album cover", Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = tint)
         } else {
             LcdText("♪", if (theme.color) Color.White else theme.ink, 44)
@@ -342,7 +368,7 @@ internal fun LcdNowPlaying(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp)
         ) {
-            LcdArt(art, palette, 142.dp, theme, art1.border(1.dp, if (theme.color) Color(0x55000000) else theme.ink.copy(alpha = 0.7f)))
+            LcdArt(art, palette, 142.dp, theme, art1.border(1.dp, if (theme.color) (if (theme.dark) Color(0x40FFFFFF) else Color(0x55000000)) else theme.ink.copy(alpha = 0.7f)))
             if (lyrics.isEmpty()) Column(Modifier.weight(1f)) {
                 LcdText(track?.title.orEmpty(), theme.ink, 18, maxLines = 3)
                 Spacer(Modifier.height(4.dp))
@@ -365,8 +391,8 @@ private fun SungLines(theme: LcdTheme, state: AuraUiState, size: Int, lines: Int
     val time = rememberSmoothTime(state.effectiveLyricTime, state.isPlaying)
     val lyrics = state.currentLyrics
     val at = state.activeLyricIndex ?: -1
-    val sung = if (theme.color) Color(0xFF1560C8) else theme.ink
-    val waiting = if (theme.color) Color(0xFF93A2B4) else theme.ink.copy(alpha = 0.45f)
+    val sung = theme.sung
+    val waiting = theme.waiting
     AnimatedContent(
         at,
         modifier = modifier.fillMaxWidth().clipToBounds(),
@@ -396,8 +422,8 @@ private fun LcdBar(theme: LcdTheme, state: AuraUiState, scrubbing: Boolean, rati
             val inset = 2.dp.toPx()
             val bar = Size(size.width, size.height - inset * 2)
             val at = Offset(0f, inset)
-            if (theme.color) drawRect(Brush.verticalGradient(listOf(Color(0xFFB9C3CF), Color(0xFFF1F4F8))), at, bar)
-            drawRect(if (theme.color) Color(0xFF8391A1) else theme.ink, at, bar, style = Stroke(1.2.dp.toPx()))
+            if (theme.color) drawRect(theme.groove, at, bar)
+            drawRect(theme.grooveEdge, at, bar, style = Stroke(1.2.dp.toPx()))
             if (scrubbing && volume == null) {
                 val x = (size.width * v).coerceIn(size.height / 2, size.width - size.height / 2)
                 drawPath(Path().apply {
@@ -420,7 +446,7 @@ internal fun LcdLyrics(theme: LcdTheme, state: AuraUiState, selected: Int, brows
     val lyrics = state.currentLyrics
     val active = state.activeLyricIndex
     val time = rememberSmoothTime(state.effectiveLyricTime, state.isPlaying)
-    BoxWithConstraints(Modifier.fillMaxSize().background(if (theme.color) SolidColor(Color(0xFFF9FBFE)) else theme.background)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(theme.page)) {
         if (lyrics.isEmpty()) {
             LcdText(
                 if (state.isFetchingLyrics) "Looking for lyrics…" else if (state.hasActiveTrack) "No lyrics for this song" else "Play a song to see its lyrics",
@@ -452,7 +478,7 @@ internal fun LcdLyrics(theme: LcdTheme, state: AuraUiState, selected: Int, brows
                         .clip(RoundedCornerShape(if (theme.color) 5.dp else 0.dp))
                         .drawBehind {
                             if (picked && !sung) {
-                                if (theme.color) drawRect(Brush.verticalGradient(listOf(Color(0xFFE3F0FF), Color(0xFFCCE3FF))))
+                                if (theme.color) drawRect(theme.pickedBar)
                                 else drawRect(theme.ink, style = Stroke(2.dp.toPx()))
                             }
                             if (bar > 0f) drawRect(if (theme.color) LyricBar else theme.selection, alpha = bar)
@@ -465,10 +491,9 @@ internal fun LcdLyrics(theme: LcdTheme, state: AuraUiState, selected: Int, brows
                         else -> LcdText(
                             line.text,
                             when {
-                                !theme.color -> if (active != null && i < active) theme.inkSoft.copy(alpha = 0.6f) else theme.ink
-                                picked -> Color(0xFF144DA8)
-                                active != null && i < active -> Color(0xFF8C97A7)
-                                else -> Color(0xFF293342)
+                                picked -> theme.picked
+                                active != null && i < active -> theme.past
+                                else -> theme.lyric
                             },
                             16, maxLines = 4, weight = if (picked) FontWeight.Bold else FontWeight.Medium
                         )

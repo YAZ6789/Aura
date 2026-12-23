@@ -54,6 +54,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aura.foldmusic.models.ColorLab
@@ -81,7 +82,7 @@ private fun RGBColor.tone() = ColorLab.toLch(this).let { Tone((it.h + 360) % 360
 internal fun MixEditor(state: AuraUiState, controller: AuraController, editing: ColorMix?, onDone: () -> Unit) {
     val kit = LocalKit.current
     val focus = LocalFocusManager.current
-    val tones = remember(editing?.id) { mutableStateListOf<Tone>().apply { addAll((editing?.colors ?: state.activeGlowColors).take(4).map { it.tone() }) } }
+    val tones = remember(editing?.id) { mutableStateListOf<Tone>().apply { addAll(((editing?.colors ?: state.activeGlowColors) + RGBColor.defaultPalette).take(4).map { it.tone() }) } }
     var chosen by remember { mutableIntStateOf(0) }
     var name by remember(editing?.id) { mutableStateOf(editing?.name ?: "") }
     var confirming by remember { mutableStateOf(false) }
@@ -100,10 +101,11 @@ internal fun MixEditor(state: AuraUiState, controller: AuraController, editing: 
         colors.forEachIndexed { i, c ->
             val sel = i == chosen
             val inset by animateDpAsState(if (sel) 5.dp else 0.dp, spring(0.6f, 500f), label = "well")
+            val gap = inset.coerceAtLeast(0.dp) // the spring swings past its end, and padding below zero closes the app
             val ring by animateColorAsState(Paper.Ink.copy(alpha = if (sel) 1f else 0f), label = "well_ring")
             Box(
-                Modifier.weight(1f).height(60.dp).border(2.5.dp, ring, RoundedCornerShape(18.dp)).padding(inset)
-                    .clip(RoundedCornerShape(18.dp - inset * 0.8f)).background(c.composeColor)
+                Modifier.weight(1f).height(60.dp).border(2.5.dp, ring, RoundedCornerShape(18.dp)).padding(gap)
+                    .clip(RoundedCornerShape(18.dp - gap * 0.8f)).background(c.composeColor)
                     .selectable(sel, role = Role.RadioButton) { kit.mark(); chosen = i }
                     .semantics { contentDescription = "Color ${i + 1}" }
             )

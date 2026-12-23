@@ -1,5 +1,7 @@
 package com.aura.foldmusic.ui.screens
 
+import com.aura.foldmusic.services.HeardMonth
+import com.aura.foldmusic.models.ShelfTab
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.ComposeShader
@@ -132,15 +134,17 @@ import kotlinx.coroutines.withContext
 private val Ink = Color(0xFFF6F2EA)
 private val InkSoft = Color(0xFFBDB7AC)
 private const val NOW = "now"
+private const val MONTH = "aura:stats"
 
 /** One sleeve on the shelf. The first one is the song that's on, with its cover straight from the player. */
 internal data class Sleeve(val key: String, val title: String, val subtitle: String, val artworkUrl: String? = null, val art: Bitmap? = null) {
     val isNow get() = key == NOW
 }
 
-internal fun sleeves(state: AuraUiState, library: SpotifyLibraryState, playlists: Boolean): List<Sleeve> = buildList {
+internal fun sleeves(state: AuraUiState, library: SpotifyLibraryState, playlists: Boolean, month: Sleeve? = null): List<Sleeve> = buildList {
     state.currentTrack?.let { add(Sleeve(NOW, it.title, it.artist, it.remoteArtworkUrl, state.currentArtwork)) }
     if (playlists && library.isLoggedIn) add(Sleeve(SpotifyLibrary.LIKED, "Liked Songs", "Everything you've hearted"))
+    if (playlists && month != null) add(month)
     (if (playlists) library.playlists else library.albums).forEach { c: LibraryCollection -> add(Sleeve(c.uri, c.title, c.subtitle, c.artworkUrl)) }
 }
 
@@ -148,6 +152,7 @@ internal fun sleeves(state: AuraUiState, library: SpotifyLibraryState, playlists
 internal fun sharper(url: String?): String? = url?.let {
     when {
         "/ab67616d00001e02" in it -> it.replace("/ab67616d00001e02", "/ab67616d0000b273")
+        "/ab67616100005174" in it -> it.replace("/ab67616100005174", "/ab6761610000e5eb") // artists have their own numbers
         "mosaic.scdn.co/300/" in it -> it.replace("mosaic.scdn.co/300/", "mosaic.scdn.co/640/")
         else -> null
     }
@@ -159,9 +164,14 @@ internal fun sharper(url: String?): String? = url?.let {
 @Composable
 fun ShelfView(state: AuraUiState, controller: AuraController) {
     val library by controller.spotify.state.collectAsState()
+    val heard by controller.stats.month.collectAsState()
+    val front = rememberMonthSleeve(heard, controller)
     ShelfContent(
         state, library, controller.haptics,
-        onTab = { p -> controller.updateGlowSettings { it.copy(shelfShowsPlaylists = p) } },
+        month = remember(front) { front?.let { Sleeve(MONTH, "Your ${heard.short}", "${HeardMonth.words(heard.seconds)} of music", art = it) } },
+        tapes = { TapeShelf(controller, state) },
+        onMonth = { controller.showStats(true) },
+        onTab = { t -> controller.updateGlowSettings { it.copy(shelfTab = t, shelfShowsPlaylists = t == ShelfTab.PLAYLISTS) } },
         onNow = controller::closeShelf,
         onPick = controller::pick,
         onPlay = { controller.playPicked(closing = false) },
@@ -176,7 +186,10 @@ internal fun ShelfContent(
     state: AuraUiState,
     library: SpotifyLibraryState,
     haptics: AuraHaptics?,
-    onTab: (Boolean) -> Unit,
+    month: Sleeve?,
+    tapes: @Composable () -> Unit,
+    onMonth: () -> Unit,
+    onTab: (ShelfTab) -> Unit,
     onNow: () -> Unit,
     onPick: (ShelfPick?) -> Unit,
     onPlay: () -> Unit,
@@ -186,8 +199,9 @@ internal fun ShelfContent(
 ) {
     val view = LocalView.current
     val on = state.glowSettings.hapticControls
-    val playlists = state.glowSettings.shelfShowsPlaylists
-    val covers = remember(state.currentTrack, state.currentArtwork, library.playlists, library.albums, library.isLoggedIn, playlists) { sleeves(state, library, playlists) }
+    val tab = state.glowSettings.shelf
+    val playlists = tab == ShelfTab.PLAYLISTS
+    val covers = remember(state.currentTrack, state.currentArtwork, library.playlists, library.albums, library.isLoggedIn, playlists, month) { sleeves(state, library, playlists, month) }
     val motion = remember(playlists) { ShelfMotion() }
     motion.count = covers.size
     val picked = state.picked
@@ -195,9 +209,9 @@ internal fun ShelfContent(
     BackHandler(enabled = picked != null) { onPick(null) }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF0D0C0B))) {
-        Room(covers, motion)
+        if (tab == ShelfTab.TAPES) tapes() else Room(covers, motion)
 
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (tab != ShelfTab.TAPES) BoxWithConstraints(Modifier.fillMaxSize()) {
             val side = minOf(maxHeight * 0.47f, maxWidth * 0.42f)
             val top = (maxHeight - side) * 0.40f
             if (covers.isNotEmpty()) key(playlists) {
@@ -208,6 +222,7 @@ internal fun ShelfContent(
                     onLeave = { if (picked != null) onPick(null) },
                     onTap = { s ->
                         if (s.isNow) { haptics?.mechanicalClick(on, view); onNow() }
+                        else if (s.key == MONTH) { haptics?.mechanicalClick(on, view); onMonth() }
                         else if (picked?.uri == s.key) { haptics?.buttonReleaseTick(on, view); onPick(null) }
                         else { haptics?.deckSwitchThump(on, view); onPick(ShelfPick(s.key, s.title, s.subtitle, s.artworkUrl)) }
                     }
@@ -236,12 +251,11 @@ internal fun ShelfContent(
             }
         }
 
-        // The only three choices on the screen: which covers, the iTunes window, and settings
+        // The only choices on the screen: what stands on the shelf, the iTunes window, and settings
         Box(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 24.dp, vertical = 16.dp)) {
             GlassCircleButton(Icons.Rounded.Settings, "Aura Settings", 44.dp, 20.dp, onClick = { haptics?.mechanicalClick(on, view); onSettings() }, modifier = Modifier.align(Alignment.CenterStart))
             Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Tab("Albums", !playlists) { if (playlists) { haptics?.faderDetent(on, view); onPick(null); onTab(false) } }
-                Tab("Playlists", playlists) { if (!playlists) { haptics?.faderDetent(on, view); onPick(null); onTab(true) } }
+                ShelfTab.entries.forEach { t -> Tab(t.title, t == tab) { if (t != tab) { haptics?.faderDetent(on, view); onPick(null); onTab(t) } } }
             }
             Row(
                 Modifier.align(Alignment.CenterEnd).spillSource().clip(CircleShape).background(Color.White.copy(alpha = 0.13f))
@@ -372,7 +386,7 @@ private fun Words(covers: List<Sleeve>, motion: ShelfMotion, picked: String?, pl
                 Text("Close the phone to play", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Pill("Play here", filled = true, onClick = onPlay)
             }
-            else -> Text("Tap the cover to pick it", Modifier.padding(vertical = 13.dp), color = InkSoft, fontSize = 15.sp)
+            else -> Text(if (s.key == MONTH) "Tap to open it" else "Tap the cover to pick it", Modifier.padding(vertical = 13.dp), color = InkSoft, fontSize = 15.sp)
         }
     }
 }
@@ -532,7 +546,7 @@ private fun RecordLabel(s: Sleeve, modifier: Modifier) {
 
 /** The record, coming out of its sleeve. */
 @Composable
-private fun PulledRecord(s: Sleeve, side: Dp, modifier: Modifier) {
+internal fun PulledRecord(s: Sleeve, side: Dp, modifier: Modifier) {
     Box(modifier.size(side).padding(side * 0.025f), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().drawWithCache {
             val c = Offset(size.width / 2, size.height / 2)

@@ -1,5 +1,7 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import androidx.compose.ui.geometry.Size
+import com.aura.foldmusic.services.HeardMonth
 import android.graphics.Bitmap
 import android.text.format.DateFormat
 import androidx.compose.animation.core.animateFloatAsState
@@ -23,19 +25,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -56,10 +53,9 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
-import kotlin.math.sign
 
 /** One cover in Cover Flow. */
-internal class FlowItem(val title: String, val subtitle: String, val artUrl: String?, val art: Bitmap?, val open: () -> Unit)
+internal class FlowItem(val title: String, val subtitle: String, val artUrl: String?, val art: Bitmap?, val find: (suspend () -> Bitmap?)? = null, val open: () -> Unit)
 
 @Composable
 internal fun LcdCoverFlow(theme: LcdTheme, items: List<FlowItem>, selected: Int, palette: List<Color>, onTap: (Int) -> Unit) {
@@ -73,9 +69,9 @@ internal fun LcdCoverFlow(theme: LcdTheme, items: List<FlowItem>, selected: Int,
         val last = (at.toInt() + 5).coerceAtMost(items.lastIndex)
         for (i in first..last) {
             val item = items[i]
-            var loaded by remember(item.artUrl) { mutableStateOf<ImageBitmap?>(null) }
-            LaunchedEffect(item.artUrl) {
-                if (item.art == null && item.artUrl != null) loaded = AuraImageCache.load(context, item.artUrl)?.asImageBitmap()
+            var loaded by remember(item.artUrl, item.title) { mutableStateOf<ImageBitmap?>(null) }
+            LaunchedEffect(item.artUrl, item.title) {
+                if (item.art == null) loaded = (item.artUrl?.let { AuraImageCache.load(context, it) } ?: item.find?.invoke())?.asImageBitmap()
             }
             val image = remember(item.art) { item.art?.takeIf { !it.isRecycled }?.asImageBitmap() } ?: loaded
             val away = i - at
@@ -115,8 +111,8 @@ internal fun LcdClock(theme: LcdTheme) {
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000 - now % 1000) } }
     val time = remember(now) { Calendar.getInstance().apply { timeInMillis = now } }
     val hour = time.get(Calendar.HOUR_OF_DAY)
-    val night = hour < 6 || hour >= 18 // the face goes dark in the evening
-    val face = if (!theme.color) theme.paper.lighter(0.3f) else if (night) Color(0xFF17191D) else Color.White
+    val night = theme.dark || hour < 6 || hour >= 18 // the face goes dark in the evening
+    val face = if (!theme.color) theme.paper.lighter(if (theme.dark) 0.06f else 0.3f) else if (night) Color(0xFF17191D) else Color.White
     val hand = if (!theme.color) theme.ink else if (night) Color.White else Color(0xFF16191E)
     val context = LocalContext.current
     val dial = @Composable {
@@ -155,101 +151,53 @@ internal fun LcdClock(theme: LcdTheme) {
     }
 }
 
-/** The hidden game from the first iPod: turn the wheel to move the paddle. */
-internal class BrickGame {
-    var paddle by mutableFloatStateOf(0.5f)
-    var ball by mutableStateOf(Offset(0.5f, 0.86f))
-    var score by mutableIntStateOf(0)
-    var lives by mutableIntStateOf(3)
-    var running by mutableStateOf(false)
-    val bricks = mutableStateListOf<Boolean>().apply { repeat(COLUMNS * ROWS) { add(true) } }
-    private var speed = Offset(0.34f, -0.52f)
-
-    val over: Boolean get() = lives == 0
-    val cleared: Boolean get() = bricks.none { it }
-
-    fun move(step: Int) { paddle = (paddle + step * 0.045f).coerceIn(PADDLE / 2, 1 - PADDLE / 2) }
-
-    /** The centre button serves the ball, or starts again when the game is over. */
-    fun serve() {
-        if (running) return
-        if (over || cleared) {
-            for (i in bricks.indices) bricks[i] = true
-            if (over) score = 0
-            lives = 3
-        }
-        ball = Offset(paddle, PADDLE_Y - 0.03f)
-        speed = Offset(if (paddle < 0.5f) 0.30f else -0.30f, -0.55f)
-        running = true
+/** A month of listening: how long, on which days, and to whom. */
+@Composable
+internal fun LcdListening(theme: LcdTheme, month: HeardMonth, more: Boolean, onTap: () -> Unit) {
+    if (month.isEmpty) {
+        LcdMessage(theme, month.name, "Aura counts what you listen to from now on. Come back after a few songs.", "Press MENU to go back")
+        return
     }
-
-    /** Moves the ball; [onHit] is called with true for a brick, false for a wall or the paddle. */
-    fun advance(seconds: Float, onHit: (Boolean) -> Unit) {
-        if (!running) { ball = Offset(paddle, PADDLE_Y - 0.03f); return }
-        val old = ball
-        var p = ball + speed * seconds
-        if (p.x < 0.02f || p.x > 0.98f) { speed = Offset(abs(speed.x) * if (p.x < 0.5f) 1 else -1, speed.y); p = Offset(p.x.coerceIn(0.02f, 0.98f), p.y); onHit(false) }
-        if (p.y < 0.03f) { speed = Offset(speed.x, abs(speed.y)); p = Offset(p.x, 0.03f); onHit(false) }
-        if (speed.y > 0 && old.y <= PADDLE_Y && p.y >= PADDLE_Y - 0.02f && abs(p.x - paddle) < PADDLE / 2 + 0.02f) {
-            // Where it lands on the paddle decides the angle
-            speed = Offset(((p.x - paddle) / (PADDLE / 2) * 0.62f).let { if (abs(it) < 0.08f) 0.08f * sign(speed.x) else it }, -abs(speed.y) - 0.004f)
-            p = Offset(p.x, PADDLE_Y - 0.02f); onHit(false)
+    val (number, word) = HeardMonth.big(month.seconds)
+    val sum = @Composable { modifier: Modifier ->
+        Column(modifier) {
+            LcdText(month.name, theme.inkSoft, 14)
+            LcdText(number, theme.ink, 58, Modifier.padding(top = 1.dp))
+            LcdText(word, theme.ink, 17)
+            DayBars(month, theme.mark, theme.ink.copy(alpha = 0.16f), Modifier.padding(top = 9.dp).fillMaxWidth().height(if (theme.tall) 34.dp else 46.dp))
         }
-        val row = ((p.y - TOP) / ROW_HEIGHT).let { if (it < 0) -1 else it.toInt() }
-        val column = (p.x * COLUMNS).toInt().coerceIn(0, COLUMNS - 1)
-        if (row in 0 until ROWS && bricks[row * COLUMNS + column]) {
-            bricks[row * COLUMNS + column] = false
-            speed = Offset(speed.x, -speed.y); score += (ROWS - row) * 5; onHit(true)
-            if (cleared) running = false
-        }
-        if (p.y > 1f) { lives--; running = false }
-        ball = p
     }
-
-    companion object {
-        const val COLUMNS = 10
-        const val ROWS = 5
-        const val TOP = 0.10f
-        const val ROW_HEIGHT = 0.062f
-        const val PADDLE = 0.19f
-        const val PADDLE_Y = 0.92f
+    val who = @Composable { modifier: Modifier ->
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            LcdText("Top artists", theme.inkSoft, 14)
+            month.topArtists(if (theme.tall) 2 else 4).forEach { a ->
+                Column {
+                    LcdText(a.name, theme.ink, 15)
+                    LcdText(HeardMonth.words(a.seconds), theme.inkSoft, 12, weight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize().background(theme.background).clickable(remember { MutableInteractionSource() }, null, onClick = onTap)) {
+        if (theme.tall) Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(10.dp)) { sum(Modifier.fillMaxWidth()); who(Modifier.fillMaxWidth()) }
+        else Row(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 9.dp), Arrangement.spacedBy(18.dp)) { sum(Modifier.weight(1f)); who(Modifier.weight(1f)) }
+        LcdText(if (more) "Center: songs. Wheel: months" else "Center: your top songs", theme.inkSoft, 12, Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp), weight = FontWeight.Medium)
     }
 }
 
+/** One little bar for every day of the month. */
 @Composable
-internal fun LcdBrick(theme: LcdTheme, game: BrickGame, onHit: (Boolean) -> Unit) {
-    LaunchedEffect(game) {
-        var last = 0L
-        while (true) withFrameNanos { t ->
-            if (last != 0L) game.advance(((t - last) / 1e9f).coerceAtMost(0.03f), onHit)
-            last = t
+internal fun DayBars(month: HeardMonth, on: Color, off: Color, modifier: Modifier) {
+    val days = remember(month.id) { java.time.YearMonth.parse(month.id).lengthOfMonth() }
+    Canvas(modifier) {
+        val most = (month.days.values.maxOrNull() ?: 0.0).coerceAtLeast(600.0)
+        val step = size.width / days
+        val w = step * 0.62f
+        for (d in 1..days) {
+            val h = ((month.days[d] ?: 0.0) / most).toFloat() * size.height
+            val x = (d - 1) * step
+            drawRect(off, Offset(x, size.height - 1.5.dp.toPx()), Size(w, 1.5.dp.toPx()))
+            if (h > 0f) h.coerceAtLeast(2.dp.toPx()).let { drawRect(on, Offset(x, size.height - it), Size(w, it)) }
         }
-    }
-    val colors = listOf(Color(0xFFD9453B), Color(0xFFEB8A2C), Color(0xFFE9C22E), Color(0xFF57AE3F), Color(0xFF3A86DB))
-    Box(Modifier.fillMaxSize().background(if (theme.color) Brush.verticalGradient(listOf(Color(0xFF101318), Color(0xFF232A36))) else theme.background)) {
-        Canvas(Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val gap = 1.dp.toPx()
-            for (r in 0 until BrickGame.ROWS) for (c in 0 until BrickGame.COLUMNS) if (game.bricks[r * BrickGame.COLUMNS + c]) {
-                val at = Offset(c * w / BrickGame.COLUMNS + gap, (BrickGame.TOP + r * BrickGame.ROW_HEIGHT) * h + gap)
-                val s = Size(w / BrickGame.COLUMNS - gap * 2, BrickGame.ROW_HEIGHT * h - gap * 2)
-                if (theme.color) {
-                    drawRect(Brush.verticalGradient(listOf(colors[r].lighter(0.25f), colors[r].darker(0.12f)), at.y, at.y + s.height), at, s)
-                } else drawRect(theme.ink.copy(alpha = 1f - r * 0.14f), at, s)
-            }
-            val fg = if (theme.color) Color(0xFFE9EDF3) else theme.ink
-            drawRect(fg, Offset((game.paddle - BrickGame.PADDLE / 2) * w, BrickGame.PADDLE_Y * h), Size(BrickGame.PADDLE * w, 6.dp.toPx()))
-            drawCircle(fg, 4.2.dp.toPx(), Offset(game.ball.x * w, game.ball.y * h))
-        }
-        val fg = if (theme.color) Color.White else theme.ink
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            LcdText("Score ${game.score}", fg, 13)
-            LcdText("Lives ${game.lives}", fg, 13)
-        }
-        if (!game.running) LcdText(
-            when { game.over -> "Game over. Press the center to play again"; game.cleared -> "All clear! Press the center"; else -> "Press the center, then turn the wheel" },
-            fg, 15, Modifier.align(Alignment.Center).padding(top = 60.dp, start = 26.dp, end = 26.dp), maxLines = 2, align = TextAlign.Center
-        )
     }
 }

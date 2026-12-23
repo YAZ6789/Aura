@@ -92,6 +92,7 @@ internal object SettingsIndex {
             SettingsCategory.MUSIC,
             Triple("spotify", "Connect your music", "spotify apple music link login permission notification access"),
             Triple("playlists", "Your playlists", "spotify library premium account liked songs albums client id itunes"),
+            Triple("listening", "Your listening", "stats statistics top songs artists month hours history"),
             Triple("files", "Songs on this phone", "import local audio files mp3 folder"),
             Triple("apps", "Open a music app", "spotify apple youtube samsung launch"),
             Triple("permissions", "What Aura can use", "permission allow access microphone notification overlay")
@@ -100,7 +101,9 @@ internal object SettingsIndex {
             SettingsCategory.COVER_DECKS,
             Triple("deck", "What's on the cover screen", "ipod record player vinyl turntable cassette tape deck outside front"),
             Triple("ipodModel", "iPod model", "classic mini nano video generation"),
-            Triple("ipodFinish", "iPod color", "finish silver black"),
+            Triple("ipodFinish", "iPod color", "finish silver black dark black graphite midnight green burgundy rose gold yellow teal"),
+            Triple("ipodDark", "iPod black screen", "dark night white text background color"),
+            Triple("ipodScreen", "iPod screen colors", "black and white color mono one-color original mini third generation"),
             Triple("backlight", "iPod screen light", "backlight timeout dim always on seconds"),
             Triple("turntable", "Record player design", "vinyl walnut turntable"),
             Triple("record", "Record", "vinyl black splatter picture disc album color"),
@@ -121,18 +124,21 @@ internal object SettingsIndex {
             SettingsCategory.WALLPAPERS,
             Triple("wallpaper", "Wallpaper", "background motion moving photo picture gallery image favorite heart liked"),
             Triple("clock", "Clock", "time style hidden big screen"),
-            Triple("tint", "Tint with the song's colors", "wallpaper glow color")
+            Triple("tint", "Tint with the song's colors", "wallpaper glow color"),
+            Triple("wallStrength", "Wallpaper strength", "calm soft strong contrast dim quiet"),
+            Triple("pieces", "Floating pieces", "petals snow bubbles embers stars particles moving calm")
         )
         add(
             SettingsCategory.EDGE_LIGHTING,
             Triple("lights", "Edge lights", "glow turn on off border rgb led"),
-            Triple("lightStyle", "Light style", "aurora comets pulse halo dashes plasma pattern"),
+            Triple("lightStyle", "Light style", "orbiting aurora halo liquid ribbons comets ripple beat pulse heartbeat sound wave equalizer sparkle pattern animation"),
             Triple("sides", "Which sides light up", "edges top bottom left right"),
             Triple("brightness", "Brightness", "intensity glow dim"),
             Triple("size", "Size", "thickness width"),
             Triple("softness", "Softness", "blur sharp"),
             Triple("speed", "Speed", "fast slow motion"),
             Triple("beat", "Move with the beat", "music react bass drum kick audio"),
+            Triple("beatPart", "What the lights follow", "drums bass claps snare voice vocals hi-hats everything beat music"),
             Triple("sensitivity", "Beat sensitivity", "drum kick bass"),
             Triple("everyApp", "Show over other apps", "overlay everywhere system bottom edge only outside"),
             Triple("whilePlaying", "Only while music plays", "pause glow"),
@@ -160,6 +166,8 @@ internal object SettingsIndex {
         add(
             SettingsCategory.FOLD_POWER,
             Triple("flex", "Half-folded mode", "flex tabletop hinge laptop book"),
+            Triple("nightClock", "Night clock", "nightstand bedside lamp moon sleep dim light alarm"),
+            Triple("nightLight", "Night light", "cover screen closed lamp dim bright bedside sleep torch"),
             Triple("stayOpen", "Stay open when I close the phone", "fold close cover continue swipe lock"),
             Triple("opening", "Opening animation", "intro logo start splash launch"),
             Triple("awake", "Keep the screen on", "sleep timeout awake"),

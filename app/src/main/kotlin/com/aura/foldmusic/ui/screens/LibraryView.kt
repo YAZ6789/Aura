@@ -1187,15 +1187,16 @@ private fun SongArea(
                 }
             }
             if (layout == LibraryLayout.GRID) {
-                CoverGrid(covers, { onOpenAlbum(covers[it].key) }, unfolded, feel, Modifier.weight(1f))
+                CoverGrid(covers, { i -> covers.getOrNull(i)?.let { onOpenAlbum(it.key) } }, unfolded, feel, Modifier.weight(1f))
                 return@Column
             }
             AnimatedVisibility(layout == LibraryLayout.FLOW && covers.isNotEmpty(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 val start = remember(covers) { lines.firstOrNull { it.key == playing }?.let { l -> covers.indexOfFirst { it.key == l.track.album } }?.coerceAtLeast(0) ?: 0 }
                 CoverFlow(covers, start, feel, Modifier.fillMaxWidth().height((room * 0.5f).coerceIn(190.dp, 340.dp)), onSettle = { i ->
-                    val row = lines.indexOfFirst { it.track.album == covers[i].key }
+                    val album = covers.getOrNull(i)?.key
+                    val row = lines.indexOfFirst { it.track.album == album }
                     if (row >= 0) scope.launch { list.animateScrollToItem(row) }
-                }) { i -> lines.firstOrNull { it.track.album == covers[i].key }?.let(onPlay) }
+                }) { i -> covers.getOrNull(i)?.let { c -> lines.firstOrNull { it.track.album == c.key } }?.let(onPlay) }
             }
             SongTable(lines, sort, descending, onSort, selected, playing, isPlaying, list, unfolded, feel, onPlay, Modifier.weight(1f))
         }
@@ -1439,14 +1440,14 @@ private fun BrowseRow(name: String, on: Boolean, onClick: () -> Unit) = Box(
 @Composable
 private fun CollectionArea(items: List<LibraryCollection>, layout: LibraryLayout, artists: Boolean, unfolded: Boolean, feel: Feel, onOpen: (String) -> Unit, modifier: Modifier) {
     val covers = remember(items) { items.map { Cover(it.uri, it.title, it.subtitle, it.artworkUrl) } }
-    if (layout == LibraryLayout.GRID) return CoverGrid(covers, { onOpen(covers[it].key) }, unfolded, feel, modifier)
+    if (layout == LibraryLayout.GRID) return CoverGrid(covers, { i -> covers.getOrNull(i)?.let { onOpen(it.key) } }, unfolded, feel, modifier)
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val room = maxHeight
         Column(Modifier.fillMaxSize()) {
             AnimatedVisibility(layout == LibraryLayout.FLOW, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                CoverFlow(covers, 0, feel, Modifier.fillMaxWidth().height((room * 0.55f).coerceIn(190.dp, 360.dp)), onSettle = { scope.launch { list.animateScrollToItem(it) } }) { onOpen(covers[it].key) }
+                CoverFlow(covers, 0, feel, Modifier.fillMaxWidth().height((room * 0.55f).coerceIn(190.dp, 360.dp)), onSettle = { scope.launch { list.animateScrollToItem(it) } }) { i -> covers.getOrNull(i)?.let { onOpen(it.key) } }
             }
             Box(Modifier.weight(1f).ruled(60.dp)) {
                 LazyColumn(Modifier.fillMaxSize().padding(end = 26.dp), list) {
@@ -1501,10 +1502,11 @@ private fun CoverFlow(covers: List<Cover>, start: Int, feel: Feel, modifier: Mod
     val centre by remember(covers) { derivedStateOf { position.value.roundToInt().coerceIn(covers.indices) } }
     val settle by rememberUpdatedState(onSettle)
     val last = covers.lastIndex.toFloat()
+    val onShow by rememberUpdatedState(covers)
 
     fun glide(to: Int, velocity: Float = 0f) = scope.launch {
         position.animateTo(to.coerceIn(covers.indices).toFloat(), spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessLow), velocity)
-        settle(position.value.roundToInt())
+        if (onShow === covers) settle(position.value.roundToInt()) // the row may have changed on the way
     }
     LaunchedEffect(covers) { snapshotFlow { centre }.distinctUntilChanged().drop(1).collect { feel.detent() } }
 

@@ -202,13 +202,16 @@ class AuraMediaListenerService : NotificationListenerService(), SpotifyOnPhone {
         val activeAt = queue.indexOfFirst { it.queueId == activeId }
         val upcoming = (if (activeAt >= 0) queue.drop(activeAt + 1) else emptyList()).take(40).mapNotNull { q ->
             val t = q.description.title?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val by = q.description.subtitle?.toString().orEmpty()
+            q.description.iconBitmap?.let { if (app.controller.covers.peek(t, by) == null) app.controller.covers.keep(t, by, it) }
             Track(
                 id = "$QUEUE_ID_PREFIX${q.queueId}",
                 title = t,
-                artist = q.description.subtitle?.toString().orEmpty(),
+                artist = by,
                 album = "",
                 duration = 0.0,
-                source = sourceKind
+                source = sourceKind,
+                remoteArtworkUrl = q.description.iconUri?.toString()
             )
         }
         app.controller.setExternalQueue(upcoming)
