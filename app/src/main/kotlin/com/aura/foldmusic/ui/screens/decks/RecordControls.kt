@@ -1,16 +1,14 @@
 package com.aura.foldmusic.ui.screens.decks
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,8 +25,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -45,31 +43,33 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import kotlinx.coroutines.launch
 
-/** What you press on the record player. Each one does everything the others do. */
+/** What you press on the record player. */
 enum class RecordControls(val id: String, val title: String, val note: String) {
     KEYS("keys", "Keys", "Three keys that sink in when you press them"),
-    HIFI("hifi", "Hi-fi", "A switch to start, and a volume knob you turn"),
-    LEVER("lever", "Lever", "Push it sideways to skip, press it to start"),
-    GLASS("glass", "Glass", "Signs that light up in the album's color");
+    HIFI("hifi", "Hi-fi", "The front of an amplifier, with volume, shuffle and repeat"),
+    DJ("dj", "DJ deck", "A big start button, and a fader for the volume"),
+    ROUND("round", "Round", "Three round buttons, with a ring in the album's color");
 
     companion object {
         fun byId(id: String) = entries.firstOrNull { it.id == id } ?: KEYS
     }
 }
 
+/** What the buttons show, and what they do. [shuffle] and [repeat] are null while the music app has neither. */
+internal class Transport(
+    val playing: Boolean, val volume: Float, val shuffle: Boolean?, val repeat: Boolean?,
+    val back: () -> Unit, val startStop: () -> Unit, val next: () -> Unit, val turn: (Float) -> Unit, val detent: () -> Unit, val onShuffle: () -> Unit, val onRepeat: () -> Unit
+)
+
 @Composable
-internal fun RecordButtons(
-    kind: RecordControls, design: TurntableDesign, playing: Boolean, glow: Color, volume: Float,
-    onBack: () -> Unit, onStartStop: () -> Unit, onNext: () -> Unit, onVolume: (Float) -> Unit, onDetent: () -> Unit
-) {
-    Box(Modifier.widthIn(max = 340.dp).fillMaxWidth().height(62.dp), contentAlignment = Alignment.Center) {
+internal fun RecordButtons(kind: RecordControls, design: TurntableDesign, glow: Color, on: Transport) {
+    Box(Modifier.widthIn(max = if (kind == RecordControls.HIFI) 400.dp else 340.dp).fillMaxWidth().height(if (kind == RecordControls.KEYS) 62.dp else 72.dp), contentAlignment = Alignment.Center) {
         when (kind) {
-            RecordControls.KEYS -> KeyStrip(design, playing, onBack, onStartStop, onNext)
-            RecordControls.HIFI -> HiFi(design, playing, volume, onBack, onStartStop, onNext, onVolume, onDetent)
-            RecordControls.LEVER -> Lever(design, playing, onBack, onStartStop, onNext, onDetent)
-            RecordControls.GLASS -> Glass(playing, glow, onBack, onStartStop, onNext)
+            RecordControls.KEYS -> KeyStrip(design, on)
+            RecordControls.HIFI -> HiFi(design, on)
+            RecordControls.DJ -> DjDeck(design, on)
+            RecordControls.ROUND -> RoundButtons(design, glow, on)
         }
     }
 }
@@ -85,6 +85,18 @@ private val TurntableDesign.metal
         else -> Color(0xFFC6CACF)
     }
 
+/** The color of a key, and of what is printed on it. */
+private val TurntableDesign.cap
+    get() = when (this) {
+        TurntableDesign.MIDNIGHT -> Color(0xFF34373F)
+        TurntableDesign.WALNUT -> Color(0xFFD8D0C0)
+        TurntableDesign.CLUB -> Color(0xFFD5D8DC)
+        TurntableDesign.STUDIO -> Color(0xFFF6F5F1)
+        TurntableDesign.SUITCASE -> Color(0xFFF1E4C8)
+    }
+private val TurntableDesign.print get() = if (cap.luminance() > 0.4f) Color(0xFF26231F) else ink
+private val Engraved = Color(0xFF1B1C1F)
+
 /** Brass would get lost on a pale key. */
 private val TurntableDesign.lamp get() = if (this == TurntableDesign.WALNUT || this == TurntableDesign.SUITCASE) Color(0xFFE2471C) else accent
 
@@ -94,9 +106,23 @@ private fun DrawScope.slot(design: TurntableDesign, radius: CornerRadius) {
     drawRoundRect(Brush.verticalGradient(listOf(deep.darker(0.5f), deep)), cornerRadius = radius)
 }
 
+/** 0 is up, 1 is pressed in: down at once, and back a little slower. */
+@Composable
+private fun pressed(source: MutableInteractionSource): State<Float> {
+    val down by source.collectIsPressedAsState()
+    return animateFloatAsState(if (down) 1f else 0f, tween(if (down) 40 else 130), label = "press")
+}
+
 @Composable
 private fun Word(text: String, color: Color) =
     Text(text, color = color.copy(alpha = 0.80f), fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, maxLines = 1, softWrap = false)
+
+/** A small lamp that is on or off. */
+private fun DrawScope.lamp(color: Color, on: Boolean, at: Offset, r: Float) {
+    if (on) drawCircle(color.copy(alpha = 0.32f), r * 2.1f, at)
+    drawCircle(Color.Black.copy(alpha = 0.50f), r * 1.3f, at)
+    drawCircle(if (on) color else color.darker(0.65f), r, at)
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Keys
@@ -104,7 +130,7 @@ private fun Word(text: String, color: Color) =
 
 /** The keys of a record player: three of them side by side, let into the plinth. */
 @Composable
-private fun KeyStrip(design: TurntableDesign, playing: Boolean, onBack: () -> Unit, onStartStop: () -> Unit, onNext: () -> Unit) {
+private fun KeyStrip(design: TurntableDesign, on: Transport) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -115,9 +141,9 @@ private fun KeyStrip(design: TurntableDesign, playing: Boolean, onBack: () -> Un
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        DeckKey(design, "BACK", "Previous", Modifier.weight(1f), 8.dp, 2.dp, onBack) { drawTransport(it, -1) }
-        DeckKey(design, "START · STOP", "Play or pause", Modifier.weight(1.5f), 2.dp, 2.dp, onStartStop, lamp = playing) { drawTransport(it, if (playing) 2 else 0) }
-        DeckKey(design, "NEXT", "Next", Modifier.weight(1f), 2.dp, 8.dp, onNext) { drawTransport(it, 1) }
+        DeckKey(design, "BACK", "Previous", Modifier.weight(1f), 8.dp, 2.dp, on.back) { drawTransport(it, -1) }
+        DeckKey(design, "START · STOP", "Play or pause", Modifier.weight(1.5f), 2.dp, 2.dp, on.startStop, lamp = on.playing) { drawTransport(it, if (on.playing) 2 else 0) }
+        DeckKey(design, "NEXT", "Next", Modifier.weight(1f), 2.dp, 8.dp, on.next) { drawTransport(it, 1) }
     }
 }
 
@@ -127,16 +153,9 @@ private fun DeckKey(
     lamp: Boolean? = null, glyph: DrawScope.(Color) -> Unit
 ) {
     val source = remember { MutableInteractionSource() }
-    val down by source.collectIsPressedAsState()
-    val travel by animateFloatAsState(if (down) 1f else 0f, tween(if (down) 40 else 130), label = "key")
-    val cap = when (design) {
-        TurntableDesign.MIDNIGHT -> Color(0xFF34373F)
-        TurntableDesign.WALNUT -> Color(0xFFD8D0C0)
-        TurntableDesign.CLUB -> Color(0xFFD5D8DC)
-        TurntableDesign.STUDIO -> Color(0xFFF6F5F1)
-        TurntableDesign.SUITCASE -> Color(0xFFF1E4C8)
-    }
-    val print = if (cap.luminance() > 0.4f) Color(0xFF26231F) else design.ink
+    val travel by pressed(source)
+    val cap = design.cap
+    val print = design.print
     Column(
         modifier
             .fillMaxHeight()
@@ -173,23 +192,118 @@ private fun DeckKey(
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Hi-fi: a volume knob, a flip switch and two push buttons, like the front of an amplifier
+// Hi-fi: a metal front with a volume knob, three switches let into it side by side, and two small ones with lamps
 // ---------------------------------------------------------------------------------------------------------------------
 
 @Composable
-private fun HiFi(
-    design: TurntableDesign, playing: Boolean, volume: Float,
-    onBack: () -> Unit, onStartStop: () -> Unit, onNext: () -> Unit, onVolume: (Float) -> Unit, onDetent: () -> Unit
-) {
-    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.Bottom) {
-        VolumeKnob(volume, design.metal, design.ink, design.lamp, Modifier.weight(1f), onVolume, onDetent)
-        PushButton(design, "BACK", "Previous", Modifier.weight(1f), onBack) { drawTransport(it, -1, 0.14f) }
-        FlipSwitch(design, playing, Modifier.weight(1.45f), onStartStop)
-        PushButton(design, "NEXT", "Next", Modifier.weight(1f), onNext) { drawTransport(it, 1, 0.14f) }
+private fun HiFi(design: TurntableDesign, on: Transport) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().drawWithCache {
+            val r = CornerRadius(7.dp.toPx())
+            val face = Brush.verticalGradient(listOf(design.cap.lighter(0.10f), design.cap, design.cap.darker(0.12f)))
+            val rim = Brush.verticalGradient(listOf(Color.White.copy(alpha = if (design.cap.luminance() > 0.4f) 0.85f else 0.30f), Color.Black.copy(alpha = 0.25f)))
+            val outline = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, r)) }
+            onDrawBehind {
+                drawRoundRect(Color.Black.copy(alpha = 0.38f), Offset(0f, 2.5.dp.toPx()), size, r)
+                drawRoundRect(face, cornerRadius = r)
+                clipPath(outline) { drawRect(DeckTexture.brushed, alpha = if (design == TurntableDesign.STUDIO) 0.35f else 0.70f) }
+                drawRoundRect(rim, Offset(0.5f, 0.5f), Size(size.width - 1f, size.height - 1f), r, style = Stroke(1.dp.toPx()))
+                val inset = 6.5.dp.toPx()
+                for (x in listOf(inset, size.width - inset)) for (y in listOf(inset, size.height - inset)) {
+                    drawCircle(design.metal.darker(0.45f), 2.6.dp.toPx(), Offset(x, y))
+                    drawCircle(design.metal.lighter(0.12f), 2.1.dp.toPx(), Offset(x, y))
+                    drawLine(Color.Black.copy(alpha = 0.65f), Offset(x - 1.3.dp.toPx(), y - 0.8.dp.toPx()), Offset(x + 1.3.dp.toPx(), y + 0.8.dp.toPx()), 0.8.dp.toPx())
+                }
+            }
+        }.padding(horizontal = 6.dp)
+    ) {
+        // On the lower half of a phone in tent mode there is no room for the small ones
+        val small = maxWidth > 290.dp
+        val middle = if (maxWidth > 360.dp) 1.35f else 1.1f
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            VolumeKnob(on.volume, design.metal, design.print, design.lamp, Modifier.width(if (small) 62.dp else 54.dp), on.turn, on.detent)
+            Row(
+                Modifier.weight(1f).fillMaxHeight().drawBehind {
+                    // The dark opening the three switches sit in
+                    val at = Offset(3.dp.toPx(), 11.dp.toPx())
+                    val hole = Size(size.width - 6.dp.toPx(), 38.dp.toPx())
+                    val r = CornerRadius(5.dp.toPx())
+                    drawRoundRect(Color.White.copy(alpha = if (design.cap.luminance() > 0.4f) 0.80f else 0.16f), at + Offset(0f, 1.dp.toPx()), hole, r)
+                    drawRoundRect(Color(0xFF0C0D0F), at, hole, r)
+                }.padding(horizontal = 5.dp)
+            ) {
+                FrontSwitch(design, "BACK", "Previous", Modifier.weight(1f), on.back) { drawTransport(it, -1, 0.17f) }
+                FrontSwitch(design, if (on.playing) "PAUSE" else "PLAY", "Play or pause", Modifier.weight(middle), on.startStop, lit = on.playing) { drawTransport(it, if (on.playing) 2 else 0, 0.17f) }
+                FrontSwitch(design, "NEXT", "Next", Modifier.weight(1f), on.next) { drawTransport(it, 1, 0.17f) }
+            }
+            if (small && on.shuffle != null) SmallSwitch(design, "SHUFFLE", "Shuffle", on.shuffle, on.onShuffle)
+            if (small && on.repeat != null) SmallSwitch(design, "REPEAT", "Repeat", on.repeat, on.onRepeat)
+        }
+    }
+}
+
+/** One of the three in the dark opening. [lit] has a strip of light across its top while the music plays. */
+@Composable
+private fun FrontSwitch(design: TurntableDesign, word: String, label: String, modifier: Modifier, onClick: () -> Unit, lit: Boolean? = null, glyph: DrawScope.(Color) -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val travel by pressed(source)
+    Column(
+        modifier.fillMaxHeight().semantics(mergeDescendants = true) { contentDescription = label }.clickable(source, null, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(Modifier.padding(start = 1.dp, end = 1.dp, top = 13.dp).fillMaxWidth().height(34.dp).drawBehind {
+            val m = design.metal
+            val r = CornerRadius(3.5.dp.toPx())
+            val sink = travel * 1.5.dp.toPx()
+            val face = Size(size.width, size.height - 2.5.dp.toPx())
+            drawRoundRect(m.darker(0.45f), Offset(0f, sink), Size(size.width, size.height - sink), r)
+            drawRoundRect(Brush.verticalGradient(listOf(m.lighter(0.38f), m.lighter(0.08f), m.darker(0.12f))), Offset(0f, sink), face, r)
+            drawRoundRect(Color.White.copy(alpha = 0.55f * (1f - travel)), Offset(0.5f, sink + 0.5f), Size(face.width - 1f, face.height - 1f), r, Stroke(0.7.dp.toPx()))
+            drawRoundRect(Color.Black.copy(alpha = 0.16f * travel), Offset(0f, sink), face, r)
+            if (lit != null) {
+                val strip = Size(20.dp.toPx(), 2.6.dp.toPx())
+                val at = Offset((size.width - strip.width) / 2, sink + 3.6.dp.toPx())
+                if (lit) drawRoundRect(design.lamp.copy(alpha = 0.30f), at - Offset(2.dp.toPx(), 2.dp.toPx()), Size(strip.width + 4.dp.toPx(), strip.height + 4.dp.toPx()), CornerRadius(3.dp.toPx()))
+                drawRoundRect(if (lit) design.lamp else Color(0xFF3A3B3E), at, strip, CornerRadius(strip.height / 2))
+            }
+        }.graphicsLayer { translationY = travel * 1.5.dp.toPx() + (if (lit != null) 2.dp.toPx() else 0f) }.drawBehind { glyph(Engraved) })
+        Spacer(Modifier.height(5.dp))
+        Word(word, design.print)
+    }
+}
+
+/** A small round one with a lamp over it that says whether it is on. */
+@Composable
+private fun SmallSwitch(design: TurntableDesign, word: String, label: String, on: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val travel by pressed(source)
+    Column(
+        Modifier.width(48.dp).fillMaxHeight().semantics(mergeDescendants = true) { contentDescription = label }.toggleable(on, source, null, role = Role.Switch) { onClick() },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(Modifier.padding(top = 5.dp).size(48.dp, 47.dp).drawBehind {
+            lamp(design.lamp, on, Offset(center.x, 6.dp.toPx()), 2.3.dp.toPx())
+            val at = Offset(center.x, 29.dp.toPx())
+            val m = design.metal
+            val r = 11.dp.toPx()
+            drawCircle(Color(0xFF0C0D0F), r + 2.dp.toPx(), at)
+            drawCircle(Brush.verticalGradient(listOf(m.lighter(0.42f), m, m.darker(0.22f)), at.y - r, at.y + r), r - travel * 0.6.dp.toPx(), at)
+            // Turned on a lathe: a shallow dish in the middle
+            drawCircle(Brush.verticalGradient(listOf(m.darker(0.16f), m.lighter(0.26f)), at.y - r * 0.68f, at.y + r * 0.68f), r * 0.66f, at)
+            drawCircle(Color.Black.copy(alpha = 0.18f * travel), r, at)
+        })
+        Word(word, design.print)
     }
 }
 
 private const val SWEEP = 270f
+
+/** What a screen reader hears of the volume, and how it changes it. */
+private fun Modifier.volumeValue(volume: Float, turn: (Float) -> Unit) = semantics(mergeDescendants = true) {
+    contentDescription = "Volume"
+    progressBarRangeInfo = ProgressBarRangeInfo(volume, 0f..1f)
+    setProgress { turn(it.coerceIn(0f, 1f)); true }
+}
 
 @Composable
 internal fun VolumeKnob(volume: Float, metal: Color, ink: Color, lamp: Color, modifier: Modifier, onVolume: (Float) -> Unit, onDetent: () -> Unit) {
@@ -200,11 +314,7 @@ internal fun VolumeKnob(volume: Float, metal: Color, ink: Color, lamp: Color, mo
     val detent by rememberUpdatedState(onDetent)
     Column(
         modifier
-            .semantics(mergeDescendants = true) {
-                contentDescription = "Volume"
-                progressBarRangeInfo = ProgressBarRangeInfo(volume, 0f..1f)
-                setProgress { turn(it.coerceIn(0f, 1f)); true }
-            }
+            .volumeValue(volume, turn)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val first = awaitFirstDown()
@@ -263,199 +373,171 @@ internal fun VolumeKnob(volume: Float, metal: Color, ink: Color, lamp: Color, mo
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// DJ deck: a big start button and two round ones, as beside the platter of a club's record player, and a fader
+// ---------------------------------------------------------------------------------------------------------------------
+
 @Composable
-private fun PushButton(design: TurntableDesign, word: String, label: String, modifier: Modifier, onClick: () -> Unit, glyph: DrawScope.(Color) -> Unit) {
+private fun DjDeck(design: TurntableDesign, on: Transport) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val fader = maxWidth > 290.dp
+        Row(Modifier.fillMaxSize(), if (fader) Arrangement.Start else Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            StartStop(design, on)
+            Spacer(Modifier.width(8.dp))
+            RoundKey(design, "BACK", "Previous", on.back) { drawTransport(it, -1, 0.15f) }
+            RoundKey(design, "NEXT", "Next", on.next) { drawTransport(it, 1, 0.15f) }
+            if (fader) VolumeFader(design, on, Modifier.padding(start = 8.dp).weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun StartStop(design: TurntableDesign, on: Transport) {
     val source = remember { MutableInteractionSource() }
-    val down by source.collectIsPressedAsState()
-    val travel by animateFloatAsState(if (down) 1f else 0f, tween(if (down) 40 else 130), label = "push")
+    val travel by pressed(source)
+    val light by animateFloatAsState(if (on.playing) 1f else 0f, tween(260), label = "light")
     Column(
-        modifier.semantics(mergeDescendants = true) { contentDescription = label }.clickable(source, null, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(Modifier.size(50.dp).drawBehind {
+        Modifier.size(82.dp, 64.dp).semantics(mergeDescendants = true) { contentDescription = "Play or pause" }.clickable(source, null, onClick = on.startStop).drawBehind {
             val m = design.metal
-            val side = 36.dp.toPx()
-            val at = Offset((size.width - side) / 2, (size.height - side) / 2)
-            val sink = travel * 1.5.dp.toPx()
-            val r = CornerRadius(7.dp.toPx())
-            drawRoundRect(Color.Black.copy(alpha = 0.55f), at - Offset(2.dp.toPx(), 2.dp.toPx()), Size(side + 4.dp.toPx(), side + 4.dp.toPx()), CornerRadius(9.dp.toPx()))
-            drawRoundRect(m.darker(0.35f), at + Offset(0f, sink), Size(side, side - sink), r)
-            drawRoundRect(Brush.verticalGradient(listOf(m.lighter(0.30f), m, m.darker(0.14f)), at.y, at.y + side), at + Offset(0f, sink), Size(side, side - 2.5.dp.toPx()), r)
-            drawRoundRect(Color.White.copy(alpha = 0.40f * (1f - travel)), at + Offset(0f, sink), Size(side, side - 2.5.dp.toPx()), r, Stroke(0.7.dp.toPx()))
-            drawRoundRect(Color.Black.copy(alpha = 0.14f * travel), at + Offset(0f, sink), Size(side, side - sink), r)
-            glyph(Color(0xFF1B1C1F))
-        }.graphicsLayer { translationY = travel * 0.5.dp.toPx() })
+            val gap = 3.dp.toPx()
+            val r = CornerRadius(5.dp.toPx())
+            val sink = travel * 1.6.dp.toPx()
+            // Light comes up through the gap around it while the record turns
+            if (light > 0.01f) drawRoundRect(design.lamp.copy(alpha = 0.22f * light), Offset(-gap, -gap), Size(size.width + gap * 2, size.height + gap * 2), CornerRadius(10.dp.toPx()))
+            drawRoundRect(lerp(Color(0xFF0C0D0F), design.lamp, light * 0.85f), cornerRadius = CornerRadius(7.dp.toPx()))
+            val at = Offset(gap, gap + sink)
+            val face = Size(size.width - gap * 2, size.height - gap * 2 - 2.dp.toPx())
+            drawRoundRect(m.darker(0.45f), at, Size(face.width, size.height - gap * 2 - sink), r)
+            drawRoundRect(Brush.linearGradient(listOf(m.lighter(0.42f), m, m.darker(0.12f)), at, at + Offset(face.width, face.height)), at, face, r)
+            drawRoundRect(Color.White.copy(alpha = 0.60f * (1f - travel)), at + Offset(0.5f, 0.5f), Size(face.width - 1f, face.height - 1f), r, Stroke(0.8.dp.toPx()))
+            drawRoundRect(Color.Black.copy(alpha = 0.14f * travel), at, face, r)
+        }.graphicsLayer { translationY = travel * 1.6.dp.toPx() },
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+    ) {
+        Box(Modifier.size(44.dp, 26.dp).drawBehind { drawTransport(Engraved, if (on.playing) 2 else 0, 0.34f) })
+        Word("START · STOP", Engraved)
+    }
+}
+
+@Composable
+private fun RoundKey(design: TurntableDesign, word: String, label: String, onClick: () -> Unit, glyph: DrawScope.(Color) -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val travel by pressed(source)
+    Column(
+        Modifier.width(54.dp).fillMaxHeight().semantics(mergeDescendants = true) { contentDescription = label }.clickable(source, null, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+    ) {
+        Box(Modifier.size(48.dp).drawBehind {
+            val m = design.metal
+            val r = 20.dp.toPx()
+            val at = center + Offset(0f, travel * 1.2.dp.toPx())
+            drawCircle(Color(0xFF0C0D0F), r + 2.dp.toPx(), center)
+            drawCircle(m.darker(0.45f), r, center + Offset(0f, 1.2.dp.toPx()))
+            drawCircle(Brush.linearGradient(listOf(m.lighter(0.42f), m, m.darker(0.14f)), at - Offset(r, r), at + Offset(r, r)), r, at)
+            drawCircle(Color.White.copy(alpha = 0.55f * (1f - travel)), r - 0.5.dp.toPx(), at, style = Stroke(0.8.dp.toPx()))
+            drawCircle(Color.Black.copy(alpha = 0.14f * travel), r, at)
+        }.graphicsLayer { translationY = travel * 1.2.dp.toPx() }.drawBehind { glyph(Engraved) })
         Word(word, design.ink)
     }
 }
 
-/** Up is playing, down is stopped. */
+/** Slides like the pitch of a real one, and sets the volume. */
 @Composable
-private fun FlipSwitch(design: TurntableDesign, playing: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val source = remember { MutableInteractionSource() }
-    val up by animateFloatAsState(if (playing) 1f else -1f, spring(0.62f, 900f), label = "switch")
+private fun VolumeFader(design: TurntableDesign, on: Transport, modifier: Modifier) {
+    var hand by remember { mutableStateOf<Float?>(null) }
+    val shown by animateFloatAsState(hand ?: on.volume, if (hand != null) tween(0) else tween(180), label = "volume")
+    val now by rememberUpdatedState(on)
     Column(
-        modifier.semantics(mergeDescendants = true) { contentDescription = "Play or pause" }.clickable(source, null, onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally
+        modifier.fillMaxHeight().volumeValue(on.volume) { now.turn(it) }.pointerInput(Unit) {
+            val half = 11.dp.toPx()
+            awaitEachGesture {
+                val first = awaitFirstDown()
+                first.consume()
+                val way = size.width - half * 2
+                var v = now.volume
+                // Taken by its cap it stays under the finger; touched beside it, it comes there
+                val off = (first.position.x - half - v * way).let { if (abs(it) < half * 2) it else 0f }
+                var step = (v * 20).roundToInt()
+                fun to(x: Float) {
+                    v = ((x - off - half) / way).coerceIn(0f, 1f)
+                    hand = v
+                    val at = (v * 20).roundToInt()
+                    if (at != step) { step = at; now.detent(); now.turn(v) }
+                }
+                if (off == 0f) to(first.position.x)
+                while (true) {
+                    val e = awaitPointerEvent().changes.firstOrNull { it.id == first.id } ?: break
+                    if (!e.pressed) break
+                    e.consume()
+                    to(e.position.x)
+                }
+                if (hand != null) now.turn(v)
+                hand = null
+            }
+        },
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
     ) {
-        Box(Modifier.size(width = 78.dp, height = 50.dp).drawBehind {
-            val m = design.metal
-            val nut = 14.5.dp.toPx()
-            drawCircle(Color.Black.copy(alpha = 0.35f), nut * 1.04f, center + Offset(0f, 1.8.dp.toPx()))
-            // The six-sided nut that holds the switch in the plate
-            drawPath(Path().apply {
-                for (i in 0..5) { val a = (i * 60 + 30) * PI / 180; val p = center + Offset(cos(a).toFloat(), sin(a).toFloat()) * nut; if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) }
-                close()
-            }, Brush.verticalGradient(listOf(m.lighter(0.25f), m.darker(0.30f)), center.y - nut, center.y + nut))
-            drawCircle(m.darker(0.45f), nut * 0.66f)
-            drawCircle(Color(0xFF0D0E10), nut * 0.56f)
-            // The bat: thin where it leaves the nut, thick at the tip, shorter while it swings past the middle
-            val tip = center - Offset(0f, up * 17.dp.toPx())
-            val thin = 2.8.dp.toPx()
-            val thick = 5.4.dp.toPx()
-            drawCircle(Color.Black.copy(alpha = 0.30f), thick, tip + Offset(1.5.dp.toPx(), 2.5.dp.toPx()))
-            drawPath(Path().apply {
-                moveTo(center.x - thin, center.y); lineTo(tip.x - thick, tip.y); lineTo(tip.x + thick, tip.y); lineTo(center.x + thin, center.y); close()
-            }, Brush.horizontalGradient(listOf(m.darker(0.35f), m.lighter(0.45f), m.darker(0.25f)), center.x - thick, center.x + thick))
-            drawCircle(Brush.radialGradient(listOf(Color.White, m, m.darker(0.35f)), tip - Offset(thick * 0.3f, thick * 0.35f), thick * 1.5f), thick, tip)
-            // Lamp beside it
-            val lamp = Offset(center.x + 27.dp.toPx(), center.y)
-            if (playing) drawCircle(design.lamp.copy(alpha = 0.30f), 6.dp.toPx(), lamp)
-            drawCircle(Color.Black.copy(alpha = 0.55f), 3.8.dp.toPx(), lamp)
-            drawCircle(if (playing) design.lamp else design.lamp.darker(0.65f), 2.8.dp.toPx(), lamp)
+        Box(Modifier.fillMaxWidth().height(48.dp).drawBehind {
+            val w = 22.dp.toPx()
+            val way = size.width - w
+            for (i in 0..10) {
+                val x = w / 2 + way * i / 10
+                val long = if (i % 5 == 0) 5.dp.toPx() else 3.dp.toPx()
+                for (side in listOf(-1f, 1f)) drawLine(design.ink.copy(alpha = if (i % 5 == 0) 0.75f else 0.40f), Offset(x, center.y + side * 10.dp.toPx()), Offset(x, center.y + side * (10.dp.toPx() + long)), 1.dp.toPx())
+            }
+            val slit = Size(size.width - w * 0.4f, 5.dp.toPx())
+            val at = Offset(w * 0.2f, center.y - slit.height / 2)
+            drawRoundRect(Color.White.copy(alpha = if (design.pale) 0.75f else 0.16f), at + Offset(0f, 1.dp.toPx()), slit, CornerRadius(slit.height / 2))
+            drawRoundRect(Color(0xFF0A0B0C), at, slit, CornerRadius(slit.height / 2))
+            drawRoundRect(design.lamp.copy(alpha = 0.85f), Offset(w / 2, center.y - 1.dp.toPx()), Size(way * shown, 2.dp.toPx()), CornerRadius(1.dp.toPx()))
+            // The cap: ridged for the finger, with a line that shows where it stands
+            val x = way * shown
+            val cap = Size(w, 34.dp.toPx())
+            val top = center.y - cap.height / 2
+            val r = CornerRadius(3.dp.toPx())
+            drawRoundRect(Color.Black.copy(alpha = 0.40f), Offset(x + 1.dp.toPx(), top + 2.5.dp.toPx()), cap, r)
+            drawRoundRect(Brush.horizontalGradient(listOf(Color(0xFF4A4C51), Color(0xFF2A2B2F), Color(0xFF17181A)), x, x + w), Offset(x, top), cap, r)
+            for (i in listOf(-3, -2, 2, 3)) drawLine(Color.White.copy(alpha = 0.16f), Offset(x + w / 2 + i * 2.6.dp.toPx(), top + 4.dp.toPx()), Offset(x + w / 2 + i * 2.6.dp.toPx(), top + cap.height - 4.dp.toPx()), 0.9.dp.toPx())
+            drawLine(Color.White, Offset(x + w / 2, top + 3.dp.toPx()), Offset(x + w / 2, top + cap.height - 3.dp.toPx()), 1.8.dp.toPx())
+            drawRoundRect(Color.White.copy(alpha = 0.22f), Offset(x + 0.5f, top + 0.5f), Size(cap.width - 1f, cap.height - 1f), r, Stroke(0.7.dp.toPx()))
         })
-        Word("START · STOP", design.ink)
+        Word("VOLUME", design.ink)
     }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Lever: one sprung handle in a slot
+// Round: three hollowed buttons, the middle one in a ring of light
 // ---------------------------------------------------------------------------------------------------------------------
 
 @Composable
-private fun Lever(design: TurntableDesign, playing: Boolean, onBack: () -> Unit, onStartStop: () -> Unit, onNext: () -> Unit, onDetent: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val at = remember { Animatable(0f) }
-    val back by rememberUpdatedState(onBack)
-    val next by rememberUpdatedState(onNext)
-    val detent by rememberUpdatedState(onDetent)
-    val source = remember { MutableInteractionSource() }
-    val down by source.collectIsPressedAsState()
-    val travel by animateFloatAsState(if (down) 1f else 0f, tween(if (down) 40 else 130), label = "press")
-    fun flick(dir: Float, act: () -> Unit) {
-        act()
-        scope.launch { at.animateTo(dir, tween(90)); at.animateTo(0f, spring(0.55f, 700f)) }
-    }
-    BoxWithConstraints(
-        Modifier
-            .fillMaxWidth()
-            .height(56.dp)
-            .drawBehind { slot(design, CornerRadius(size.height / 2)) }
-            .ownsFinger()
-            .pointerInput(Unit) {
-                // Measured from the slot: the handle itself moves under the finger
-                val room = (size.width - 98.dp.toPx()) / 2
-                var x = 0f
-                var fired = false
-                fun home() { scope.launch { at.animateTo(0f, spring(0.55f, 700f)) } }
-                detectHorizontalDragGestures(
-                    onDragStart = { x = at.value; fired = false },
-                    onDragEnd = { home() }, onDragCancel = { home() }
-                ) { change, d ->
-                    change.consume()
-                    x = (x + d / room).coerceIn(-1f, 1f)
-                    scope.launch { at.snapTo(x) }
-                    // One song for each push; back to the middle before it can go again
-                    if (!fired && abs(x) > 0.6f) { fired = true; if (x < 0) back() else next() }
-                    if (fired && abs(x) < 0.25f) { fired = false; detent() }
-                }
-            }
-    ) {
-        val grip = 92.dp
-        val room = with(LocalDensity.current) { (maxWidth - grip - 6.dp).toPx() / 2 }
-        Row(Modifier.fillMaxSize()) {
-            LeverEnd("BACK", "Previous", -1, { (-at.value).coerceIn(0f, 1f) }, design, Alignment.CenterStart) { flick(-0.8f, back) }
-            LeverEnd("NEXT", "Next", 1, { at.value.coerceIn(0f, 1f) }, design, Alignment.CenterEnd) { flick(0.8f, next) }
-        }
-        Box(
-            Modifier
-                .align(Alignment.Center)
-                .graphicsLayer { translationX = at.value * room; translationY = travel * 1.dp.toPx() }
-                .size(grip, 50.dp)
-                .semantics { contentDescription = "Play or pause" }
-                .clickable(source, null, onClick = onStartStop)
-                .drawBehind {
-                    val m = design.metal
-                    val r = CornerRadius(size.height / 2)
-                    drawRoundRect(Color.Black.copy(alpha = 0.50f), Offset(0f, 2.dp.toPx() * (1f - travel)), size, r)
-                    drawRoundRect(Brush.verticalGradient(listOf(m.lighter(0.42f), m, m.darker(0.28f))), cornerRadius = r)
-                    drawRoundRect(DeckTexture.brushed, cornerRadius = r, alpha = 0.45f)
-                    drawRoundRect(Color.White.copy(alpha = 0.55f), Offset(0.5f, 0.5f), Size(size.width - 1f, size.height - 1f), r, Stroke(0.8.dp.toPx()))
-                    // Ridges for the thumb, either side of the sign
-                    for (side in listOf(-1f, 1f)) for (i in 0..2) {
-                        val x = center.x + side * (22 + i * 5).dp.toPx()
-                        val half = (12 - i * 2).dp.toPx()
-                        drawLine(Color.Black.copy(alpha = 0.42f), Offset(x, center.y - half), Offset(x, center.y + half), 1.6.dp.toPx(), StrokeCap.Round)
-                        drawLine(Color.White.copy(alpha = 0.60f), Offset(x + 1.3.dp.toPx(), center.y - half), Offset(x + 1.3.dp.toPx(), center.y + half), 0.8.dp.toPx(), StrokeCap.Round)
-                    }
-                    drawTransport(Color(0xFF1B1C1F), if (playing) 2 else 0, 0.17f)
-                    val lamp = Offset(center.x, size.height - 8.dp.toPx())
-                    drawCircle(if (playing) design.lamp else Color.Black.copy(alpha = 0.35f), 2.2.dp.toPx(), lamp)
-                }
-        )
-    }
-}
-
-@Composable
-private fun RowScope.LeverEnd(word: String, label: String, kind: Int, near: () -> Float, design: TurntableDesign, side: Alignment, onClick: () -> Unit) {
-    Box(
-        Modifier.weight(1f).fillMaxHeight().semantics(mergeDescendants = true) { contentDescription = label }.clickable(remember { MutableInteractionSource() }, null, onClick = onClick),
-        contentAlignment = side
-    ) {
-        Column(Modifier.padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(30.dp, 20.dp).drawBehind { drawTransport(lerp(Color(0xFFE9E6E0), design.accent, near()), kind, 0.34f) })
-            Word(word, Color(0xFFE9E6E0))
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Glass: signs behind a strip of smoked glass
-// ---------------------------------------------------------------------------------------------------------------------
-
-@Composable
-private fun Glass(playing: Boolean, glow: Color, onBack: () -> Unit, onStartStop: () -> Unit, onNext: () -> Unit) {
-    // A dark cover still has to light up on black
+private fun RoundButtons(design: TurntableDesign, glow: Color, on: Transport) {
+    // A dark cover still has to light up
     val light = if (glow.luminance() < 0.22f) lerp(glow, Color.White, 0.45f) else glow
-    Row(
-        Modifier.fillMaxWidth().height(56.dp).drawBehind {
-            val r = CornerRadius(14.dp.toPx())
-            drawRoundRect(Color.Black.copy(alpha = 0.30f), Offset(0f, 2.dp.toPx()), size, r)
-            drawRoundRect(Brush.verticalGradient(listOf(Color(0xFF1C1E22), Color(0xFF08090A))), cornerRadius = r)
-            // The room, mirrored across the upper corner
-            clipPath(Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, r)) }) {
-                drawPath(Path().apply { moveTo(0f, 0f); lineTo(size.width * 0.62f, 0f); lineTo(size.width * 0.46f, size.height); lineTo(0f, size.height); close() },
-                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.02f))))
-            }
-            drawRoundRect(Color.White.copy(alpha = 0.22f), Offset(0.5f, 0.5f), Size(size.width - 1f, size.height - 1f), r, Stroke(0.8.dp.toPx()))
-        }
-    ) {
-        GlassSign("Previous", light, false, onBack) { c -> drawTransport(c, -1, 0.17f) }
-        GlassSign("Play or pause", light, playing, onStartStop) { c -> drawTransport(c, if (playing) 2 else 0, 0.20f) }
-        GlassSign("Next", light, false, onNext) { c -> drawTransport(c, 1, 0.17f) }
+    Row(Modifier.widthIn(max = 270.dp).fillMaxSize(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
+        HollowButton(design, "Previous", 52.dp, null, on.back) { drawTransport(it, -1, 0.16f) }
+        HollowButton(design, "Play or pause", 72.dp, light.takeIf { on.playing }, on.startStop) { drawTransport(it, if (on.playing) 2 else 0, 0.17f) }
+        HollowButton(design, "Next", 52.dp, null, on.next) { drawTransport(it, 1, 0.16f) }
     }
 }
 
 @Composable
-private fun RowScope.GlassSign(label: String, light: Color, lit: Boolean, onClick: () -> Unit, glyph: DrawScope.(Color) -> Unit) {
+private fun HollowButton(design: TurntableDesign, label: String, side: Dp, light: Color?, onClick: () -> Unit, glyph: DrawScope.(Color) -> Unit) {
     val source = remember { MutableInteractionSource() }
-    val down by source.collectIsPressedAsState()
-    // Lights at once, and dies away slowly like a filament
-    val on by animateFloatAsState(if (down || lit) 1f else 0f, tween(if (down) 60 else 520), label = "light")
+    val travel by pressed(source)
+    val on by animateFloatAsState(if (light != null) 1f else 0f, tween(420), label = "light")
+    val kept = remember { arrayOf(Color.Transparent) }
+    if (light != null) kept[0] = light
     Box(
-        Modifier.weight(1f).fillMaxHeight().semantics { contentDescription = label }.clickable(source, null, onClick = onClick).drawBehind {
-            if (on > 0.01f) drawCircle(Brush.radialGradient(listOf(light.copy(alpha = 0.50f * on), light.copy(alpha = 0.14f * on), Color.Transparent), center, size.height * 0.62f), size.height * 0.62f)
-            glyph(lerp(Color.White.copy(alpha = 0.72f), lerp(light, Color.White, 0.45f), on))
+        Modifier.size(side).semantics { contentDescription = label }.clickable(source, null, onClick = onClick).drawBehind {
+            val c = design.cap
+            val r = size.minDimension / 2 - 4.dp.toPx()
+            if (on > 0.01f) drawCircle(Brush.radialGradient(0.70f to kept[0].copy(alpha = 0.42f * on), 1f to Color.Transparent, center = center, radius = r + 9.dp.toPx()), r + 9.dp.toPx())
+            drawCircle(lerp(if (design.pale) design.plinth.darker(0.55f) else Color(0xFF08090A), kept[0], on), r + 2.6.dp.toPx())
+            // The rim stands up, the inside is hollow: the light falls the other way round on it
+            drawCircle(Brush.verticalGradient(listOf(c.lighter(0.30f), c.darker(0.22f)), center.y - r, center.y + r), r)
+            val inner = r * (0.86f - 0.02f * travel)
+            drawCircle(Brush.verticalGradient(listOf(c.darker(0.20f + 0.10f * travel), c.lighter(0.10f)), center.y - inner, center.y + inner), inner)
+            glyph(design.print)
         }
     )
 }
@@ -474,7 +556,7 @@ private fun DrawScope.drawTransport(color: Color, kind: Int, scale: Float = 0.30
     }
 }
 
-/** One set of controls on its own piece of plinth, for choosing between them. */
+/** One set of buttons on its own piece of plinth, for choosing between them. */
 @Composable
 internal fun RecordControlsSample(kind: RecordControls, design: TurntableDesign, glow: Color, volume: Float, modifier: Modifier) {
     val none = {}
@@ -486,6 +568,6 @@ internal fun RecordControlsSample(kind: RecordControls, design: TurntableDesign,
             if (design == TurntableDesign.CLUB) drawRect(DeckTexture.brushed, alpha = 0.95f)
         }
     }.padding(horizontal = 16.dp, vertical = 14.dp), contentAlignment = Alignment.Center) {
-        RecordButtons(kind, design, true, glow, volume, none, none, none, {}, none)
+        RecordButtons(kind, design, glow, Transport(true, volume, shuffle = true, repeat = false, none, none, none, {}, none, none, none))
     }
 }

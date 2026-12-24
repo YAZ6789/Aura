@@ -27,15 +27,15 @@ Aura plays through the Spotify app on your phone. It also shows and controls wha
 
 **Phone closed**
 - **iPod:** six models, from the first one of 2001 to the nano, with a wheel that really turns, plus games, a song quiz and your listening stats.
-- **Record player:** lift the arm, change the record, pick a pressing in the album's colors.
+- **Record player:** lift the arm, slide the record into its sleeve and flick through your covers. The one you stop at comes out and plays by itself, or pull one out by hand. Five designs, four kinds of buttons, and pressings in the album's colors.
 - **Tape player:** six designs with real reels, and mixtapes with labels you write by hand.
 - **Mini player:** the big player made small, with its own background and edge lights. Tap the artist or the album to go there, or look through your playlists and search.
 - Swipe up from the bottom edge and rest there to change players. The colors and designs of each one lie under its card; for the iPod, first the model and then its colors. Hold a quiet part of a player and its own settings open.
 
 **Phone open**
-- Every player has an inner screen of its own: the iPod opens to iTunes, the record player to a big one with lyrics, the tape player to a boombox whose speakers jump with the beat, and the mini player to the big player. The same swipe up changes them, and Settings can keep one of them as the default.
+- Every player has an inner screen of its own: the iPod opens to iTunes, the record player to a big one, the tape player to a boombox whose speakers jump with the beat, and the mini player to the big player. The same swipe up changes them, and Settings can keep one of them as the default.
 - **iTunes**, silver or dark: the covers beside your songs, how often you played each and when last, a Top 25 that fills itself, lyrics if you want them, and a visualizer. An iPod can be brought up in its dock.
-- On the inner record player, slide the record into its sleeve and all your covers come out of it: albums, playlists and mixtapes. Pick one and close the phone, or play it there.
+- **The inner record player** has pages beside the record: swipe between the lyrics, the playlist and more albums. Slide the record into its sleeve and all your covers come out of it: albums, playlists and mixtapes. Pick one and close the phone, or play it there.
 - Lyrics that follow the song, Up Next, a page about the artist, and your month of listening as a record sleeve.
 - **Settings** has a page for the inner screen, one for the outer screen and one for tent mode. Each player has its own page there, and everything else is about all of Aura.
 - **Tent mode:** half open, it stands on the table as a record player, a tape player or a night clock.

@@ -99,6 +99,7 @@ import com.aura.foldmusic.models.ShelfTab
 import com.aura.foldmusic.models.formatPlaybackTime
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.services.LibraryCollection
 import com.aura.foldmusic.services.LibraryTrack
 import com.aura.foldmusic.ui.components.AuraImageCache
 import com.aura.foldmusic.ui.components.LocalSeen
@@ -108,7 +109,6 @@ import com.aura.foldmusic.ui.screens.CoversView
 import com.aura.foldmusic.ui.screens.HeartKey
 import com.aura.foldmusic.ui.screens.ShelfMotion
 import com.aura.foldmusic.ui.screens.Sleeve
-import com.aura.foldmusic.ui.screens.SyncedLyricsView
 import com.aura.foldmusic.ui.screens.canLike
 import com.aura.foldmusic.ui.screens.sleeves
 import kotlin.math.PI
@@ -284,7 +284,19 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, at: DeckP
         if (!s.isNow) controller.playFromLibrary(s.key, track?.uri)
         putBack()
     }
-    BackHandler(enabled = swap.open && LocalSeen.current) { if (facing) facing = false else { if (swap.place == RecordPlace.SLEEVE) swap.pull(null); putBack() } }
+    /** An album from beside the record: the old record goes to its [tile], and the new one comes from there. */
+    fun putOn(c: LibraryCollection, tile: LayoutCoordinates?) {
+        val stage = swap.stage?.takeIf { it.isAttached } ?: return controller.play(c)
+        val w = stage.size.width.toFloat()
+        val from = tile?.takeIf { it.isAttached }
+        controller.haptics.deckSwitchThump(haptics)
+        swap.change(
+            Sleeve(c.uri, c.title, c.subtitle, c.artworkUrl), AuraImageCache.peek(c.artworkUrl),
+            if (from != null) stage.localPositionOf(from, Offset(from.size.width / 2f, from.size.width / 2f)) - ArmGeometry.spindle * w else Offset(w, 0f),
+            if (from != null) from.size.width / (w * ArmGeometry.VINYL * 2) else 0.3f, there = { controller.play(c) }
+        ) { controller.haptics.needleDrop(haptics) }
+    }
+    BackHandler(enabled = swap.open && LocalSeen.current) { if (facing) facing = false else putBack() }
 
     val stage: @Composable (Dp) -> Unit = { w ->
         Box(
@@ -340,10 +352,11 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, at: DeckP
         }
     }
 
-    // Beside the record there is room for all the lyrics, under it only for a line
+    // Beside the record there is room for the lyrics, the playlist and albums, under it only for a line
     val panel: @Composable (Modifier, Boolean) -> Unit = { modifier, words ->
         Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
-            val heart = inside && canLike(state, controller)
+            val likes = canLike(state, controller)
+            val heart = inside && likes
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (heart) Spacer(Modifier.size(52.dp))
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -365,7 +378,7 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, at: DeckP
                 )
             } else {
                 val line = state.activeLyricIndex?.let { state.currentLyrics.getOrNull(it)?.text }.orEmpty()
-                if (words) SyncedLyricsView(state, controller, compactMode = true, Modifier.weight(1f).padding(top = 10.dp, bottom = 14.dp), design.ink)
+                if (words) RecordSide(state, controller, design, Modifier.weight(1f).padding(bottom = 12.dp), ::putOn)
                 else if (state.currentLyrics.isNotEmpty() && at != DeckPlace.TABLE) Box(Modifier.height(22.dp), contentAlignment = Alignment.Center) {
                     PanelText(line, design.ink, 16f, FontWeight.SemiBold)
                 }
@@ -381,13 +394,18 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, at: DeckP
             }
             fun click(action: () -> Unit): () -> Unit = { controller.haptics.mechanicalClick(haptics); action() }
             RecordButtons(
-                RecordControls.byId(state.glowSettings.recordControlsId), design, playing, glow, state.volume,
-                onBack = click { controller.previousTrack() },
-                onStartStop = click { if (state.hasActiveTrack) controller.togglePlayPause() else controller.connectSpotify() },
-                onNext = click { controller.nextTrack() },
-                onVolume = controller::updateVolume,
-                onDetent = { controller.haptics.faderDetent(haptics) }
+                RecordControls.byId(state.glowSettings.recordControlsId), design, glow,
+                Transport(
+                    playing, state.volume, state.isShuffleEnabled.takeIf { state.canShuffle || likes }, state.isRepeatEnabled.takeIf { state.canShuffle || likes },
+                    back = click { controller.previousTrack() },
+                    startStop = click { if (state.hasActiveTrack) controller.togglePlayPause() else controller.connectSpotify() },
+                    next = click { controller.nextTrack() },
+                    turn = controller::updateVolume,
+                    detent = { controller.haptics.faderDetent(haptics) },
+                    onShuffle = click(controller::toggleShuffle), onRepeat = click(controller::toggleRepeat)
+                )
             )
+            if (words) Spacer(Modifier.height(8.dp))
             ChangeRecord(design, art, glow, click { tuck() })
         }
     }
@@ -405,11 +423,12 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, at: DeckP
                 onTab = { p -> if (p != playlists) { controller.haptics.faderDetent(haptics); controller.updateGlowSettings { it.copy(shelfShowsPlaylists = p, shelfTab = if (p) ShelfTab.PLAYLISTS else ShelfTab.ALBUMS) } } },
                 onTick = { speed -> controller.haptics.clickWheelTick(haptics, speed) },
                 onPull = { controller.haptics.deckSwitchThump(haptics); take(it) },
+                onPeek = { controller.haptics.deckSwitchThump(haptics); swap.peek(it, it.art ?: AuraImageCache.peek(it.artworkUrl)) },
                 onRelease = { if (swap.isOver((swap.stage?.size?.width ?: 0).toFloat())) play(it) else swap.tuck() },
                 onTap = { take(it); play(it) },
                 onTurn = { controller.haptics.mechanicalClick(haptics); controller.spotify.loadTracks(it.key); turned = it; facing = true },
                 onConnect = { controller.openSettings(SettingsCategory.MUSIC) },
-                onClose = { if (swap.place == RecordPlace.SLEEVE) swap.pull(null); putBack() }
+                onClose = ::putBack
             )
         }
     }
@@ -429,7 +448,7 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, at: DeckP
             val edge = when (at) { DeckPlace.TABLE -> 28.dp; DeckPlace.OUTER -> 54.dp; DeckPlace.INNER -> 60.dp }
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 stage(stageW)
-                lower(Modifier.weight(1f).padding(start = 32.dp, end = 28.dp, bottom = edge, top = edge).fillMaxSize(), stageW, inside && state.glowSettings.showLyrics)
+                lower(Modifier.weight(1f).padding(start = 32.dp, end = 28.dp, bottom = edge, top = edge).fillMaxSize(), stageW, inside)
             }
         } else {
             Column(Modifier.fillMaxSize().padding(top = top), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -456,7 +475,6 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, at: DeckP
         }
         if (inside) CoversView(state.showShelf, out, controller, { swap.cover?.takeIf { it.isAttached }?.let { room?.localBoundingBoxOf(it, clipBounds = false) } }) {
             // Another record may have been chosen meanwhile. It is the one that comes out now
-            if (swap.place == RecordPlace.SLEEVE) swap.pull(null)
             if (swap.open) putBack()
         }
     }

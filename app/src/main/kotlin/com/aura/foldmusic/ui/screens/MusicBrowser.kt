@@ -193,15 +193,15 @@ private fun ShelvesPage(state: AuraUiState, library: SpotifyLibraryState, contro
 
 /** A picture with its name under it: a playlist, an album or an artist. */
 @Composable
-internal fun CollectionTile(c: LibraryCollection, size: Dp, round: Boolean = false, onClick: () -> Unit) = CollectionTile(c.title, c.subtitle, c.artworkUrl, size, round, c.uri == SpotifyLibrary.LIKED, onClick)
+internal fun CollectionTile(c: LibraryCollection, size: Dp, round: Boolean = false, onClick: () -> Unit) = CollectionTile(c.title, c.subtitle, c.artworkUrl, size, round, c.uri == SpotifyLibrary.LIKED, onClick = onClick)
 
 @Composable
-internal fun CollectionTile(title: String, note: String, url: String?, size: Dp, round: Boolean = false, liked: Boolean = false, onClick: () -> Unit) = Column(
+internal fun CollectionTile(title: String, note: String, url: String?, size: Dp, round: Boolean = false, liked: Boolean = false, ink: Color = Color.White, onClick: () -> Unit) = Column(
     Modifier.width(size).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick), horizontalAlignment = if (round) Alignment.CenterHorizontally else Alignment.Start
 ) {
     if (liked) HeartTile(size) else PictureTile(url, title, size, corner = if (round) size / 2 else 10.dp)
-    Text(title, Modifier.padding(top = 7.dp, start = 2.dp, end = 2.dp), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    if (!round) Text(note, Modifier.padding(start = 2.dp, bottom = 4.dp), color = Quiet, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(title, Modifier.padding(top = 7.dp, start = 2.dp, end = 2.dp), color = ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (!round) Text(note, Modifier.padding(start = 2.dp, bottom = 4.dp), color = ink.copy(alpha = 0.66f), fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 /** Liked Songs have no picture of their own. */
@@ -221,8 +221,7 @@ private fun SongsPage(of: LibraryCollection, state: AuraUiState, library: Spotif
         controller.haptics.mechanicalClick(state.glowSettings.hapticControls)
         controller.playFromLibrary(of.uri, track, shuffle)
     }
-    // The same song can be in a playlist twice, and a list can't have the same key twice
-    val keys = remember(songs) { val seen = HashMap<String, Int>(); songs.orEmpty().map { "${it.uri}#${seen.merge(it.uri, 1, Int::plus)}" } }
+    val keys = remember(songs) { uniqueKeys(songs.orEmpty()) { it.uri } }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             BackKey(onBack)
@@ -253,7 +252,7 @@ private fun SongsPage(of: LibraryCollection, state: AuraUiState, library: Spotif
     }
 }
 
-private fun isOn(t: LibraryTrack, state: AuraUiState) = state.currentTrack?.let { it.title.equals(t.title, true) && it.artist.contains(t.mainArtist, true) } == true
+internal fun isOn(t: LibraryTrack, state: AuraUiState) = state.currentTrack?.let { it.title.equals(t.title, true) && it.artist.contains(t.mainArtist, true) } == true
 
 // ---- Search ----------------------------------------------------------------------------------------------------------
 

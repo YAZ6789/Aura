@@ -55,6 +55,7 @@ import com.aura.foldmusic.services.LibraryCollection
 import com.aura.foldmusic.services.LibraryTrack
 import com.aura.foldmusic.services.LyricsService
 import com.aura.foldmusic.services.MusicPlace
+import com.aura.foldmusic.services.SpotifyLibraryState
 import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
 import com.aura.foldmusic.ui.components.AuraImageCache
@@ -72,6 +73,13 @@ internal fun songsBy(name: String, tracks: Map<String, List<LibraryTrack>>): Lis
     return tracks.entries.flatMap { (from, list) -> list.filter { it.mainArtist.equals(name, true) }.map { from to it } }.filter { seen.add(LyricsService.normalizeTitle(it.second.title).lowercase()) }
 }
 
+/** The artist called [name] on Spotify, whose albums are on their way too; null until they are found. */
+@Composable
+internal fun rememberPerson(name: String, library: SpotifyLibraryState, controller: AuraController): LibraryCollection? =
+    produceState(library.artists.firstOrNull { it.title.equals(name, true) }, name) {
+        value = if (name.isBlank()) null else controller.spotify.findArtist(name)?.also { controller.spotify.loadArtistAlbums(it.uri) }
+    }.value
+
 /** An artist: their picture, their songs in your library, what they are known for, and their records. The songs play, the records open. */
 @Composable
 internal fun ArtistPage(name: String, state: AuraUiState, controller: AuraController, onBack: () -> Unit, onOpen: (MusicPlace) -> Unit) {
@@ -80,9 +88,7 @@ internal fun ArtistPage(name: String, state: AuraUiState, controller: AuraContro
     val playing = remember(state.currentTrack?.artist) { LyricsService.normalizeArtist(state.currentTrack?.artist.orEmpty()).equals(name, true) }
     val known by produceState(state.currentArtistProfile.takeIf { playing }, name, state.currentArtistProfile) { value = state.currentArtistProfile.takeIf { playing } ?: value ?: controller.details.artist(name) }
     val profile = known
-    val person by produceState<LibraryCollection?>(library.artists.firstOrNull { it.title.equals(name, true) }, name) {
-        value = controller.spotify.findArtist(name)?.also { controller.spotify.loadArtistAlbums(it.uri) }
-    }
+    val person = rememberPerson(name, library, controller)
     val yours by produceState(emptyList<Pair<String, LibraryTrack>>(), name, library.tracks) {
         value = withContext(Dispatchers.Default) { songsBy(name, library.tracks) }.take(5)
     }

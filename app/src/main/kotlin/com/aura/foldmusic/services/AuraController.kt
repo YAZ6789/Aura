@@ -950,7 +950,7 @@ class AuraController(private val context: Context) {
                 picked = null, showShelf = false, activeSource = MusicSourceKind.SPOTIFY, activeAppDisplayName = "Spotify",
                 tracks = listOf(stand) + it.tracks.filterNot { t -> t.id.startsWith(PICK_ID) }, currentIndex = 0, isPlaying = false,
                 currentTime = 0.0, duration = stand.duration, currentLyrics = emptyList(), currentArtistProfile = null, currentArtwork = AuraImageCache.peek(stand.remoteArtworkUrl),
-                isFetchingLyrics = true, externalQueue = emptyList(), isShuffleEnabled = shuffle || it.isShuffleEnabled
+                isFetchingLyrics = true, startedFrom = collection, externalQueue = emptyList(), isShuffleEnabled = shuffle || it.isShuffleEnabled
             )
         }
         scope.launch {

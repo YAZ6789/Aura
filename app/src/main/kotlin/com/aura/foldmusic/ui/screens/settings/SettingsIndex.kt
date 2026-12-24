@@ -182,7 +182,7 @@ internal object SettingsIndex {
             SettingsCategory.OUTER_RECORD,
             Triple("turntable", "Record player design", "vinyl walnut turntable"),
             Triple("record", "Record", "vinyl black splatter picture disc album color"),
-            Triple("recordButtons", "Record player buttons", "vinyl controls keys hi-fi switch volume knob lever glass")
+            Triple("recordButtons", "Record player buttons", "vinyl controls keys hi-fi amplifier volume knob shuffle repeat dj deck fader round start stop")
         )
         add(SettingsCategory.OUTER_TAPE, Triple("tape", "Tape player design", "cassette deck theme boombox"))
         add(

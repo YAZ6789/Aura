@@ -53,6 +53,8 @@ data class AuraUiState(
     /** Whether the lyrics say when each word is sung. If not, Aura made up the times of the words. */
     val areWordsTimed: Boolean = false,
     val isFetchingLyrics: Boolean = false,
+    /** The playlist or album that Aura put on last. What is playing may be from somewhere else by now. */
+    val startedFrom: String = "",
     val lyricOffset: Double = 0.0,
     val batteryStatus: BatteryStatus = BatteryStatus.pluggedIn,
     val isAppMinimized: Boolean = false,

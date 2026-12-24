@@ -258,6 +258,7 @@ internal fun AboutPage(state: AuraUiState, controller: AuraController) {
         Column(Modifier.findable("gestures").padding(horizontal = Edge), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Tip("Settings", "Hold any quiet part of a player, and its own settings open. On the iPod, hold the center button.")
             Tip("Change players", "Swipe up from the bottom edge and rest there. Then swipe through the players and tap the one you want.")
+            Tip("Change the record", "Put it in its sleeve, flick through the others and let go: the one that stops in front goes on by itself. A tap takes any of them at once.")
             Tip("Pick for later", "On the inner record player, slide the record into its sleeve. Pick one of your covers and close the phone: it starts to play.")
         }
     }

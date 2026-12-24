@@ -327,6 +327,9 @@ internal class ShelfMotion(val spread: () -> Float = { 1f }) {
 
     fun stop() { gliding?.cancel() }
 
+    /** Waits until it has come to rest. */
+    suspend fun rest() { gliding?.join() }
+
     fun drag(steps: Float) {
         val beyond = (position <= 0f && steps < 0) || (position >= last && steps > 0)
         position = (position + steps * (if (beyond) 0.3f else 1f)).coerceIn(-0.4f, last + 0.4f) // harder to pull past either end

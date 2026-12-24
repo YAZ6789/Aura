@@ -45,13 +45,15 @@ internal fun Modifier.softEnd(from: Float = 0.90f): Modifier = graphicsLayer(com
     drawRect(Brush.verticalGradient(from to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
 }
 
+/** The same song can be in a playlist or a queue twice, and a list can't have the same key twice. */
+internal fun <T> uniqueKeys(songs: List<T>, name: (T) -> String): List<String> { val seen = HashMap<String, Int>(); return songs.map { name(it).let { n -> "$n#${seen.merge(n, 1, Int::plus)}" } } }
+
 /** What plays next, told by its covers: the next song large, the ones after it in line. */
 @Composable
 fun QueueView(state: AuraUiState, controller: AuraController, onImportLocalAudio: () -> Unit, modifier: Modifier = Modifier) {
     val songs = state.upcomingTracks
     val mine = state.activeSource == MusicSourceKind.LOCAL_FILES
-    // A player may give two songs in its queue the same number, and a list can't have the same key twice
-    val keys = remember(songs) { val seen = HashMap<String, Int>(); songs.map { "${it.id}#${seen.merge(it.id, 1, Int::plus)}" } }
+    val keys = remember(songs) { uniqueKeys(songs) { it.id } }
     fun play(t: Track) { controller.haptics.mechanicalClick(state.glowSettings.hapticControls); controller.selectTrack(t.id) }
 
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {

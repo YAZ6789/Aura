@@ -86,6 +86,7 @@ fun SongRow(
     modifier: Modifier = Modifier,
     playing: Boolean = false,
     onHold: (() -> Unit)? = null,
+    ink: Color = Color.White,
     cover: @Composable () -> Unit,
     end: @Composable RowScope.() -> Unit = {}
 ) {
@@ -95,8 +96,8 @@ fun SongRow(
     ) {
         cover()
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = if (playing) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotBlank()) Text(subtitle, color = Color.White.copy(alpha = 0.66f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = ink, fontSize = 16.sp, fontWeight = if (playing) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotBlank()) Text(subtitle, color = ink.copy(alpha = 0.66f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         end()
     }
