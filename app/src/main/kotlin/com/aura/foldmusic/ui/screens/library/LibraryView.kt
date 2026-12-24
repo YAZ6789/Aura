@@ -1,6 +1,5 @@
 package com.aura.foldmusic.ui.screens.library
 
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -47,13 +46,16 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -86,21 +88,28 @@ import com.aura.foldmusic.models.Track
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraHaptics
 import com.aura.foldmusic.services.AuraUiState
-import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.services.LibraryTrack
+import com.aura.foldmusic.services.LyricsService
 import com.aura.foldmusic.services.SpotifyLibraryState
+import com.aura.foldmusic.ui.components.LocalSeen
+import com.aura.foldmusic.ui.screens.SyncedLyricsView
+import com.aura.foldmusic.ui.screens.canLike
 import com.aura.foldmusic.ui.screens.decks.DeckTexture
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** The Spotify library in the style of an early desktop jukebox. */
 @Composable
 fun LibraryView(state: AuraUiState, controller: AuraController, isUnfolded: Boolean) {
     val library by controller.spotify.state.collectAsStateWithLifecycle()
     val track = state.currentTrack
+    val seen = LocalSeen.current
     val artwork = remember(state.currentArtwork) { state.currentArtwork?.takeIf { !it.isRecycled }?.asImageBitmap() }
     val now = LibraryNow(
         track?.title.orEmpty(), track?.artist.orEmpty(), track?.album.orEmpty(), if (track == null) 0.0 else state.duration,
-        state.isPlaying, state.volume, artwork, if (state.hasLiveQueue || track == null) "Up Next" else state.upcomingTitle
+        state.isPlaying, state.volume, artwork, if (state.hasLiveQueue || track == null) "Up Next" else state.upcomingTitle,
+        state.isLiked, canLike(state, controller)
     )
     val queue = remember(state.tracks, state.currentIndex, state.externalQueue, state.activeSource) {
         (listOfNotNull(state.currentTrack) + state.upcomingTracks).distinctBy { it.id }
@@ -110,6 +119,13 @@ fun LibraryView(state: AuraUiState, controller: AuraController, isUnfolded: Bool
         object : LibraryActions {
             override fun play(collection: String, track: String?, shuffle: Boolean) = controller.playFromLibrary(collection, track, shuffle)
             override fun playQueued(id: String) = controller.selectTrack(id)
+            override fun play(found: LibraryTrack) = controller.play(found)
+            override fun like() = controller.toggleLike()
+            override suspend fun artist(name: String) = controller.spotify.findArtist(LyricsService.normalizeArtist(name))?.also(controller.spotify::visit)?.uri
+            override suspend fun album(title: String, artist: String) = controller.spotify.findAlbum(title, artist)?.also(controller.spotify::visit)?.uri
+            override suspend fun search(words: String) = controller.spotify.search(words)
+            override fun dark(on: Boolean) = controller.updateGlowSettings { it.copy(libraryDark = on) }
+            override fun settings() = controller.openSettings()
             override fun queue(track: LibraryTrack) = controller.addToQueue(track.asTrack())
             override fun load(collection: String) = controller.spotify.loadTracks(collection)
             override fun refresh() = controller.spotify.refresh()
@@ -127,7 +143,12 @@ fun LibraryView(state: AuraUiState, controller: AuraController, isUnfolded: Bool
         }
     }
     LaunchedEffect(library.isLoggedIn) { if (library.isLoggedIn) controller.spotify.refreshIfOld() }
-    LibraryContent(library, queue, now, { live.value.currentTime }, actions, isUnfolded, controller.haptics, state.glowSettings.hapticControls)
+    CompositionLocalProvider(LocalLook provides if (state.glowSettings.libraryDark) DarkLook else ClassicLook) {
+        LibraryContent(library, queue, now, { live.value.currentTime }, actions, isUnfolded, controller.haptics, state.glowSettings.hapticControls) { m ->
+            // Out of sight, the words wait where they are
+            SyncedLyricsView(if (seen) live.value else state, controller, compactMode = true, m, Ink)
+        }
+    }
 }
 
 @Composable
@@ -143,13 +164,15 @@ internal fun LibraryContent(
     startPath: List<String> = emptyList(),
     startLayout: LibraryLayout = LibraryLayout.LIST,
     startBrowse: Boolean = false,
-    startSearch: String = ""
+    startSearch: String = "",
+    words: @Composable (Modifier) -> Unit = {}
 ) {
     val feel = remember(haptics, hapticsOn) { Feel(haptics, hapticsOn) }
     val focus = LocalFocusManager.current
+    val look = LocalLook.current
 
     /** Where we are: a source, and after it the album or artist opened from there. Empty means the source list (outer screen). */
-    var savedPath by rememberSaveable { mutableStateOf(startPath.joinToString("\n")) }
+    var savedPath by rememberSaveable { mutableStateOf(startPath.ifEmpty { if (isUnfolded && now.title.isNotBlank()) listOf(NOW) else startPath }.joinToString("\n")) }
     var layoutName by rememberSaveable { mutableStateOf(startLayout.name) }
     var browse by rememberSaveable { mutableStateOf(startBrowse) }
     var query by rememberSaveable { mutableStateOf(startSearch) }
@@ -180,14 +203,23 @@ internal fun LibraryContent(
 
     LaunchedEffect(key, library.isLoggedIn, library.isLoading) {
         if (library.isLoggedIn) when (key) {
-            null, QUEUE, ALBUMS, ARTISTS -> Unit
+            null, NOW, QUEUE, ALBUMS, ARTISTS -> Unit
             ALL -> actions.load(LIKED)
             else -> actions.load(key)
         }
     }
 
+    LaunchedEffect(query, library.isLoggedIn) {
+        val asked = query
+        if (asked.isNotBlank()) { delay(350); actions.search(asked) } // once the typing pauses
+    }
+    val scope = rememberCoroutineScope()
+    fun follow(find: suspend () -> String?) { feel.tap(); scope.launch { find()?.let { go(path.ifEmpty { listOf(NOW) } + it, true) } ?: feel.bump() } }
+    val showNow = { feel.tap(); go(listOf(NOW), false) }
+
     val pane: @Composable (String, Modifier) -> Unit = { k, m ->
-        LibraryPane(
+        if (k == NOW && query.isBlank()) NowPage(now, isUnfolded, actions, feel, words, { follow { actions.artist(now.artist) } }, { follow { actions.album(now.album, now.artist) } }, m)
+        else LibraryPane(
             k, library, queue, now, actions, feel, isUnfolded, layout, { feel.tap(); layoutName = it.name }, browse, { feel.tap(); browse = !browse },
             query, canGoBack = isUnfolded && path.size > 1, onBack = back, onOpen = { feel.tap(); go(path.ifEmpty { listOf(ALL) } + it, true) }, modifier = m
         )
@@ -203,13 +235,13 @@ internal fun LibraryContent(
             BoxWithConstraints(Modifier.weight(1f)) {
                 val wide = maxWidth > 800.dp
                 Column(Modifier.fillMaxSize()) {
-                    Toolbar(now, time, actions, feel, wide, query) { query = it }
-                    Row(Modifier.weight(1f).padding(start = 8.dp, end = 8.dp, bottom = 8.dp).border(1.dp, Color(0xFF7C8086))) {
-                        Column(Modifier.width(if (wide) 224.dp else 208.dp).fillMaxHeight().background(SourceBlue)) {
-                            SourceList(library, now.queueTitle, path.firstOrNull(), actions, feel, Modifier.weight(1f)) { go(listOf(it), true) }
-                            NowPlayingArt(now)
+                    Toolbar(now, time, actions, feel, wide, query, showNow) { query = it }
+                    Row(Modifier.weight(1f).padding(start = 8.dp, end = 8.dp, bottom = 8.dp).border(1.dp, look.groove)) {
+                        Column(Modifier.width(if (wide) 224.dp else 208.dp).fillMaxHeight().background(look.source)) {
+                            SourceList(library, now, path.firstOrNull().takeIf { query.isBlank() }, false, actions, feel, Modifier.weight(1f)) { go(listOf(it), true) }
+                            NowPlayingArt(now, now.title.isNotBlank() && key != NOW, showNow)
                         }
-                        Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFF8D949D)))
+                        Box(Modifier.width(1.dp).fillMaxHeight().background(look.groove))
                         Sliding(key ?: home, forward, Modifier.weight(1f).fillMaxHeight()) { pane(it, Modifier.fillMaxSize()) }
                     }
                 }
@@ -223,12 +255,12 @@ internal fun LibraryContent(
             SearchField(query, Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 8.dp)) { query = it }
             Sliding(
                 if (key == null && query.isNotBlank()) ALL else key ?: "", forward,
-                Modifier.weight(1f).fillMaxWidth().border(1.dp, Color(0xFF7C8086))
+                Modifier.weight(1f).fillMaxWidth().border(1.dp, look.groove)
             ) { k ->
-                if (k.isEmpty()) SourceList(library, now.queueTitle, null, actions, feel, Modifier.fillMaxSize().background(SourceBlue)) { go(listOf(it), true) }
+                if (k.isEmpty()) SourceList(library, now, null, true, actions, feel, Modifier.fillMaxSize().background(look.source)) { go(listOf(it), true) }
                 else pane(k, Modifier.fillMaxSize())
             }
-            CompactPlayer(now, time, actions, feel)
+            CompactPlayer(now, time, actions, feel, showNow)
         }
     }
 }
@@ -248,7 +280,7 @@ private fun Sliding(target: String, forward: Boolean, modifier: Modifier, conten
 
 @Composable
 private fun SourceList(
-    library: SpotifyLibraryState, queueTitle: String, selected: String?, actions: LibraryActions, feel: Feel, modifier: Modifier, onPick: (String) -> Unit
+    library: SpotifyLibraryState, now: LibraryNow, selected: String?, offersSpotify: Boolean, actions: LibraryActions, feel: Feel, modifier: Modifier, onPick: (String) -> Unit
 ) {
     val list = rememberLazyListState()
     val row = @Composable { key: String, label: String, icon: SourceIcon, detail: Int ->
@@ -257,7 +289,8 @@ private fun SourceList(
     Box(modifier) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 12.dp)) {
             item(key = "h1") { SourceHeading("LIBRARY") }
-            item(key = QUEUE) { row(QUEUE, queueTitle, SourceIcon.QUEUE, 0) }
+            if (now.title.isNotBlank()) item(key = NOW) { row(NOW, "Now Playing", SourceIcon.NOW, 0) }
+            item(key = QUEUE) { row(QUEUE, now.queueTitle, SourceIcon.QUEUE, 0) }
             if (library.isLoggedIn) {
                 item(key = LIKED) { row(LIKED, "Liked Songs", SourceIcon.HEART, library.tracks[LIKED]?.size ?: 0) }
                 item(key = ALBUMS) { row(ALBUMS, "Albums", SourceIcon.DISC, library.albums.size) }
@@ -271,7 +304,7 @@ private fun SourceList(
                     )
                 }
                 itemsIndexed(library.playlists, key = { _, p -> p.uri }) { _, p -> row(p.uri, p.title, SourceIcon.PLAYLIST, p.trackCount) }
-            } else if (selected == null) item(key = "connect") {
+            } else if (offersSpotify) item(key = "connect") {
                 Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 18.dp)) {
                     Text("Your Spotify playlists, albums and Liked Songs can live here too.", color = InkSoft, fontSize = 14.sp, lineHeight = 19.sp)
                     GelButton("Connect Spotify", null, Modifier.padding(top = 4.dp), blue = true) { feel.tap(); actions.connect() }
@@ -283,13 +316,13 @@ private fun SourceList(
 
 @Composable
 private fun SourceHeading(text: String) = Text(
-    text, Modifier.padding(start = 14.dp, top = 14.dp, bottom = 5.dp), Color(0xFF55657C), fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp, style = TextStyle(shadow = Etched)
+    text, Modifier.padding(start = 14.dp, top = 14.dp, bottom = 5.dp), LocalLook.current.heading, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp, style = TextStyle(shadow = Etched)
 )
 
 @Composable
 private fun SourceRow(label: String, icon: SourceIcon, count: Int, selected: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().height(46.dp)
+        Modifier.fillMaxWidth().height(48.dp)
             .then(if (selected) Modifier.background(BlueSelection) else Modifier)
             .clickable(onClick = onClick).semantics { this.selected = selected }
             .padding(start = 14.dp, end = 10.dp),
@@ -300,7 +333,7 @@ private fun SourceRow(label: String, icon: SourceIcon, count: Int, selected: Boo
             label, Modifier.weight(1f).padding(horizontal = 10.dp), if (selected) Color.White else Ink, fontSize = 15.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Left
         )
-        if (count > 0) Text("%,d".format(Locale.US, count), color = if (selected) Color.White else Color(0xFF5C6A80), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        if (count > 0) Text("%,d".format(Locale.US, count), color = if (selected) Color.White else LocalLook.current.heading, fontSize = 12.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -320,15 +353,18 @@ private fun LibraryPane(
     var opened by rememberSaveable(key) { mutableStateOf(false) }
     val sort = SongSort.valueOf(sortName)
 
-    val base = remember(page, searching, query, if (searching) library.tracks else null) {
+    val asked = query.trim()
+    val found = library.found?.takeIf { searching && it.words == asked }
+    val base = remember(page, searching, query, found, if (searching) library.tracks else null) {
         if (!searching) page.songs.orEmpty() else {
-            val words = query.trim().lowercase().split(Regex("\\s+"))
+            val words = asked.lowercase().split(Regex("\\s+"))
             val seen = HashSet<String>()
-            // Songs from the page you're on come first
-            (page.songs.orEmpty() + allLines(library) + queueLines(queue)).filter { l ->
+            fun new(l: SongLine) = seen.add(l.track.title.lowercase() + "\n" + l.track.artist.lowercase())
+            // Songs from the page you're on come first, and after your own those that Spotify finds
+            ((page.songs.orEmpty() + allLines(library) + queueLines(queue)).filter { l ->
                 val text = "${l.track.title} ${l.track.artist} ${l.track.album}".lowercase()
-                words.all { it in text } && seen.add(l.track.title.lowercase() + "\n" + l.track.artist.lowercase())
-            }.mapIndexed { i, l -> l.copy(key = "s$i ${l.key}", number = i + 1) }
+                words.all { it in text } && new(l)
+            } + lines(found?.songs.orEmpty(), FOUND).filter(::new)).mapIndexed { i, l -> l.copy(key = "s$i ${l.key}", number = i + 1) }
         }
     }
     val hasSongs = searching || page.collections == null
@@ -349,7 +385,7 @@ private fun LibraryPane(
     val play: (SongLine) -> Unit = {
         feel.tap()
         tapped = it.key
-        if (it.from == QUEUE) actions.playQueued(it.track.id) else actions.play(it.from, it.track.uri)
+        when (it.from) { QUEUE -> actions.playQueued(it.track.id); FOUND -> actions.play(it.track); else -> actions.play(it.from, it.track.uri) }
     }
 
     val totals = when {
@@ -360,7 +396,8 @@ private fun LibraryPane(
         }
     }
 
-    Column(modifier.background(Color.White)) {
+    val asking = searching && library.isLoggedIn && asked.length > 1 && found == null
+    Column(modifier.background(LocalLook.current.paper)) {
         if (library.isLoggedIn || searching || queue.isNotEmpty()) PaneHeader(
             // The outer screen already has the page's name in its metal bar
             title = when { searching -> "Results for “${query.trim()}”"; opened -> album.orEmpty().ifBlank { "Unknown album" }; unfolded -> page.title; else -> totals.substringBefore(',') },
@@ -380,16 +417,16 @@ private fun LibraryPane(
             if (queue.isEmpty()) return@Column
         }
         when {
-            hasSongs && lines.isEmpty() && !filtering -> EmptyPane(page, searching, query, actions, feel, Modifier.weight(1f))
+            hasSongs && lines.isEmpty() && !filtering -> EmptyPane(page, searching, asking, asked, actions, feel, Modifier.weight(1f))
             hasSongs -> SongArea(lines, base, shown, browse && !searching && !opened, artist, album, { artist = it; album = null }, { album = it }, sort, descending, {
                 feel.tap()
                 if (sort == it) { if (descending && it != SongSort.ORDER) { sortName = SongSort.ORDER.name; descending = false } else descending = !descending }
                 else { sortName = it.name; descending = it == SongSort.ADDED }
             }, tapped ?: playing, playing, now.isPlaying, list, unfolded, feel, play, actions::queue, { album = it; artist = null; opened = true }, Modifier.weight(1f))
-            page.collections.isEmpty() -> EmptyPane(page, false, "", actions, feel, Modifier.weight(1f))
+            page.collections.isEmpty() -> EmptyPane(page, false, false, "", actions, feel, Modifier.weight(1f))
             else -> CollectionArea(page.collections, layout, key == ARTISTS, unfolded, feel, onOpen, Modifier.weight(1f))
         }
-        val busy = page.loading || (library.isLoading && key != QUEUE)
+        val busy = asking || page.loading || (library.isLoading && key != QUEUE)
         StatusBar(
             totals, busy, unfolded, key.takeIf { it.startsWith("spotify:") }?.let { uri -> { feel.tap(); actions.openInSpotify(uri) } }
         )
@@ -404,8 +441,7 @@ private fun PaneHeader(
     BoxWithConstraints {
         val roomy = maxWidth > 560.dp
         Row(
-            Modifier.fillMaxWidth().height(56.dp).background(Brush.verticalGradient(listOf(Color(0xFFFAFBFC), Color(0xFFDFE3E8))))
-                .drawBehind { drawLine(Line, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
+            Modifier.fillMaxWidth().height(56.dp).background(LocalLook.current.bar).underlined()
                 .padding(start = if (back != null) 2.dp else 12.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -431,6 +467,7 @@ private fun PaneHeader(
 
 @Composable
 private fun LayoutSwitch(layout: LibraryLayout, onLayout: (LibraryLayout) -> Unit) {
+    val look = LocalLook.current
     Box(Modifier.height(48.dp), Alignment.Center) {
         Box(Modifier.size(132.dp, 30.dp).gel(false))
         Row {
@@ -455,9 +492,9 @@ private fun LayoutSwitch(layout: LibraryLayout, onLayout: (LibraryLayout) -> Uni
                                     topRight = if (l == LibraryLayout.FLOW) r else CornerRadius.Zero, bottomRight = if (l == LibraryLayout.FLOW) r else CornerRadius.Zero
                                 ))
                             }
-                            drawPath(p, Brush.verticalGradient(listOf(Color(0xFF6E757D), Color(0xFF969DA5)), top, top + h))
+                            drawPath(p, look.keyOn)
                         }
-                        if (l != LibraryLayout.FLOW) drawLine(Color(0xFF8A9097), Offset(size.width, top + 1), Offset(size.width, top + h - 1), 1.dp.toPx())
+                        if (l != LibraryLayout.FLOW) drawLine(look.keyRim, Offset(size.width, top + 1), Offset(size.width, top + h - 1), 1.dp.toPx())
                     }, Alignment.Center
                 ) { GlyphIcon(glyph, if (on) Color.White else MetalInk, Modifier.size(17.dp)) }
             }
@@ -470,17 +507,17 @@ private fun Notice(message: String?, onRetry: (() -> Unit)?, onDismiss: (() -> U
     AnimatedVisibility(message != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
         val shown = remember { mutableStateOf(message.orEmpty()) }
         if (message != null) shown.value = message
+        val look = LocalLook.current
         Row(
-            Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xFFFFF7D6), Color(0xFFFBEBB0))))
-                .drawBehind { drawLine(Color(0xFFCDB569), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
+            Modifier.fillMaxWidth().background(look.note).underlined(look.noteRim)
                 .heightIn(min = 52.dp).padding(start = 12.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(shown.value, Modifier.weight(1f).padding(vertical = 9.dp), Color(0xFF4A3B08), fontSize = 14.sp, lineHeight = 19.sp)
+            Text(shown.value, Modifier.weight(1f).padding(vertical = 9.dp), look.noteInk, fontSize = 14.sp, lineHeight = 19.sp)
             onRetry?.let { GelButton("Try again", null, Modifier.padding(start = 8.dp), onClick = it) }
             onDismiss?.let {
                 Box(Modifier.size(48.dp).clickable(onClickLabel = "Dismiss", onClick = it).semantics { contentDescription = "Dismiss message" }, Alignment.Center) {
-                    GlyphIcon(Glyph.CLOSE, Color(0xFF6D5A1C), Modifier.size(11.dp))
+                    GlyphIcon(Glyph.CLOSE, look.noteInk.copy(alpha = 0.8f), Modifier.size(11.dp))
                 }
             }
         }
@@ -515,8 +552,7 @@ private fun ConnectPanel(error: String?, tall: Boolean, actions: LibraryActions,
         Text(text, Modifier.padding(top = 8.dp, bottom = 12.dp).widthIn(max = 380.dp), InkSoft, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center)
         button()
     } else Row(
-        modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xFFF3F7FD), Color(0xFFDCE7F6))))
-            .drawBehind { drawLine(Line, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }.padding(16.dp),
+        modifier.fillMaxWidth().background(LocalLook.current.card).underlined().padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         art(Modifier.size(88.dp))
@@ -529,9 +565,10 @@ private fun ConnectPanel(error: String?, tall: Boolean, actions: LibraryActions,
 }
 
 @Composable
-private fun EmptyPane(page: LibraryPage, searching: Boolean, query: String, actions: LibraryActions, feel: Feel, modifier: Modifier) {
+private fun EmptyPane(page: LibraryPage, searching: Boolean, asking: Boolean, query: String, actions: LibraryActions, feel: Feel, modifier: Modifier) {
     val (title, text) = when {
-        searching -> "No songs match “${query.trim()}”" to "Search looks through the songs you've opened so far. Open a playlist to add its songs."
+        asking -> "Searching Spotify…" to ""
+        searching -> "No songs match “$query”" to "Neither in your library nor on Spotify. Try fewer words."
         page.note != null -> "Song list not available" to page.note
         page.loading || (page.songs == null && page.collections == null) -> "Loading ${page.title}…" to ""
         page.key == QUEUE -> "Nothing in line yet" to "Play something in Spotify and the songs show up here."
@@ -541,10 +578,10 @@ private fun EmptyPane(page: LibraryPage, searching: Boolean, query: String, acti
         page.key == ARTISTS -> "No artists yet" to "Artists you follow in Spotify show up here."
         else -> "Nothing in here yet" to "Songs you add in Spotify show up here."
     }
-    val waiting = title.startsWith("Loading")
+    val waiting = text.isEmpty()
     Column(modifier.fillMaxWidth().ruled().padding(28.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         Column(
-            Modifier.shadow(3.dp, RoundedCornerShape(12.dp)).background(Color.White, RoundedCornerShape(12.dp)).border(1.dp, Line, RoundedCornerShape(12.dp))
+            Modifier.shadow(3.dp, RoundedCornerShape(12.dp)).background(LocalLook.current.paper, RoundedCornerShape(12.dp)).border(1.dp, LocalLook.current.line, RoundedCornerShape(12.dp))
                 .widthIn(min = 240.dp, max = 400.dp).padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -561,9 +598,10 @@ private fun EmptyPane(page: LibraryPage, searching: Boolean, query: String, acti
 
 @Composable
 private fun StatusBar(text: String, busy: Boolean, unfolded: Boolean, onSpotify: (() -> Unit)?) {
+    val look = LocalLook.current
     Box(
-        Modifier.fillMaxWidth().height(if (unfolded) 44.dp else 40.dp).background(Brush.verticalGradient(listOf(Color(0xFFD9DCDF), Color(0xFFB4B8BD))))
-            .drawBehind { drawRect(DeckTexture.brushed, alpha = 0.6f); drawLine(Color(0xFF8D949D), Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
+        Modifier.fillMaxWidth().height(if (unfolded) 44.dp else 40.dp).background(look.foot)
+            .drawBehind { drawRect(DeckTexture.brushed, alpha = if (look.dark) 0.4f else 0.6f); drawLine(look.groove, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
     ) {
         if (busy) BarberPole(Modifier.align(Alignment.CenterStart).padding(start = 12.dp).size(64.dp, 10.dp))
         Text(text, Modifier.align(Alignment.Center), MetalInk, fontSize = 13.sp, maxLines = 1, style = TextStyle(shadow = Etched, fontFeatureSettings = "tnum"))

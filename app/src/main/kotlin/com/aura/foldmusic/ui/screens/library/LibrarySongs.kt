@@ -37,12 +37,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -67,12 +67,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aura.foldmusic.R
 import com.aura.foldmusic.models.formatPlaybackTime
 import com.aura.foldmusic.services.LibraryTrack
 import com.aura.foldmusic.ui.components.songTouch
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 // Songs as a table
 
@@ -93,7 +94,7 @@ internal fun SongArea(
             AnimatedVisibility(browse, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                 Column {
                     BrowsePane(all, artist, album, { feel.tap(); onArtist(it) }, { feel.tap(); onAlbum(it) }, Modifier.height((room * 0.38f).coerceIn(150.dp, 260.dp)))
-                    Box(Modifier.fillMaxWidth().height(5.dp).background(Brush.verticalGradient(listOf(Color(0xFFE4E6E9), Color(0xFFA9AEB4)))))
+                    Box(Modifier.fillMaxWidth().height(5.dp).background(LocalLook.current.split))
                 }
             }
             if (layout == LibraryLayout.GRID) {
@@ -135,7 +136,7 @@ private fun SongTable(
         val columns = Columns(artist = unfolded, album = unfolded && maxWidth > 560.dp)
         val dated = remember(lines) { lines.any { it.track.addedAt.isNotEmpty() } }
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().height(if (unfolded) 34.dp else 38.dp).background(HeaderBrush).drawBehind { drawLine(Color(0xFF8D949D), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }.padding(end = 26.dp)) {
+            Row(Modifier.fillMaxWidth().height(if (unfolded) 34.dp else 38.dp).background(LocalLook.current.header).underlined(LocalLook.current.groove).padding(end = 26.dp)) {
                 HeaderCell("#", SongSort.ORDER, sort, descending, onSort, Modifier.width(44.dp), center = true)
                 HeaderCell("Name", SongSort.NAME, sort, descending, onSort, Modifier.weight(if (unfolded) 1.5f else 1f))
                 if (columns.artist || !unfolded) HeaderCell("Artist", SongSort.ARTIST, sort, descending, onSort, Modifier.weight(1f))
@@ -169,15 +170,13 @@ private fun SongTable(
     }
 }
 
-private val HeaderBrush = Brush.verticalGradient(0f to Color(0xFFFDFDFD), 0.5f to Color(0xFFEEF0F2), 0.51f to Color(0xFFDFE2E6), 1f to Color(0xFFEBEDF0))
-private val HeaderSorted = Brush.verticalGradient(0f to Color(0xFFD9E8FA), 0.5f to Color(0xFFA9CBF2), 0.51f to Color(0xFF8DB9EB), 1f to Color(0xFFBBDBFA))
-
 @Composable
 private fun HeaderCell(label: String, column: SongSort, sort: SongSort, descending: Boolean, onSort: (SongSort) -> Unit, modifier: Modifier, center: Boolean = false, last: Boolean = false) {
     val on = column == sort
+    val look = LocalLook.current
     Row(
-        modifier.fillMaxHeight().then(if (on) Modifier.background(HeaderSorted) else Modifier)
-            .drawBehind { if (!last) drawLine(Color(0xFFABB1B8), Offset(size.width, 3.dp.toPx()), Offset(size.width, size.height - 3.dp.toPx()), 1.dp.toPx()) }
+        modifier.fillMaxHeight().then(if (on) Modifier.background(look.headerSorted) else Modifier)
+            .drawBehind { if (!last) drawLine(look.line, Offset(size.width, 3.dp.toPx()), Offset(size.width, size.height - 3.dp.toPx()), 1.dp.toPx()) }
             .clickable(onClickLabel = "Sort by $label") { onSort(column) }.semantics { selected = on }.padding(horizontal = if (center) 0.dp else 8.dp),
         if (center) Arrangement.Center else Arrangement.Start, Alignment.CenterVertically
     ) {
@@ -187,7 +186,7 @@ private fun HeaderCell(label: String, column: SongSort, sort: SongSort, descendi
                 if (descending) { moveTo(0f, 0f); lineTo(size.width, 0f); lineTo(size.width / 2, size.height) }
                 else { moveTo(0f, size.height); lineTo(size.width, size.height); lineTo(size.width / 2, 0f) }
                 close()
-            }, Color(0xFF33507A))
+            }, look.headerInk)
         }
     }
 }
@@ -199,13 +198,13 @@ private fun SongRow(line: SongLine, index: Int, selected: Boolean, isCurrent: Bo
     val soft = if (selected) Color.White.copy(alpha = 0.92f) else InkSoft
     val glow by animateFloatAsState(if (selected) 1f else 0f, tween(180), label = "selection")
     Row(
-        modifier.fillMaxWidth().height(if (unfolded) 48.dp else 58.dp).background(if (index % 2 == 0) Color.White else Stripe)
+        modifier.fillMaxWidth().height(if (unfolded) 48.dp else 58.dp).background(LocalLook.current.run { if (index % 2 == 0) paper else stripe })
             .drawBehind { if (glow > 0f) drawRect(BlueSelection, alpha = glow) }
             .songTouch(if (line.from == QUEUE) null else ({ onQueue(t) })) { onPlay(line) }.semantics { this.selected = selected; role = Role.Button },
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.width(44.dp), Alignment.Center) {
-            if (isCurrent) GlyphIcon(if (isPlaying) Glyph.SPEAKER else Glyph.QUIET, if (selected) Color.White else Color(0xFF2C73D0), Modifier.size(17.dp).semantics { contentDescription = "Now playing" })
+            if (isCurrent) GlyphIcon(if (isPlaying) Glyph.SPEAKER else Glyph.QUIET, if (selected) Color.White else LocalLook.current.accent, Modifier.size(17.dp).semantics { contentDescription = "Now playing" })
             else Text("${line.number}", color = soft, fontSize = if (line.number > 999) 11.sp else 12.sp, style = TextStyle(fontFeatureSettings = "tnum"))
         }
         Row(Modifier.weight(if (unfolded) 1.5f else 1f), verticalAlignment = Alignment.CenterVertically) {
@@ -256,9 +255,10 @@ internal fun ScrollBar(list: LazyListState, count: Int, label: (Int) -> String, 
             }
         }
     }
+    val look = LocalLook.current
     BoxWithConstraints(
-        modifier.fillMaxHeight().width(26.dp).background(Brush.horizontalGradient(listOf(Color(0xFFD5D9DE), Color(0xFFF7F8F9), Color(0xFFEDEFF1))))
-            .drawBehind { drawLine(Color(0xFFB4B9C0), Offset.Zero, Offset(0f, size.height), 1.dp.toPx()) }
+        modifier.fillMaxHeight().width(26.dp).background(look.track)
+            .drawBehind { drawLine(look.line, Offset.Zero, Offset(0f, size.height), 1.dp.toPx()) }
             .semantics { contentDescription = "Scroll bar" }
             .pointerInput(list) {
                 awaitEachGesture {
@@ -317,7 +317,7 @@ private fun BrowsePane(lines: List<SongLine>, artist: String?, album: String?, o
     val albums = remember(lines, artist) { lines.filter { artist == null || it.track.mainArtist == artist }.map { it.track.album }.filter { it.isNotBlank() }.distinct().sortedBy(::sortName) }
     Row(modifier.fillMaxWidth()) {
         BrowseColumn("Artist", "artist", artists, artist, onArtist)
-        Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFF8D949D)))
+        Box(Modifier.width(1.dp).fillMaxHeight().background(LocalLook.current.groove))
         BrowseColumn("Album", "album", albums, album, onAlbum)
     }
 }
@@ -325,10 +325,10 @@ private fun BrowsePane(lines: List<SongLine>, artist: String?, album: String?, o
 @Composable
 private fun RowScope.BrowseColumn(title: String, noun: String, names: List<String>, picked: String?, onPick: (String?) -> Unit) {
     Column(Modifier.weight(1f).fillMaxHeight()) {
-        Box(Modifier.fillMaxWidth().height(26.dp).background(HeaderBrush).drawBehind { drawLine(Color(0xFF8D949D), Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }, Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(26.dp).background(LocalLook.current.header).underlined(LocalLook.current.groove), Alignment.Center) {
             Text(title, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().background(LocalLook.current.paper)) {
             item(key = "\u0000all") { BrowseRow("All (${names.size} ${if (names.size == 1) noun else noun + "s"})", picked == null) { onPick(null) } }
             itemsIndexed(names, key = { _, n -> n }) { _, n -> BrowseRow(n, n == picked) { onPick(n) } }
         }
@@ -337,6 +337,6 @@ private fun RowScope.BrowseColumn(title: String, noun: String, names: List<Strin
 
 @Composable
 private fun BrowseRow(name: String, on: Boolean, onClick: () -> Unit) = Box(
-    Modifier.fillMaxWidth().height(44.dp).then(if (on) Modifier.background(BlueSelection) else Modifier).clickable(onClick = onClick).semantics { selected = on }.padding(horizontal = 12.dp),
+    Modifier.fillMaxWidth().height(48.dp).then(if (on) Modifier.background(BlueSelection) else Modifier).clickable(onClick = onClick).semantics { selected = on }.padding(horizontal = 12.dp),
     Alignment.CenterStart
 ) { Cell(name, if (on) Color.White else Ink, 14, weight = if (on) FontWeight.SemiBold else FontWeight.Normal) }

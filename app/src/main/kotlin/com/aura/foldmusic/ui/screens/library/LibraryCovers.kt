@@ -46,11 +46,11 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,12 +76,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.aura.foldmusic.R
 import com.aura.foldmusic.services.LibraryCollection
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 // Albums, artists and playlists as covers
 
@@ -104,7 +105,7 @@ internal fun CollectionArea(items: List<LibraryCollection>, layout: LibraryLayou
                 LazyColumn(Modifier.fillMaxSize().padding(end = 26.dp), list) {
                     itemsIndexed(items, key = { _, c -> c.uri }) { i, c ->
                         Row(
-                            Modifier.fillMaxWidth().height(60.dp).background(if (i % 2 == 0) Color.White else Stripe).clickable(role = Role.Button) { onOpen(c.uri) }.padding(horizontal = 12.dp),
+                            Modifier.fillMaxWidth().height(60.dp).background(LocalLook.current.run { if (i % 2 == 0) paper else stripe }).clickable(role = Role.Button) { onOpen(c.uri) }.padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             CoverArt(c.artworkUrl, c.title, Modifier.size(46.dp).then(if (artists) Modifier.clip(CircleShape) else Modifier))
@@ -113,7 +114,7 @@ internal fun CollectionArea(items: List<LibraryCollection>, layout: LibraryLayou
                                 if (c.subtitle.isNotBlank()) Cell(c.subtitle, InkSoft, 13)
                             }
                             if (c.trackCount > 0) Text("${c.trackCount} ${if (c.trackCount == 1) "song" else "songs"}", Modifier.padding(end = 12.dp), InkSoft, fontSize = 13.sp)
-                            GlyphIcon(Glyph.FORWARD, Color(0xFF8A9199), Modifier.size(12.dp))
+                            GlyphIcon(Glyph.FORWARD, InkSoft.copy(alpha = 0.7f), Modifier.size(12.dp))
                         }
                     }
                 }
@@ -126,7 +127,7 @@ internal fun CollectionArea(items: List<LibraryCollection>, layout: LibraryLayou
 @Composable
 internal fun CoverGrid(covers: List<Cover>, onOpen: (Int) -> Unit, unfolded: Boolean, feel: Feel, modifier: Modifier) {
     LazyVerticalGrid(
-        GridCells.Adaptive(if (unfolded) 138.dp else 128.dp), modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.White, Color(0xFFF1F4F8)))),
+        GridCells.Adaptive(if (unfolded) 138.dp else 128.dp), modifier.fillMaxWidth().background(LocalLook.current.run { Brush.verticalGradient(listOf(paper, paperLow)) }),
         contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         itemsIndexed(covers, key = { _, c -> c.key }) { i, c ->

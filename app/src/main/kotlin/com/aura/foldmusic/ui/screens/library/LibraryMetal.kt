@@ -27,9 +27,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -64,17 +65,6 @@ import com.aura.foldmusic.ui.screens.decks.DeckTexture
 
 // The look of the window: metal, glass, buttons and signs
 
-internal val Ink = Color(0xFF1B1D20)
-internal val InkSoft = Color(0xFF5F666E)
-internal val Stripe = Color(0xFFEDF3FE)
-internal val SourceBlue = Color(0xFFE2E9F3)
-internal val Line = Color(0xFFB4B9C0)
-internal val MetalInk = Color(0xFF2E3033)
-internal val LcdInk = Color(0xFF2A2F1F)
-internal val LcdSoft = Color(0xFF5C6349)
-internal val BlueSelection = Brush.verticalGradient(listOf(Color(0xFF4F95E4), Color(0xFF2C73D0), Color(0xFF1C58B4)))
-internal val Etched = Shadow(Color.White.copy(alpha = 0.75f), Offset(0f, 2f), 0f)
-
 internal class Feel(private val haptics: AuraHaptics?, private val on: Boolean) {
     fun tap() { haptics?.tap(on) }
     fun key() { haptics?.mechanicalClick(on) }
@@ -84,11 +74,16 @@ internal class Feel(private val haptics: AuraHaptics?, private val on: Boolean) 
     fun bump() { haptics?.menuBoundaryBump(on) }
 }
 
-internal fun Modifier.brushedMetal() = drawBehind {
-    drawRect(Brush.verticalGradient(0f to Color(0xFFD6D8DA), 0.16f to Color(0xFFBCBFC2), 0.8f to Color(0xFFB3B6BA), 1f to Color(0xFF9EA2A6)))
-    drawRect(Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.Transparent, Color.White.copy(alpha = 0.16f), Color.Transparent)))
-    drawRect(DeckTexture.brushed, alpha = 0.8f)
-    drawLine(Color.White.copy(alpha = 0.8f), Offset.Zero, Offset(size.width, 0f), 1.5.dp.toPx())
+@Composable
+internal fun Modifier.brushedMetal(): Modifier {
+    val look = LocalLook.current
+    val sheen = remember(look) { Brush.horizontalGradient(listOf(0.22f, 0f, 0.16f, 0f).map { Color.White.copy(alpha = it * (0.3f + 0.7f * look.gleam)) }) }
+    return drawBehind {
+        drawRect(look.metal)
+        drawRect(sheen)
+        drawRect(DeckTexture.brushed, alpha = if (look.dark) 0.5f else 0.8f)
+        drawLine(Color.White.copy(alpha = 0.8f * look.gleam), Offset.Zero, Offset(size.width, 0f), 1.5.dp.toPx())
+    }
 }
 
 @Composable
@@ -107,22 +102,22 @@ internal fun ChromeButton(label: String, glyph: Glyph, size: Dp, onClick: () -> 
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val depth by animateFloatAsState(if (pressed) 1f else 0f, spring(stiffness = 1400f), label = "press")
+    val look = LocalLook.current
     Box(Modifier.size(maxOf(size, 48.dp)).press(label, source = source, onClick = onClick), Alignment.Center) {
         Canvas(Modifier.size(size)) {
             val r = this.size.minDimension / 2
             // Well in the metal, bright rim, then the domed face
-            drawCircle(Brush.verticalGradient(listOf(Color(0xFF6F7378), Color(0xFFF4F5F6))), r)
-            drawCircle(Brush.verticalGradient(listOf(Color(0xFF43474C), Color(0xFF8B8F94))), r - 1.5.dp.toPx())
+            drawCircle(look.well, r)
+            drawCircle(look.ring, r - 1.5.dp.toPx())
             val face = r - 2.6.dp.toPx()
-            val dark = depth * 0.16f
-            fun c(v: Long) = androidx.compose.ui.graphics.lerp(Color(v), Color.Black, dark)
-            drawCircle(Brush.verticalGradient(0f to c(0xFFFFFFFF), 0.48f to c(0xFFE3E5E7), 0.52f to c(0xFFC6C9CC), 1f to c(0xFFF3F4F5)), face)
+            fun c(i: Int) = androidx.compose.ui.graphics.lerp(look.dome[i], Color.Black, depth * 0.16f)
+            drawCircle(Brush.verticalGradient(0f to c(0), 0.48f to c(1), 0.52f to c(2), 1f to c(3)), face)
             drawOval(
-                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.95f * (1 - depth * 0.6f)), Color.White.copy(alpha = 0.1f)), r - face, r),
+                Brush.verticalGradient(listOf(Color.White.copy(alpha = look.domeGloss * (1 - depth * 0.6f)), Color.White.copy(alpha = 0.1f * look.domeGloss)), r - face, r),
                 Offset(r - face * 0.72f, r - face * 0.94f), Size(face * 1.44f, face * 0.9f)
             )
         }
-        GlyphIcon(glyph, Color(0xFF33373C), Modifier.size(size * 0.42f).offset(x = if (glyph == Glyph.PLAY) size * 0.03f else 0.dp))
+        GlyphIcon(glyph, look.domeInk, Modifier.size(size * 0.42f).offset(x = if (glyph == Glyph.PLAY) size * 0.03f else 0.dp))
     }
 }
 
@@ -136,19 +131,19 @@ internal fun MetalButton(label: String, glyph: Glyph, modifier: Modifier = Modif
     }
 }
 
-internal fun Modifier.gel(down: Boolean, radius: Dp = 7.dp) = drawBehind {
-    val r = CornerRadius(radius.toPx())
-    drawRoundRect(Color.White.copy(alpha = 0.55f), Offset(0f, 1.2.dp.toPx()), size, r)
-    drawRoundRect(
-        if (down) Brush.verticalGradient(listOf(Color(0xFF8E949B), Color(0xFFB4B9BF)))
-        else Brush.verticalGradient(0f to Color(0xFFFEFEFE), 0.5f to Color(0xFFE6E8EA), 0.52f to Color(0xFFD5D8DB), 1f to Color(0xFFEDEEEF)),
-        cornerRadius = r
-    )
-    drawRoundRect(Color(0xFF777C82), cornerRadius = r, style = Stroke(1.dp.toPx()))
+@Composable
+internal fun Modifier.gel(down: Boolean, radius: Dp = 7.dp): Modifier {
+    val look = LocalLook.current
+    return drawBehind {
+        val r = CornerRadius(radius.toPx())
+        drawRoundRect(Color.White.copy(alpha = 0.55f * look.gleam), Offset(0f, 1.2.dp.toPx()), size, r)
+        drawRoundRect(if (down) look.keyDown else look.key, cornerRadius = r)
+        drawRoundRect(look.keyRim, cornerRadius = r, style = Stroke(1.dp.toPx()))
+    }
 }
 
 @Composable
-internal fun GelButton(label: String, glyph: Glyph?, modifier: Modifier = Modifier, blue: Boolean = false, onClick: () -> Unit) {
+internal fun GelButton(label: String, glyph: Glyph?, modifier: Modifier = Modifier, blue: Boolean = false, glyphInk: Color? = null, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val ink = if (blue) Color.White else Ink
@@ -156,11 +151,11 @@ internal fun GelButton(label: String, glyph: Glyph?, modifier: Modifier = Modifi
         Row(
             Modifier
                 .height(34.dp)
-                .then(if (blue) Modifier.aqua(pressed) else Modifier.gel(pressed, 17.dp))
+                .then(if (blue) Modifier.aqua(pressed, LocalLook.current.gleam) else Modifier.gel(pressed, 17.dp))
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            glyph?.let { GlyphIcon(it, ink, Modifier.size(13.dp)) }
+            glyph?.let { GlyphIcon(it, glyphInk ?: ink, Modifier.size(13.dp)) }
             Text(
                 label, color = ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                 style = if (blue) TextStyle(shadow = Shadow(Color(0x80123E7C), Offset(0f, 2f), 2f)) else TextStyle.Default
@@ -169,9 +164,9 @@ internal fun GelButton(label: String, glyph: Glyph?, modifier: Modifier = Modifi
     }
 }
 
-private fun Modifier.aqua(down: Boolean) = drawBehind {
+private fun Modifier.aqua(down: Boolean, gleam: Float) = drawBehind {
     val r = CornerRadius(size.height / 2)
-    drawRoundRect(Color.White.copy(alpha = 0.55f), Offset(0f, 1.2.dp.toPx()), size, r)
+    drawRoundRect(Color.White.copy(alpha = 0.55f * gleam), Offset(0f, 1.2.dp.toPx()), size, r)
     drawRoundRect(
         Brush.verticalGradient(
             if (down) listOf(Color(0xFF1B4E9C), Color(0xFF2F70C4), Color(0xFF4E92DA))
@@ -208,10 +203,14 @@ internal fun DrawScope.knob(at: Offset, r: Float) {
     drawCircle(Brush.verticalGradient(listOf(Color.White, Color(0xFFC4C8CC), Color(0xFFF2F3F4)), at.y - r, at.y + r), r - 1.dp.toPx(), at)
 }
 
-internal fun Modifier.ruled(rowDp: Dp = 48.dp) = drawBehind {
-    val h = rowDp.toPx()
-    var y = h
-    while (y < size.height) { drawRect(Stripe, Offset(0f, y), Size(size.width, minOf(h, size.height - y))); y += h * 2 }
+@Composable
+internal fun Modifier.ruled(rowDp: Dp = 48.dp): Modifier {
+    val stripe = LocalLook.current.stripe
+    return drawBehind {
+        val h = rowDp.toPx()
+        var y = h
+        while (y < size.height) { drawRect(stripe, Offset(0f, y), Size(size.width, minOf(h, size.height - y))); y += h * 2 }
+    }
 }
 
 /** The striped "working on it" bar. */
@@ -256,7 +255,7 @@ internal inline fun DrawScope.translate(by: Offset, block: DrawScope.() -> Unit)
     drawContext.transform.translate(-by.x, -by.y)
 }
 
-internal enum class SourceIcon { QUEUE, HEART, DISC, PERSON, NOTE, PLAYLIST }
+internal enum class SourceIcon { NOW, QUEUE, HEART, DISC, PERSON, NOTE, PLAYLIST }
 
 internal fun heart(w: Float, h: Float) = Path().apply {
     moveTo(w * 0.5f, h * 0.93f)
@@ -291,6 +290,10 @@ internal fun DrawScope.sourceIcon(icon: SourceIcon) {
             drawRoundRect(shade(0xFFFFFFFF, 0xFFD3E2F5), at, s, CornerRadius(w * 0.08f)); drawRoundRect(Color(0xFF5A7CA8), at, s, CornerRadius(w * 0.08f), style = rim)
             for (i in 0..3) { val y = h * (0.21f + i * 0.2f); drawLine(Color(0xFF3F78C4), Offset(w * 0.26f, y), Offset(w * (if (i == 3) 0.56f else 0.75f), y), 1.6.dp.toPx(), StrokeCap.Round) }
         }
+        SourceIcon.NOW -> {
+            drawRoundRect(shade(0xFFFFC46B, 0xFFE07A1E), cornerRadius = CornerRadius(w * 0.22f)); drawRoundRect(Color(0xFF9A4E0C), cornerRadius = CornerRadius(w * 0.22f), style = rim)
+            translate(Offset(w * 0.2f, h * 0.2f)) { glyph(Glyph.SPEAKER, Color.White, Size(w * 0.68f, h * 0.6f)) }
+        }
         SourceIcon.QUEUE -> {
             drawRoundRect(shade(0xFF8FC1F7, 0xFF2A69C4), cornerRadius = CornerRadius(w * 0.22f)); drawRoundRect(Color(0xFF1B4688), cornerRadius = CornerRadius(w * 0.22f), style = rim)
             drawPath(Path().apply { moveTo(w * 0.36f, h * 0.25f); lineTo(w * 0.76f, h * 0.5f); lineTo(w * 0.36f, h * 0.75f); close() }, Color.White)
@@ -298,7 +301,7 @@ internal fun DrawScope.sourceIcon(icon: SourceIcon) {
     }
 }
 
-internal enum class Glyph { PLAY, PAUSE, NEXT, PREVIOUS, NOTE, SPEAKER, QUIET, LIST, GRID, FLOW, BROWSE, SEARCH, CLOSE, BACK, FORWARD, SHUFFLE }
+internal enum class Glyph { PLAY, PAUSE, NEXT, PREVIOUS, NOTE, SPEAKER, QUIET, LIST, GRID, FLOW, BROWSE, SEARCH, CLOSE, BACK, FORWARD, SHUFFLE, HEART, MOON, SUN, GEAR }
 
 @Composable
 internal fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier) = Canvas(modifier) { glyph(glyph, color, size) }
@@ -347,6 +350,16 @@ internal fun DrawScope.glyph(glyph: Glyph, color: Color, box: Size) {
         Glyph.CLOSE -> { val s = w * 0.17f; drawLine(color, Offset(w * 0.08f, h * 0.08f), Offset(w * 0.92f, h * 0.92f), s, StrokeCap.Round); drawLine(color, Offset(w * 0.92f, h * 0.08f), Offset(w * 0.08f, h * 0.92f), s, StrokeCap.Round) }
         Glyph.BACK -> tri(w * 0.08f, h * 0.04f, w * 0.72f, h * 0.92f, false)
         Glyph.FORWARD -> drawPath(Path().apply { moveTo(w * 0.3f, h * 0.08f); lineTo(w * 0.72f, h * 0.5f); lineTo(w * 0.3f, h * 0.92f) }, color, style = Stroke(w * 0.17f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        Glyph.HEART -> drawPath(heart(w, h), color)
+        Glyph.MOON -> drawPath(Path().apply { moveTo(w * 0.42f, h * 0.04f); cubicTo(w * 0.24f, h * 0.44f, w * 0.52f, h * 0.80f, w * 0.96f, h * 0.68f); cubicTo(w * 0.72f, h * 1.10f, w * 0.06f, h * 1.02f, w * 0.04f, h * 0.50f); cubicTo(w * 0.04f, h * 0.24f, w * 0.20f, h * 0.08f, w * 0.42f, h * 0.04f); close() }, color)
+        Glyph.SUN -> {
+            drawCircle(color, w * 0.24f, Offset(w / 2, h / 2))
+            for (i in 0..7) rotate(i * 45f, Offset(w / 2, h / 2)) { drawLine(color, Offset(w / 2, h * 0.02f), Offset(w / 2, h * 0.14f), w * 0.11f, StrokeCap.Round) }
+        }
+        Glyph.GEAR -> {
+            for (i in 0..7) rotate(i * 45f, Offset(w / 2, h / 2)) { rect(0.40f, 0f, 0.20f, 0.24f) }
+            drawCircle(color, w * 0.27f, Offset(w / 2, h / 2), style = Stroke(w * 0.22f))
+        }
         Glyph.SHUFFLE -> {
             for (up in listOf(true, false)) {
                 fun y(v: Float) = (if (up) v else 1 - v) * h

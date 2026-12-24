@@ -297,6 +297,8 @@ data class GlowSettings(
     val shelfShowsPlaylists: Boolean = false,  // How this was saved before there were mixtapes
     val shelfTab: ShelfTab? = null,            // The covers you see on opening
     val innerDefault: InnerScreen? = null,     // What the open phone starts with; null goes with the player outside
+    /** The iTunes window in graphite instead of silver. */
+    val libraryDark: Boolean = false,
 
     // Experience: Stage, Wallpapers & Lyrics
     val showLyrics: Boolean = true,

@@ -27,13 +27,23 @@ internal data class LibraryNow(
     val isPlaying: Boolean = false,
     val volume: Float = 0.8f,
     val artwork: ImageBitmap? = null,
-    val queueTitle: String = "Up Next"
+    val queueTitle: String = "Up Next",
+    val liked: Boolean? = null,
+    val canLike: Boolean = false
 )
 
 /** Everything a tap in the library can do. */
 internal interface LibraryActions {
     fun play(collection: String, track: String? = null, shuffle: Boolean = false) {}
     fun playQueued(id: String) {}
+    fun play(found: LibraryTrack) {}
+    fun like() {}
+    /** The address of the page of an artist or an album, if Spotify knows them. */
+    suspend fun artist(name: String): String? = null
+    suspend fun album(title: String, artist: String): String? = null
+    suspend fun search(words: String) {}
+    fun dark(on: Boolean) {}
+    fun settings() {}
     fun queue(track: LibraryTrack) {}
     fun load(collection: String) {}
     fun refresh() {}
@@ -50,7 +60,10 @@ internal interface LibraryActions {
     fun close() {}
 }
 
+internal const val NOW = "now"
 internal const val QUEUE = "queue"
+/** Songs that only the search knows. */
+internal const val FOUND = "found"
 internal const val ALL = "all"
 internal const val ALBUMS = "albums"
 internal const val ARTISTS = "artists"
@@ -131,13 +144,14 @@ internal fun libraryPage(key: String, library: SpotifyLibraryState, queue: List<
     fun shelf(title: String, list: List<LibraryCollection>) =
         LibraryPage(key, title, collections = list, loading = loading || (library.isLoading && list.isEmpty()), note = note)
     return when {
+        key == NOW -> LibraryPage(key, "Now Playing")
         key == QUEUE -> LibraryPage(key, queueTitle, songs = queueLines(queue))
         key == ALL -> LibraryPage(key, "All Songs", "Every song you've opened", songs = allLines(library), loading = LIKED in library.loading)
         key == ALBUMS -> shelf("Albums", library.albums.sortedBy { sortName(it.title) })
         key == ARTISTS -> shelf("Artists", library.artists.sortedBy { sortName(it.title) })
         key == LIKED -> LibraryPage(key, "Liked Songs", songs = library.tracks[key]?.let { lines(it, key) }, loading = loading, note = note)
         key.startsWith("spotify:artist:") -> LibraryPage(
-            key, library.artists.firstOrNull { it.uri == key }?.title ?: "Artist", "Albums and singles",
+            key, library.find(key)?.title ?: "Artist", "Albums and singles",
             collections = library.artistAlbums[key].orEmpty(), loading = loading, note = note
         )
         else -> {
