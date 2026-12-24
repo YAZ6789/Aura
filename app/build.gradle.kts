@@ -18,8 +18,8 @@ android {
         applicationId = "com.aura.foldmusic"
         minSdk = 33
         targetSdk = 36
-        versionCode = 19
-        versionName = "4.0 beta 5"
+        versionCode = 20
+        versionName = "4.0 beta 6"
 
         // Your Client ID saves you the setup in your own build. One for other people is built with -Pshared, without it.
         val clientId = if (providers.gradleProperty("shared").isPresent) "" else own("spotify.clientId")
