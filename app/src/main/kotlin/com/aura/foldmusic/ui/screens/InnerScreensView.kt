@@ -31,7 +31,8 @@ internal fun InnerScreensView(state: AuraUiState, inner: InnerScreen, controller
             hint = "Every player has its own screen in here".takeIf { !state.glowSettings.innerHintShown },
             onHinted = { controller.updateGlowSettings { it.copy(innerHintShown = true) } },
             onChoose = { controller.show(screens[it]) }, free = !foldInfo.isFlex,
-            holds = { screens[it] == InnerScreen.RECORD || screens[it] == InnerScreen.TAPE } // the others have a button for Settings
+            holds = { screens[it] == InnerScreen.RECORD || screens[it] == InnerScreen.TAPE }, // the others have a button for Settings
+            looks = { state.glowSettings.looksOf(screens[it]) }
         ) { page, shown ->
             when (screens[page]) {
                 InnerScreen.RECORD -> VinylTurntableDeck(shown, controller, DeckPlace.INNER)

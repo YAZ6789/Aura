@@ -18,7 +18,8 @@ fun CoverScreenDecksView(state: AuraUiState, controller: AuraController, onImpor
         covered = state.showSettingsSheet || state.showLibrary,
         hint = (if (deck == CoverDeckStyle.IPOD) "Hold the center button for Settings" else "Hold the player for Settings").takeIf { !state.glowSettings.hintShown },
         onHinted = { controller.updateGlowSettings { it.copy(hintShown = true) } },
-        onChoose = { page -> controller.updateGlowSettings { it.copy(coverDeckStyle = decks[page]) } }
+        onChoose = { page -> controller.updateGlowSettings { it.copy(coverDeckStyle = decks[page]) } },
+        looks = { page -> state.glowSettings.looksOf(decks[page]) }
     ) { page, shown ->
         when (decks[page]) {
             CoverDeckStyle.VINYL -> VinylTurntableDeck(state = shown, controller = controller)

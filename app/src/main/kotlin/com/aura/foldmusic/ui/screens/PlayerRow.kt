@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.LocalSeen
@@ -55,7 +57,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 
-private val Cream = Color(0xFFFFF3E0)
+internal val CardInk = Color(0xFFFFF3E0)
 
 /**
  * The players of the outer screen, or the screens of the inner one: one fills the phone, with no bars or buttons around it.
@@ -67,7 +69,7 @@ private val Cream = Color(0xFFFFF3E0)
 @Composable
 internal fun PlayerRow(
     names: List<String>, chosen: Int, state: AuraUiState, controller: AuraController, covered: Boolean, hint: String?, onHinted: () -> Unit,
-    onChoose: (Int) -> Unit, free: Boolean = true, holds: (Int) -> Boolean = { true }, page: @Composable (Int, AuraUiState) -> Unit
+    onChoose: (Int) -> Unit, free: Boolean = true, holds: (Int) -> Boolean = { true }, looks: (Int) -> List<CardLook> = { emptyList() }, page: @Composable (Int, AuraUiState) -> Unit
 ) {
     val night = names.size // one turn past the last player: the night light
     val target by rememberUpdatedState(chosen)
@@ -118,6 +120,7 @@ internal fun PlayerRow(
             // Only the player in front moves and follows the clock. The others know what is playing and hold still, so the
             // cards slide as finished pictures; once they lie there, each catches up with the time.
             val moves by remember { derivedStateOf { abs(switcher.away(page)) < if (switcher.isOpen) 0.5f else 0.999f } }
+            val inFront by remember { derivedStateOf { switcher.at.roundToInt() == page } }
             var caughtUp by remember { mutableIntStateOf(0) }
             LaunchedEffect(switcher.isOpen) { if (switcher.isOpen) { delay(420L + 90L * page); caughtUp++ } }
             val still = remember(calm, moves, caughtUp) { calm.copy(currentTime = state.currentTime) }
@@ -126,6 +129,7 @@ internal fun PlayerRow(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .zIndex(if (inFront) 1f else 0f)
                     .graphicsLayer { switcher.place(page, this) }
                     .then(if (page == night || !holds(page)) Modifier else Modifier.holdForSettings(controller))
                     .then(if (moves) Modifier else Modifier.clearAndSetSemantics {}) // not there for a screen reader either
@@ -144,12 +148,16 @@ internal fun PlayerRow(
         }
         val front by remember { derivedStateOf { switcher.at.roundToInt() } }
         Text(
-            names.getOrNull(front) ?: "Night light", color = Cream, fontSize = 24.sp, fontWeight = FontWeight.SemiBold,
+            names.getOrNull(front) ?: "Night light", color = CardInk, fontSize = 24.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 54.dp).graphicsLayer {
                 // One name goes as the next one comes
-                alpha = (switcher.shrunk * 5f - 4f).coerceIn(0f, 1f) * (1.6f - 3.2f * abs(switcher.at - front)).coerceIn(0f, 1f)
+                alpha = switcher.label(front)
             }
         )
+        val laid by remember { derivedStateOf { switcher.showsMore } }
+        if (laid && front < night) key(front) {
+            CardLooks(remember(state.glowSettings) { looks(front) }, controller, Modifier.align(Alignment.BottomCenter).padding(bottom = 62.dp).graphicsLayer { alpha = switcher.label(front) })
+        }
 
         Hint(hint, onHinted, visible = hint != null && free && !switcher.isOpen && !covered && chosen != night, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
     }
@@ -165,8 +173,8 @@ private fun Hint(words: String?, onHinted: () -> Unit, visible: Boolean, modifie
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
             modifier = Modifier.padding(horizontal = 20.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xF5111216)).padding(horizontal = 22.dp, vertical = 13.dp)
         ) {
-            Text((words ?: said).orEmpty(), color = Cream, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-            Text("Swipe up from the bottom and rest there to change players", color = Cream.copy(alpha = 0.78f), fontSize = 14.sp, textAlign = TextAlign.Center)
+            Text((words ?: said).orEmpty(), color = CardInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            Text("Swipe up from the bottom and rest there to change players", color = CardInk.copy(alpha = 0.78f), fontSize = 14.sp, textAlign = TextAlign.Center)
         }
     }
 }

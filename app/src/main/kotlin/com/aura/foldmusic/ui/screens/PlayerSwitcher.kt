@@ -31,11 +31,14 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** How large a card is, and how far one lies from the next, both in widths of the screen. */
+/** How large a card is, and how far one lies from the next, both in widths of the screen: they overlap a little. */
 private const val CARD = 0.64f
-private const val STEP = 0.70f
+private const val STEP = 0.53f
 /** How far up the finger goes, in heights of the screen, to make a card of the player. */
 private const val PULL = 0.30f
+/** How far a card beside the middle turns away, in degrees, and how much smaller it is. */
+private const val TURN = 27f
+private const val BEHIND = 0.12f
 private val ROUND = RoundedCornerShape(44.dp)
 /** A finger that rests this long, this far on its way, lays the players out. */
 private const val REST_MS = 190L
@@ -95,16 +98,21 @@ internal class PlayerSwitcher(val pager: PagerState, private val scope: Coroutin
     val isDecided get() = !isOpen && !pager.isScrollInProgress
 
     private var gliding: Job? = null
+    /** How far the finger that lifts the card carries it to the side. */
+    private val drift = Animatable(0f)
+    private var bumped = false
     private val last get() = pager.pageCount - 1
     private val hapticsOn get() = controller.uiState.value.glowSettings.hapticControls
     /** Where the row is, in pages. */
     val at get() = pager.currentPage + pager.currentPageOffsetFraction
 
-    private fun pull(to: Float) { scope.launch { shrink.snapTo(to) } }
+    private fun pull(to: Float, aside: Float) { scope.launch { shrink.snapTo(to); drift.snapTo(aside) } }
+    private fun settle() { scope.launch { drift.animateTo(0f, spring(0.78f, 420f)) } }
 
     fun open() {
         isOpen = true
         controller.haptics.settingsLongPress(hapticsOn)
+        settle()
         scope.launch { shrink.animateTo(1f, spring(0.80f, 420f)) }
     }
 
@@ -112,6 +120,7 @@ internal class PlayerSwitcher(val pager: PagerState, private val scope: Coroutin
     fun close(to: Int = at.roundToInt()) {
         glide(to)
         isOpen = false
+        settle()
         scope.launch { shrink.animateTo(0f, spring(0.90f, 380f)) }
     }
 
@@ -131,8 +140,12 @@ internal class PlayerSwitcher(val pager: PagerState, private val scope: Coroutin
         }
     }
 
-    /** Moves the row with the finger, at once and exactly as far. */
-    private fun slide(dx: Float) { pager.dispatchRawDelta(-dx / STEP) }
+    /** Moves the row with the finger, at once and exactly as far. The first and the last card can be felt as the end. */
+    private fun slide(dx: Float) {
+        val moved = pager.dispatchRawDelta(-dx / STEP)
+        if (moved != 0f) bumped = false
+        else if (abs(dx) > 1f && !bumped) { bumped = true; controller.haptics.menuBoundaryBump(hapticsOn) }
+    }
 
     /** The finger lets go of the row, which was at [from] when it took it. */
     private fun letGo(from: Float, pixels: Float, width: Int) {
@@ -195,7 +208,7 @@ internal class PlayerSwitcher(val pager: PagerState, private val scope: Coroutin
                 c.consume()
                 if ((c.position - rested).getDistance() > slop) { rested = c.position; restedAt = now }
                 // Without lifting the finger, the row can be slid on
-                if (isOpen) slide(c.positionChangeIgnoreConsumed().x) else pull(pulled())
+                if (isOpen) slide(c.positionChangeIgnoreConsumed().x) else pull(pulled(), way.x)
             }
             if (isOpen) letGo(start.toFloat(), speed.perSecond(), size.width)
             else if (up) close(start) // let go on the way: nothing happened
@@ -227,7 +240,9 @@ internal class PlayerSwitcher(val pager: PagerState, private val scope: Coroutin
                 lifted && way.y > size.height * 0.10f -> close()
                 !lifted || way.getDistance() > viewConfiguration.touchSlop -> glide(at.roundToInt())
                 else -> {
-                    val card = ((first.position.x / size.width - 0.5f) / STEP).roundToInt()
+                    // The one in front lies over the others
+                    val x = first.position.x / size.width - 0.5f
+                    val card = if (abs(x) < CARD / 2) 0 else if (x > 0) 1 else -1
                     val onCard = abs(first.position.y / size.height - 0.5f + RISE) < CARD / 2
                     controller.haptics.tap(hapticsOn)
                     close(at.roundToInt() + if (onCard) card else 0)
@@ -242,22 +257,31 @@ internal class PlayerSwitcher(val pager: PagerState, private val scope: Coroutin
     /** Puts [page] where it belongs, as wide as the screen, as a card, or on its way between the two. */
     fun place(page: Int, layer: GraphicsLayerScope) = with(layer) {
         val p = shrink.value
-        val s = lerp(1f, CARD, p)
+        val d = away(page)
+        val beside = d.coerceIn(-1f, 1f)
+        val s = lerp(1f, CARD * (1f - BEHIND * abs(beside)), p)
         scaleX = s
         scaleY = s
-        translationX = p * away(page) * (1f - STEP) * size.width
+        // The cards beside the middle stand back and turn towards it, as you leaf through them
+        rotationY = p * beside * TURN
+        cameraDistance = 15f * density
+        shadowElevation = p * (1f - 0.5f * abs(beside)) * 30.dp.toPx()
+        translationX = p * (d * (1f - STEP) * size.width + drift.value)
         translationY = -p * RISE * size.height
         clip = p > 0f
         shape = ROUND // at full size it falls together with the corners of the screen
     }
 
+    /** How clear what is written about [page] is: there once the cards lie, and gone before the next one is in front. */
+    fun label(page: Int) = (shrink.value * 5f - 4f).coerceIn(0f, 1f) * (1.6f - 3.2f * abs(at - page)).coerceIn(0f, 1f)
+
     /** How dark [page] is: a card beside the middle a little. */
-    fun shade(page: Int) = abs(away(page)).coerceIn(0f, 1f) * 0.34f * shrink.value
+    fun shade(page: Int) = abs(away(page)).coerceIn(0f, 1f) * 0.42f * shrink.value
 
     companion object {
         /** The strip along the bottom where a swipe up begins. */
         val EDGE = 52.dp
         /** How far above the middle the cards lie, in heights of the screen. */
-        private const val RISE = 0.03f
+        private const val RISE = 0.045f
     }
 }
