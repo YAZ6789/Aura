@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.unit.dp
-import com.aura.foldmusic.R
 
 // The two looks of the window: the brushed metal it is known for, and the same window in graphite for the night
 

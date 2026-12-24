@@ -1,19 +1,43 @@
 package com.aura.foldmusic.ui.screens.decks
 
 import android.graphics.Bitmap
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import kotlin.math.sin
 import kotlin.random.Random
 
 internal fun Color.lighter(t: Float) = lerp(this, Color.White, t)
 internal fun Color.darker(t: Float) = lerp(this, Color.Black, t)
+
+/** A shadow with a soft edge, falling a little down from what stands at [at]. */
+internal fun DrawScope.softShadow(at: Offset, size: Size, corner: Float, reach: Float, alpha: Float) {
+    for (i in 9 downTo 1) {
+        val g = reach * i / 9
+        drawRoundRect(Color.Black.copy(alpha = alpha / 9), at - Offset(g, g - reach * 0.45f), Size(size.width + g * 2, size.height + g * 2), CornerRadius(corner + g))
+    }
+}
+
+internal fun DrawScope.roundShadow(c: Offset, r: Float, reach: Float) {
+    val edge = r / (r + reach)
+    drawCircle(Brush.radialGradient(0f to Color.Black.copy(alpha = 0.55f), edge to Color.Black.copy(alpha = 0.50f), 1f to Color.Transparent, center = c, radius = r + reach), r + reach, c)
+}
+
+/** The shadow the edge of an opening throws into it, fading towards the middle. Draw it inside a clip of the opening. */
+internal fun DrawScope.softInside(hole: Rect, corner: Float, reach: Float, alpha: Float) {
+    for (i in 1..9) drawRoundRect(Color.Black.copy(alpha = alpha / 9), hole.topLeft + Offset(0f, reach * 0.25f), hole.size, CornerRadius(corner), Stroke(reach * 2 * i / 9))
+}
 
 /** Small tiling grain textures, generated once, that keep large flat surfaces from looking digital. */
 internal object DeckTexture {

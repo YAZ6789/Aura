@@ -42,7 +42,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.aura.foldmusic.R
 import com.aura.foldmusic.models.InnerScreen
 import com.aura.foldmusic.ui.components.artSpot
 import com.aura.foldmusic.ui.screens.settings.glyph

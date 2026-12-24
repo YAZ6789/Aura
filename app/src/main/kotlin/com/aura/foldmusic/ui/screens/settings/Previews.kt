@@ -1,9 +1,5 @@
 package com.aura.foldmusic.ui.screens.settings
 
-import com.aura.foldmusic.ui.components.paced
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.LaunchedEffect
-import com.aura.foldmusic.services.LiveBeat
 import android.graphics.Bitmap
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -16,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,14 +47,17 @@ import com.aura.foldmusic.models.RGBColor
 import com.aura.foldmusic.rendering.EdgeLightStateBox
 import com.aura.foldmusic.rendering.InAppEdgeLightOverlay
 import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.services.LiveBeat
 import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
+import com.aura.foldmusic.ui.components.paced
 import com.aura.foldmusic.ui.screens.decks.CassetteDesign
 import com.aura.foldmusic.ui.screens.decks.IpodControls
 import com.aura.foldmusic.ui.screens.decks.IpodEra
 import com.aura.foldmusic.ui.screens.decks.IpodSkin
 import com.aura.foldmusic.ui.screens.decks.LcdTheme
 import com.aura.foldmusic.ui.screens.decks.RecordStyle
+import com.aura.foldmusic.ui.screens.decks.TapeFront
 import com.aura.foldmusic.ui.screens.decks.TurntableDesign
 import kotlin.math.min
 
@@ -308,9 +309,15 @@ internal fun TapeDrawing(design: CassetteDesign, art: Bitmap?, palette: List<Col
         val kw = (pw * 0.86f - gap * 4) / 5
         repeat(5) { i ->
             val at = po + Offset(pw * 0.07f + i * (kw + gap), ph * 0.80f)
+            if (design.front == TapeFront.HOLES) {
+                val c = at + Offset(kw / 2, ph * 0.065f)
+                drawCircle(Color.Black.copy(alpha = 0.22f), ph * 0.066f, c + Offset(0f, 1.5.dp.toPx()))
+                drawCircle(if (i == 1) accent else key, ph * 0.066f, c)
+                return@repeat
+            }
             drawRoundRect(Color.Black.copy(alpha = 0.28f), at + Offset(0f, 2.dp.toPx()), Size(kw, ph * 0.13f), CornerRadius(ph * 0.02f))
             drawRoundRect(Brush.verticalGradient(listOf(lerp(key, Color.White, 0.22f), key), at.y, at.y + ph * 0.13f), at, Size(kw, ph * 0.13f), CornerRadius(ph * 0.02f))
-            if (i == 0) drawCircle(accent, ph * 0.020f, at + Offset(kw / 2, ph * 0.065f))
+            if (i == 1) drawCircle(accent, ph * 0.020f, at + Offset(kw / 2, ph * 0.065f))
         }
 
         // The door and the tape behind it

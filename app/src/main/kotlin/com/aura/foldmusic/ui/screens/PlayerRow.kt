@@ -151,7 +151,7 @@ internal fun PlayerRow(
             }
         )
 
-        Hint(hint, onHinted, visible = hint != null && free && !switcher.isOpen && !covered && chosen != night, Modifier.align(Alignment.BottomCenter).padding(bottom = 58.dp))
+        Hint(hint, onHinted, visible = hint != null && free && !switcher.isOpen && !covered && chosen != night, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
     }
 }
 

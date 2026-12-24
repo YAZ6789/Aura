@@ -67,7 +67,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.aura.foldmusic.R
 import com.aura.foldmusic.models.formatPlaybackTime
 import com.aura.foldmusic.services.LibraryTrack
 import com.aura.foldmusic.ui.components.songTouch

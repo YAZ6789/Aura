@@ -76,7 +76,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import com.aura.foldmusic.R
 import com.aura.foldmusic.services.LibraryCollection
 import kotlin.math.abs
 import kotlin.math.roundToInt

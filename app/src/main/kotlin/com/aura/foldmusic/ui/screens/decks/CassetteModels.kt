@@ -3,12 +3,14 @@ package com.aura.foldmusic.ui.screens.decks
 import androidx.compose.ui.graphics.Color
 import kotlin.math.sqrt
 
-enum class MeterStyle { NEEDLES, LIGHTS }
+/** What the front of a tape player is made of. Its meters, its display and its keys go together. */
+enum class TapeFront { NEEDLES, LAMPS, POINTERS, GLASS, GLOW, HOLES }
 
-/** Tape players the closed Fold can turn into. */
+/** Tape players the closed Fold can turn into. [plate] is what stands on them, left and right. */
 enum class CassetteDesign(
     val id: String,
     val title: String,
+    val front: TapeFront,
     val body: Color,
     val lower: Color,
     val accent: Color,
@@ -16,37 +18,47 @@ enum class CassetteDesign(
     val key: Color,
     val keyInk: Color,
     val shell: Color,
-    val meter: MeterStyle,
     val glass: Color,
-    val glassInk: Color
+    val glassInk: Color,
+    val plate: Pair<String, String>
 ) {
     CHROME(
-        "chrome", "Chrome recorder", Color(0xFFC3C7CC), Color(0xFFB2B6BC), Color(0xFFD9301F), Color(0xFF23262B),
-        Color(0xFFD8DBDF), Color(0xFF24272C), Color(0xFF26282C), MeterStyle.NEEDLES, Color(0xFF14161A), Color(0xFFF6F1E6)
-    ),
-    BLUE(
-        "blue", "Blue metal", Color(0xFF2F5C93), Color(0xFFBFC4CA), Color(0xFFF07A22), Color(0xFFF2F5F9),
-        Color(0xFFCDD1D6), Color(0xFF22303F), Color(0xFFE9E6DE), MeterStyle.LIGHTS, Color(0xFFC2CDBF), Color(0xFF182420)
+        "chrome", "Chrome recorder", TapeFront.NEEDLES, Color(0xFFC3C7CC), Color(0xFFB2B6BC), Color(0xFFD9301F), Color(0xFF23262B),
+        Color(0xFFD8DBDF), Color(0xFF24272C), Color(0xFF26282C), Color(0xFF14161A), Color(0xFFF6F1E6), "AURA" to "STEREO CASSETTE RECORDER"
     ),
     SPORT(
-        "sport", "Yellow sport", Color(0xFFF6C51B), Color(0xFFF0BA10), Color(0xFFDB3B26), Color(0xFF26282B),
-        Color(0xFF55595F), Color(0xFFFFF6D8), Color(0xFF6E747B), MeterStyle.LIGHTS, Color(0xFFC6CEC3), Color(0xFF1A2320)
+        "sport", "Yellow sport", TapeFront.LAMPS, Color(0xFFF6C51B), Color(0xFFF0BA10), Color(0xFFDB3B26), Color(0xFF26282B),
+        Color(0xFF55595F), Color(0xFFFFF6D8), Color(0xFF6E747B), Color(0xFFC6CEC3), Color(0xFF1A2320), "AURA SPORTS" to "AUTO STOP"
+    ),
+    RED(
+        "red", "Candy red", TapeFront.POINTERS, Color(0xFFC81E2B), Color(0xFFB31723), Color(0xFFFF5A3C), Color(0xFFFFE3DC),
+        Color(0xFFD9DCE0), Color(0xFF26282C), Color(0xFF8E1620), Color(0xFF07100F), Color(0xFF8DF3E0), "AURA" to "METAL BODY STEREO"
     ),
     CLEAR(
-        "clear", "Smoky clear", Color(0xFF4A4F58), Color(0xFF3B3F47), Color(0xFF57C2B2), Color(0xFFF1F3F6),
-        Color(0xFF6A707A), Color(0xFFF4F6F8), Color(0xFF9DA5AF), MeterStyle.LIGHTS, Color(0xFF0F1114), Color(0xFFEAF3F1)
+        "clear", "Clear window", TapeFront.GLASS, Color(0xFFE3E8EC), Color(0xFFCBD3DA), Color(0xFF4C8BD9), Color(0xFF2A2F35),
+        Color(0xFFF7F9FB), Color(0xFF24292F), Color(0xFFE9EFF4), Color(0xFF14171B), Color(0xFFFFFFFF), "AURA" to "CLEAR SERIES"
     ),
-    SEVENTIES(
-        "seventies", "Seventies brown", Color(0xFFEADFC6), Color(0xFF6A3F25), Color(0xFFE0702A), Color(0xFF3A2417),
-        Color(0xFFF1E7D0), Color(0xFF4A2D1C), Color(0xFF2A221D), MeterStyle.NEEDLES, Color(0xFF24160E), Color(0xFFFFC979)
+    HIFI(
+        "hifi", "Black hi-fi", TapeFront.GLOW, Color(0xFF26272A), Color(0xFF1D1E21), Color(0xFFE3A548), Color(0xFFCDB07A),
+        Color(0xFF2C2E32), Color(0xFFE9E6DF), Color(0xFF1C1D20), Color(0xFF0B0907), Color(0xFFFFB545), "AURA" to "THREE HEADS  \u00B7  METAL TAPE"
+    ),
+    WHITE(
+        "white", "White minimal", TapeFront.HOLES, Color(0xFFF1EFE9), Color(0xFFEAE8E1), Color(0xFFF26A21), Color(0xFF6B6963),
+        Color(0xFFDFDDD6), Color(0xFF2B2C2E), Color(0xFFEFEDE7), Color(0xFFDAD9D2), Color(0xFF26272A), "aura" to "tape recorder"
     );
 
     /** Body and accent, for pickers. */
     val swatches: List<Color> get() = listOf(body, accent)
-    val lightInk: Boolean get() = this == BLUE || this == CLEAR
+    /** Whether light plastic or metal shows a bright edge under what is let into it. */
+    val edge: Float get() = if (front == TapeFront.GLOW) 0.14f else 0.5f
 
     companion object {
-        fun byId(id: String) = entries.firstOrNull { it.id == id } ?: CHROME
+        fun byId(id: String) = entries.firstOrNull { it.id == id } ?: when (id) {
+            // Players of before 4.0; mixtapes in their cassettes get the one that comes closest
+            "seventies" -> HIFI
+            "blue" -> WHITE
+            else -> CHROME
+        }
     }
 }
 

@@ -128,7 +128,7 @@ internal fun TapeShelf(controller: AuraController, state: AuraUiState, modifier:
     // A tape just made is the one to look at
     var known by remember { mutableIntStateOf(tapes.size) }
     LaunchedEffect(tapes.size) { if (tapes.size > known) pager.scrollToPage(1); known = tapes.size }
-    val blank = remember { Mixtape(id = "blank", name = "", shell = CassetteDesign.BLUE.id) }
+    val blank = remember { Mixtape(id = "blank", name = "", shell = CassetteDesign.WHITE.id) }
 
     BoxWithConstraints(modifier.fillMaxSize().background(Desk)) {
         val wide = min(maxWidth * 0.46f, maxHeight * 0.62f)
