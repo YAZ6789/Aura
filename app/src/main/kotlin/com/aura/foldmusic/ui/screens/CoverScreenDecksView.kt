@@ -60,7 +60,13 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+
+/** How near a player has to be to its place, in pages, to be felt arriving. */
+private const val ARRIVED = 0.15f
 
 /**
  * Samsung Galaxy Z Fold 8 Closed Cover Screen Experience:
@@ -97,13 +103,18 @@ fun CoverScreenDecksView(
         }
     }
 
-    // Persist chosen deck & fire deep lock-in thump when settled page changes
+    // Felt as the new player comes round into its place. Waiting until the last of the swing has died down feels late.
+    LaunchedEffect(pagerState) {
+        snapshotFlow { (pagerState.currentPage + pagerState.currentPageOffsetFraction).let { at -> at.roundToInt().takeIf { abs(at - it) < ARRIVED } } }
+            .filterNotNull().distinctUntilChanged().drop(1).collect { controller.haptics.deckSwitchThump(latestHapticsOn) }
+    }
+
+    // The choice is kept once it has come to rest
     var lastSettledPage by remember { mutableIntStateOf(initialPage) }
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
             if (page != lastSettledPage) {
                 lastSettledPage = page
-                controller.haptics.deckSwitchThump(latestHapticsOn)
                 controller.setNightClock(page == night)
                 if (page != night) controller.updateGlowSettings { it.copy(coverDeckStyle = decks[page]) }
             }

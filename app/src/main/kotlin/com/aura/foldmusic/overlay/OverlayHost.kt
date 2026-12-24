@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Point
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -171,7 +172,9 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
     private fun edgeParams(v: EdgeLightOverlayView?): WindowManager.LayoutParams {
         val size = screen()
         v?.screenHeight = size.y
-        val tall = v?.strip(size.x, size.y) ?: size.y
+        // Before Android 14 the phone always slides a layer that moves to its new place, so there it keeps the whole screen
+        val canJump = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        val tall = v?.takeIf { canJump }?.strip(size.x, size.y) ?: size.y
         return WindowManager.LayoutParams(
             size.x,
             tall,
@@ -187,6 +190,8 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
             y = size.y - tall
             fitInsetsTypes = 0
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            // Cut down to the strip, the light must stay where it is instead of being seen sliding there from the top
+            if (canJump) setCanPlayMoveAnimation(false)
         }
     }
 
