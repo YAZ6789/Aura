@@ -15,7 +15,7 @@ Aura plays through the Spotify app on your phone. It also shows and controls wha
   <img src="docs/covers.webp" width="49%" alt="The covers, one in front">
 </p>
 <p align="center">
-  <img src="docs/itunes.webp" width="49%" alt="iTunes as it used to look, with lyrics">
+  <img src="docs/itunes.webp" width="49%" alt="iTunes as it used to look, with the covers beside the songs">
   <img src="docs/boombox.webp" width="49%" alt="A boombox with the tape in its door">
 </p>
 <p align="center">
@@ -30,16 +30,17 @@ Aura plays through the Spotify app on your phone. It also shows and controls wha
 - **Record player:** lift the arm, change the record, pick a pressing in the album's colors.
 - **Tape player:** six designs with real reels, and mixtapes with labels you write by hand.
 - **Mini player:** the big player made small, with its own background and edge lights. Tap the artist or the album to go there, or look through your playlists and search.
-- Swipe up from the bottom edge and rest there to change players. The colors and designs of each one lie under its card. Hold a quiet part of a player for Settings.
+- Swipe up from the bottom edge and rest there to change players. The colors and designs of each one lie under its card; for the iPod, first the model and then its colors. Hold a quiet part of a player for Settings.
 
 **Phone open**
-- Every player has an inner screen of its own: the iPod opens to iTunes, silver or dark, the record player to a big one with lyrics, the tape player to a boombox or a studio machine, and the mini player to the big player. The same swipe up changes them, and Settings can keep one of them as the default.
+- Every player has an inner screen of its own: the iPod opens to iTunes, the record player to a big one with lyrics, the tape player to a boombox whose speakers jump with the beat, and the mini player to the big player. The same swipe up changes them, and Settings can keep one of them as the default.
+- **iTunes**, silver or dark: the covers beside your songs, how often you played each and when last, a Top 25 that fills itself, lyrics if you want them, and a visualizer. An iPod can be brought up in its dock.
 - Leaf through your covers, leave one in front and close the phone: it starts to play.
 - Lyrics that follow the song, Up Next, a page about the artist, and your month of listening as a record sleeve.
 - Half folded, it stands on the table as a record player, a tape player or a night clock.
 
 **Edge lights**
-- Twelve patterns that follow the beat, the bass, the voice or the words and notes that stand out, also over other apps if you like.
+- Twelve patterns that follow the beat, the bass, the voice or the words and notes that stand out, also over other apps if you like. The record player, iTunes and the boombox can each have a light of their own that suits them.
 
 ## What you need
 
