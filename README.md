@@ -1,0 +1,102 @@
+# Aura
+
+A music player for the Galaxy Z Fold 8 that turns the phone into the players you grew up with. Close it, and it is an iPod, a record player or a tape deck. Open it, and it is a wall of covers, a big player with lyrics, and light that runs around the edge of the screen in time with the music.
+
+Aura plays through the Spotify app on your phone. It also shows and controls what Apple Music, YouTube Music, Samsung Music and other players are playing, and it plays your own music files.
+
+<p align="center">
+  <img src="docs/ipod.webp" width="24%" alt="An iPod nano with a song playing">
+  <img src="docs/vinyl.webp" width="24%" alt="A record player, the arm on the record">
+  <img src="docs/tape.webp" width="24%" alt="A tape player with a handwritten label">
+  <img src="docs/mini.webp" width="24%" alt="The mini player with edge lights">
+</p>
+<p align="center">
+  <img src="docs/player.webp" width="49%" alt="The open phone: cover, lyrics and light around the edge">
+  <img src="docs/covers.webp" width="49%" alt="The covers, one in front">
+</p>
+<p align="center">
+  <img src="docs/mixtape.webp" width="49%" alt="Making a mixtape and writing on its label">
+  <img src="docs/half.webp" width="31%" alt="Half folded, with a record player on the lower half">
+</p>
+
+## What it does
+
+**Phone closed**
+- **iPod:** six models, from the first one of 2001 to the nano, with a wheel that really turns, plus games, a song quiz and your listening stats.
+- **Record player:** lift the arm, change the record, pick a pressing in the album's colors.
+- **Tape player:** real reels, and mixtapes with labels you write by hand.
+- **Mini player:** the big player made small, with its own background and edge lights.
+- Swipe up from the bottom edge and rest there to change players. Hold a quiet part of a player for Settings.
+
+**Phone open**
+- Leaf through your covers, leave one in front and close the phone: it starts to play.
+- Lyrics that follow the song, Up Next, a page about the artist, and your month of listening as a record sleeve.
+- Half folded, it stands on the table as a record player, a tape player or a night clock.
+
+**Edge lights**
+- Twelve patterns that follow the beat, the bass or the voice, also over other apps if you like.
+
+## What you need
+
+- A Galaxy Z Fold 8. Other foldables with Android 13 or newer may work, but nobody has tried.
+- The Spotify app. For playlists, likes and the queue, Spotify Premium.
+
+## Install
+
+1. Get the newest APK from the Releases page and open it on the phone.
+2. Open Aura, go to **Settings > Spotify and music**, tap **Connect** and turn on the one switch for Aura.
+3. If that switch is grey, open Aura's app info, tap the three dots at the top right, choose **Allow restricted settings**, and try again. Android does this to apps that don't come from a store.
+
+That is enough to play and control music.
+
+## Playlists, likes and the queue
+
+Spotify lets a private app like this one in only through an app of your own on its developer site. That takes about two minutes, once, and is free. In Aura, tap **Settings > Spotify and music > Set up playlists**. It goes one step at a time and has a Copy button for everything the site asks for:
+
+| Spotify asks for | You paste |
+|---|---|
+| Redirect URI | `aura-fold-music://spotify-login` |
+| Android package name | `com.aura.foldmusic` |
+| Package SHA1 fingerprint | shown in Aura, because it belongs to the key your copy was signed with |
+
+At the end you paste the **Client ID** into Aura and log in. Aura never asks for the client secret.
+
+## Build it yourself
+
+You need JDK 21 and the Android SDK (platform 36).
+
+```bash
+./gradlew assembleRelease
+```
+
+The APK is in `app/build/outputs/apk/release/`.
+
+**Your own values** go into `local.properties`, which git leaves alone. Copy `local.properties.example` to start:
+- `spotify.clientId`: your own build then skips the setup and only asks you to log in. Add `-Pshared` to the command when you build one for other people, and it stays out.
+- `release.keystore` and the lines below it: a release key of your own. Without one, the debug key of your computer signs.
+
+To make a release key, outside this folder:
+
+```bash
+keytool -genkeypair -v -keystore ~/aura-release.jks -alias aura -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Keep that file and its password safe: Android only installs an update that was signed with the same key.
+
+**Changing the key of a phone that already has Aura**
+1. In the old Aura: **Settings > About Aura > Back up**, and keep the file somewhere outside the app.
+2. Uninstall the old Aura and install the new one.
+3. **Settings > About Aura > Restore**, then log in to Spotify.
+4. Add the new fingerprint on Spotify's site. The old one can stay next to it.
+
+## Privacy
+
+Aura has no server, no ads and no tracking. Your listening is counted on the phone and stays there. The microphone permission is only for hearing the music the phone plays, so the lights can follow it; nothing is recorded. The internet is used for Spotify, for covers and artist pages (Spotify, Apple's iTunes Search), for lyrics (LRCLIB, lyrics.ovh) and for the wallpaper photos (Unsplash).
+
+## Thanks
+
+- [Spotify Android SDK](https://github.com/spotify/android-sdk), Apache 2.0
+- [LRCLIB](https://lrclib.net) for synced lyrics
+- Photos in the pictures and wallpapers from [Unsplash](https://unsplash.com)
+
+Aura is a hobby project. It is not made or approved by Spotify, Apple or Samsung, whose names belong to them.
