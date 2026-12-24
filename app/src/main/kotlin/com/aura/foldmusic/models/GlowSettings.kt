@@ -265,6 +265,10 @@ enum class InnerScreen(val title: String, val deck: CoverDeckStyle?) {
     }
 }
 
+/** How iTunes shows songs: as a list, with the cover of each album beside its songs, as covers in rows, or as covers to leaf through. */
+@Serializable
+enum class LibraryLayout { LIST, ARTWORK, GRID, FLOW }
+
 /** What lies on the lower half when the phone stands like a laptop. */
 @Serializable
 enum class LaptopPlayer(val title: String) {
@@ -304,6 +308,9 @@ data class GlowSettings(
     val innerDefault: InnerScreen? = null,     // What the open phone starts with; null goes with the player outside
     /** The iTunes window in graphite instead of silver. */
     val libraryDark: Boolean = false,
+    val libraryLayout: LibraryLayout = LibraryLayout.ARTWORK,
+    val libraryArt: Boolean = true,            // The cover of the song that is on, under the list of sources
+    val libraryLyrics: Boolean = false,        // On Now Playing, in place of what comes next
 
     // Experience: Stage, Wallpapers & Lyrics
     val showLyrics: Boolean = true,

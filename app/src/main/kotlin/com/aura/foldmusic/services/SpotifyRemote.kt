@@ -13,7 +13,9 @@ import com.spotify.android.appremote.api.error.NotLoggedInException
 import com.spotify.android.appremote.api.error.OfflineModeException
 import com.spotify.android.appremote.api.error.UserNotAuthorizedException
 import com.spotify.protocol.client.CallResult
+import com.spotify.protocol.types.Repeat
 import java.security.MessageDigest
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,7 +26,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
 
 /** What stands between Aura and Spotify's remote control, in words for the user. */
 enum class RemoteProblem(val words: String) {
@@ -51,6 +52,8 @@ internal interface SpotifyRemote {
     /** Plays a song, or a playlist or album from the song at [index]. */
     suspend fun play(uri: String, index: Int?, shuffle: Boolean): Boolean
     suspend fun shuffle(on: Boolean): Boolean
+    /** Starts the list again when it has ended. */
+    suspend fun repeat(on: Boolean): Boolean
     suspend fun resume(): Boolean
     /** Whether Spotify lets Aura in at all. */
     suspend fun reach(): Boolean
@@ -95,6 +98,8 @@ internal class AppRemote(private val context: Context, private val clientId: () 
     }
 
     override suspend fun shuffle(on: Boolean) = ask(1_500) { it.playerApi.setShuffle(on) } != null
+
+    override suspend fun repeat(on: Boolean) = ask(1_500) { it.playerApi.setRepeat(if (on) Repeat.ALL else Repeat.OFF) } != null
 
     override suspend fun resume() = ask { it.playerApi.resume() } != null
 

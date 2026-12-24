@@ -47,10 +47,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -83,6 +86,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aura.foldmusic.models.LibraryLayout
 import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.models.Track
 import com.aura.foldmusic.services.AuraController
@@ -92,12 +96,15 @@ import com.aura.foldmusic.services.LibraryTrack
 import com.aura.foldmusic.services.LyricsService
 import com.aura.foldmusic.services.SpotifyLibraryState
 import com.aura.foldmusic.ui.components.LocalSeen
+import com.aura.foldmusic.ui.components.Spill
 import com.aura.foldmusic.ui.screens.SyncedLyricsView
 import com.aura.foldmusic.ui.screens.canLike
 import com.aura.foldmusic.ui.screens.decks.DeckTexture
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The Spotify library in the style of an early desktop jukebox. */
 @Composable
@@ -109,18 +116,30 @@ fun LibraryView(state: AuraUiState, controller: AuraController, isUnfolded: Bool
     val now = LibraryNow(
         track?.title.orEmpty(), track?.artist.orEmpty(), track?.album.orEmpty(), if (track == null) 0.0 else state.duration,
         state.isPlaying, state.volume, artwork, if (state.hasLiveQueue || track == null) "Up Next" else state.upcomingTitle,
-        state.isLiked, canLike(state, controller)
+        state.isLiked, canLike(state, controller), state.isShuffleEnabled, state.isRepeatEnabled, state.canShuffle || canLike(state, controller)
     )
     val queue = remember(state.tracks, state.currentIndex, state.externalQueue, state.activeSource) {
         (listOfNotNull(state.currentTrack) + state.upcomingTracks).distinctBy { it.id }
     }
     val live = controller.uiState.collectAsStateWithLifecycle()
+    var show by rememberSaveable { mutableStateOf(false) }
+    var ipod by rememberSaveable { mutableStateOf(false) }
+    val month by controller.stats.month.collectAsStateWithLifecycle()
+    val smart by produceState(SmartLists(), library.tracks, month) { value = controller.stats.everything().let { all -> withContext(Dispatchers.Default) { SmartLists.of(library, all) } } }
     val actions = remember(controller) {
         object : LibraryActions {
             override fun play(collection: String, track: String?, shuffle: Boolean) = controller.playFromLibrary(collection, track, shuffle)
             override fun playQueued(id: String) = controller.selectTrack(id)
             override fun play(found: LibraryTrack) = controller.play(found)
+            override fun play(songs: List<LibraryTrack>, from: LibraryTrack?, shuffle: Boolean) = controller.play(songs, from, shuffle)
             override fun like() = controller.toggleLike()
+            override fun shuffle() = controller.toggleShuffle()
+            override fun repeat() = controller.toggleRepeat()
+            override fun layout(layout: LibraryLayout) = controller.updateGlowSettings { it.copy(libraryLayout = layout) }
+            override fun art(on: Boolean) = controller.updateGlowSettings { it.copy(libraryArt = on) }
+            override fun lyrics(on: Boolean) = controller.updateGlowSettings { it.copy(libraryLyrics = on) }
+            override fun visualizer() { show = true }
+            override fun ipod() { ipod = !ipod }
             override suspend fun artist(name: String) = controller.spotify.findArtist(LyricsService.normalizeArtist(name))?.also(controller.spotify::visit)?.uri
             override suspend fun album(title: String, artist: String) = controller.spotify.findAlbum(title, artist)?.also(controller.spotify::visit)?.uri
             override suspend fun search(words: String) = controller.spotify.search(words)
@@ -143,11 +162,19 @@ fun LibraryView(state: AuraUiState, controller: AuraController, isUnfolded: Bool
         }
     }
     LaunchedEffect(library.isLoggedIn) { if (library.isLoggedIn) controller.spotify.refreshIfOld() }
-    CompositionLocalProvider(LocalLook provides if (state.glowSettings.libraryDark) DarkLook else ClassicLook) {
-        LibraryContent(library, queue, now, { live.value.currentTime }, actions, isUnfolded, controller.haptics, state.glowSettings.hapticControls) { m ->
-            // Out of sight, the words wait where they are
-            SyncedLyricsView(if (seen) live.value else state, controller, compactMode = true, m, Ink)
+    val gs = state.glowSettings
+    Spill(gs.libraryDark, { if (it) Color(0xFF141517) else Color.White }) { dark ->
+        CompositionLocalProvider(LocalLook provides if (dark) DarkLook else ClassicLook) {
+            LibraryContent(
+                library, queue, now, { live.value.currentTime }, actions, isUnfolded, controller.haptics, gs.hapticControls, smart = smart,
+                chosen = if (isUnfolded) gs.libraryLayout else null, art = gs.libraryArt, lyrics = gs.libraryLyrics, ipodIsUp = ipod
+            ) { m ->
+                // Out of sight, the words wait where they are
+                SyncedLyricsView(if (seen) live.value else state, controller, compactMode = true, m, Ink)
+            }
         }
+        if (isUnfolded) DockedIpod(ipod, controller) { ipod = false }
+        if (isUnfolded) Visualizer(show, state) { show = false }
     }
 }
 
@@ -162,9 +189,14 @@ internal fun LibraryContent(
     haptics: AuraHaptics? = null,
     hapticsOn: Boolean = false,
     startPath: List<String> = emptyList(),
-    startLayout: LibraryLayout = LibraryLayout.LIST,
     startBrowse: Boolean = false,
     startSearch: String = "",
+    smart: SmartLists = SmartLists(),
+    /** How songs are shown, where that is kept; null leaves it to the window itself. */
+    chosen: LibraryLayout? = null,
+    art: Boolean = true,
+    lyrics: Boolean = false,
+    ipodIsUp: Boolean = false,
     words: @Composable (Modifier) -> Unit = {}
 ) {
     val feel = remember(haptics, hapticsOn) { Feel(haptics, hapticsOn) }
@@ -172,8 +204,8 @@ internal fun LibraryContent(
     val look = LocalLook.current
 
     /** Where we are: a source, and after it the album or artist opened from there. Empty means the source list (outer screen). */
-    var savedPath by rememberSaveable { mutableStateOf(startPath.ifEmpty { if (isUnfolded && now.title.isNotBlank()) listOf(NOW) else startPath }.joinToString("\n")) }
-    var layoutName by rememberSaveable { mutableStateOf(startLayout.name) }
+    var savedPath by rememberSaveable { mutableStateOf(startPath.joinToString("\n")) }
+    var ownLayout by rememberSaveable { mutableStateOf(LibraryLayout.LIST) }
     var browse by rememberSaveable { mutableStateOf(startBrowse) }
     var query by rememberSaveable { mutableStateOf(startSearch) }
     var forward by remember { mutableStateOf(true) }
@@ -181,7 +213,8 @@ internal fun LibraryContent(
     val home = if (library.isLoggedIn) LIKED else QUEUE
     val path = savedPath.split("\n").filter { it.isNotEmpty() }.let { if (it.isEmpty() && isUnfolded) listOf(home) else it }
     val key = path.lastOrNull()
-    val layout = LibraryLayout.valueOf(layoutName)
+    val layout = chosen ?: ownLayout
+    var foot by remember { mutableStateOf(Foot()) }
 
     fun go(next: List<String>, isForward: Boolean) {
         focus.clearFocus()
@@ -204,7 +237,7 @@ internal fun LibraryContent(
     LaunchedEffect(key, library.isLoggedIn, library.isLoading) {
         if (library.isLoggedIn) when (key) {
             null, NOW, QUEUE, ALBUMS, ARTISTS -> Unit
-            ALL -> actions.load(LIKED)
+            ALL, TOP, RECENT, ADDED -> actions.load(LIKED)
             else -> actions.load(key)
         }
     }
@@ -217,10 +250,14 @@ internal fun LibraryContent(
     fun follow(find: suspend () -> String?) { feel.tap(); scope.launch { find()?.let { go(path.ifEmpty { listOf(NOW) } + it, true) } ?: feel.bump() } }
     val showNow = { feel.tap(); go(listOf(NOW), false) }
 
+    val comes = remember(queue) { queueLines(queue.drop(1)) }
+    val heardNow = remember(smart, now.title, now.artist) { if (now.title.isBlank()) null else smart.named(now.title, now.artist) }
+    if (key == NOW && query.isBlank()) SideEffect { foot = Foot(if (comes.isEmpty()) "" else libraryTotals(comes)) }
+
     val pane: @Composable (String, Modifier) -> Unit = { k, m ->
-        if (k == NOW && query.isBlank()) NowPage(now, isUnfolded, actions, feel, words, { follow { actions.artist(now.artist) } }, { follow { actions.album(now.album, now.artist) } }, m)
+        if (k == NOW && query.isBlank()) NowPage(now, heardNow, comes, lyrics, isUnfolded, actions, feel, words, { follow { actions.artist(now.artist) } }, { follow { actions.album(now.album, now.artist) } }, m)
         else LibraryPane(
-            k, library, queue, now, actions, feel, isUnfolded, layout, { feel.tap(); layoutName = it.name }, browse, { feel.tap(); browse = !browse },
+            k, library, queue, now, actions, feel, isUnfolded, layout, { feel.tap(); if (chosen == null) ownLayout = it else actions.layout(it) }, smart, { if (k == key || query.isNotBlank()) foot = it }, browse, { feel.tap(); browse = !browse },
             query, canGoBack = isUnfolded && path.size > 1, onBack = back, onOpen = { feel.tap(); go(path.ifEmpty { listOf(ALL) } + it, true) }, modifier = m
         )
     }
@@ -234,16 +271,18 @@ internal fun LibraryContent(
         if (isUnfolded) {
             BoxWithConstraints(Modifier.weight(1f)) {
                 val wide = maxWidth > 800.dp
+                val most = if (wide) maxHeight * 0.24f else 208.dp
                 Column(Modifier.fillMaxSize()) {
                     Toolbar(now, time, actions, feel, wide, query, showNow) { query = it }
-                    Row(Modifier.weight(1f).padding(start = 8.dp, end = 8.dp, bottom = 8.dp).border(1.dp, look.groove)) {
+                    Row(Modifier.weight(1f).padding(horizontal = 8.dp).border(1.dp, look.groove)) {
                         Column(Modifier.width(if (wide) 224.dp else 208.dp).fillMaxHeight().background(look.source)) {
-                            SourceList(library, now, path.firstOrNull().takeIf { query.isBlank() }, false, actions, feel, Modifier.weight(1f)) { go(listOf(it), true) }
-                            NowPlayingArt(now, now.title.isNotBlank() && key != NOW, showNow)
+                            SourceList(library, now, smart.top.isNotEmpty(), path.firstOrNull().takeIf { query.isBlank() }, false, actions, feel, Modifier.weight(1f)) { go(listOf(it), true) }
+                            NowPlayingArt(now, art && now.title.isNotBlank() && key != NOW, most, showNow)
                         }
                         Box(Modifier.width(1.dp).fillMaxHeight().background(look.groove))
                         Sliding(key ?: home, forward, Modifier.weight(1f).fillMaxHeight()) { pane(it, Modifier.fillMaxSize()) }
                     }
+                    WindowFoot(foot, now, art, ipodIsUp, actions, feel)
                 }
             }
         } else {
@@ -257,7 +296,7 @@ internal fun LibraryContent(
                 if (key == null && query.isNotBlank()) ALL else key ?: "", forward,
                 Modifier.weight(1f).fillMaxWidth().border(1.dp, look.groove)
             ) { k ->
-                if (k.isEmpty()) SourceList(library, now, null, true, actions, feel, Modifier.fillMaxSize().background(look.source)) { go(listOf(it), true) }
+                if (k.isEmpty()) SourceList(library, now, smart.top.isNotEmpty(), null, true, actions, feel, Modifier.fillMaxSize().background(look.source)) { go(listOf(it), true) }
                 else pane(k, Modifier.fillMaxSize())
             }
             CompactPlayer(now, time, actions, feel, showNow)
@@ -280,7 +319,7 @@ private fun Sliding(target: String, forward: Boolean, modifier: Modifier, conten
 
 @Composable
 private fun SourceList(
-    library: SpotifyLibraryState, now: LibraryNow, selected: String?, offersSpotify: Boolean, actions: LibraryActions, feel: Feel, modifier: Modifier, onPick: (String) -> Unit
+    library: SpotifyLibraryState, now: LibraryNow, hasHeard: Boolean, selected: String?, offersSpotify: Boolean, actions: LibraryActions, feel: Feel, modifier: Modifier, onPick: (String) -> Unit
 ) {
     val list = rememberLazyListState()
     val row = @Composable { key: String, label: String, icon: SourceIcon, detail: Int ->
@@ -290,13 +329,19 @@ private fun SourceList(
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 12.dp)) {
             item(key = "h1") { SourceHeading("LIBRARY") }
             if (now.title.isNotBlank()) item(key = NOW) { row(NOW, "Now Playing", SourceIcon.NOW, 0) }
-            item(key = QUEUE) { row(QUEUE, now.queueTitle, SourceIcon.QUEUE, 0) }
+            // Without a real queue it holds what was on lately, and there is a better list of that
+            if (now.queueTitle == "Up Next" || !hasHeard) item(key = QUEUE) { row(QUEUE, now.queueTitle, SourceIcon.QUEUE, 0) }
             if (library.isLoggedIn) {
                 item(key = LIKED) { row(LIKED, "Liked Songs", SourceIcon.HEART, library.tracks[LIKED]?.size ?: 0) }
                 item(key = ALBUMS) { row(ALBUMS, "Albums", SourceIcon.DISC, library.albums.size) }
                 item(key = ARTISTS) { row(ARTISTS, "Artists", SourceIcon.PERSON, library.artists.size) }
                 item(key = ALL) { row(ALL, "All Songs", SourceIcon.NOTE, 0) }
                 item(key = "h2") { SourceHeading("PLAYLISTS") }
+                if (hasHeard) {
+                    item(key = RECENT) { row(RECENT, "Recently Played", SourceIcon.SMART, 0) }
+                    item(key = TOP) { row(TOP, "Top 25 Most Played", SourceIcon.SMART, 0) }
+                }
+                item(key = ADDED) { row(ADDED, "Recently Added", SourceIcon.SMART, 0) }
                 if (library.playlists.isEmpty()) item(key = "none") {
                     Text(
                         if (library.isLoading) "Loading…" else library.error?.let { "Couldn't load playlists" } ?: "No playlists yet",
@@ -340,10 +385,10 @@ private fun SourceRow(label: String, icon: SourceIcon, count: Int, selected: Boo
 @Composable
 private fun LibraryPane(
     key: String, library: SpotifyLibraryState, queue: List<Track>, now: LibraryNow, actions: LibraryActions, feel: Feel, unfolded: Boolean,
-    layout: LibraryLayout, onLayout: (LibraryLayout) -> Unit, browse: Boolean, onBrowse: () -> Unit, query: String,
+    layout: LibraryLayout, onLayout: (LibraryLayout) -> Unit, smart: SmartLists, onFoot: (Foot) -> Unit, browse: Boolean, onBrowse: () -> Unit, query: String,
     canGoBack: Boolean, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier
 ) {
-    val page = remember(key, library, queue, now.queueTitle) { libraryPage(key, library, queue, now.queueTitle) }
+    val page = remember(key, library, queue, now.queueTitle, smart) { libraryPage(key, library, queue, now.queueTitle, smart) }
     val searching = query.isNotBlank()
     var sortName by rememberSaveable(key) { mutableStateOf((if (key == ALL) SongSort.ARTIST else SongSort.ORDER).name) }
     var descending by rememberSaveable(key) { mutableStateOf(false) }
@@ -372,8 +417,8 @@ private fun LibraryPane(
     val filtered = remember(base, artist, album, filtering) {
         if (!filtering) base else base.filter { l -> (artist == null || l.track.mainArtist == artist) && (album == null || l.track.album == album) }
     }
-    val lines = remember(filtered, sort, descending) { sortLines(filtered, sort, descending) }
-    val shown = if (opened) LibraryLayout.LIST else layout
+    val lines = remember(filtered, sort, descending, smart.heard.takeIf { sort == SongSort.PLAYS || sort == SongSort.LAST }) { sortLines(filtered, sort, descending, smart.heard) }
+    val shown = if (opened) LibraryLayout.ARTWORK else layout
 
     if (opened) BackHandler { feel.tap(); opened = false; album = null }
 
@@ -385,7 +430,7 @@ private fun LibraryPane(
     val play: (SongLine) -> Unit = {
         feel.tap()
         tapped = it.key
-        when (it.from) { QUEUE -> actions.playQueued(it.track.id); FOUND -> actions.play(it.track); else -> actions.play(it.from, it.track.uri) }
+        when (it.from) { QUEUE -> actions.playQueued(it.track.id); FOUND -> actions.play(it.track); TOP, RECENT, ADDED -> actions.play(lines.map(SongLine::track), it.track, false); else -> actions.play(it.from, it.track.uri) }
     }
 
     val totals = when {
@@ -396,6 +441,8 @@ private fun LibraryPane(
         }
     }
 
+    /** The songs of a list that Aura keeps, which are handed to Spotify one by one. */
+    val all = if (key.startsWith("smart:") && !searching && lines.isNotEmpty()) lines.map { it.track } else null
     val asking = searching && library.isLoggedIn && asked.length > 1 && found == null
     Column(modifier.background(LocalLook.current.paper)) {
         if (library.isLoggedIn || searching || queue.isNotEmpty()) PaneHeader(
@@ -404,8 +451,8 @@ private fun LibraryPane(
             subtitle = when { searching -> ""; opened -> filtered.firstOrNull()?.track?.mainArtist.orEmpty(); else -> page.subtitle },
             unfolded = unfolded,
             back = when { opened -> ({ feel.tap(); opened = false; album = null }); canGoBack -> onBack; else -> null },
-            onPlay = page.playable?.takeIf { !searching && (page.songs == null || lines.isNotEmpty()) }?.let { uri -> { feel.key(); actions.play(uri, if (opened) lines.first().track.uri else null) } },
-            onShuffle = page.playable?.takeIf { !searching && !opened && lines.isNotEmpty() }?.let { uri -> { feel.key(); actions.play(uri, shuffle = true) } },
+            onPlay = if (all != null) ({ feel.key(); actions.play(all, null, false) }) else page.playable?.takeIf { !searching && (page.songs == null || lines.isNotEmpty()) }?.let { uri -> { feel.key(); actions.play(uri, if (opened) lines.first().track.uri else null) } },
+            onShuffle = if (all != null) ({ feel.key(); actions.play(all, null, true) }) else page.playable?.takeIf { !searching && !opened && lines.isNotEmpty() }?.let { uri -> { feel.key(); actions.play(uri, shuffle = true) } },
             layout = layout, onLayout = { opened = false; album = null; onLayout(it) },
             browse = browse, onBrowse = if (hasSongs && !searching) ({ artist = null; album = null; opened = false; onBrowse() }) else null
         )
@@ -421,15 +468,15 @@ private fun LibraryPane(
             hasSongs -> SongArea(lines, base, shown, browse && !searching && !opened, artist, album, { artist = it; album = null }, { album = it }, sort, descending, {
                 feel.tap()
                 if (sort == it) { if (descending && it != SongSort.ORDER) { sortName = SongSort.ORDER.name; descending = false } else descending = !descending }
-                else { sortName = it.name; descending = it == SongSort.ADDED }
-            }, tapped ?: playing, playing, now.isPlaying, list, unfolded, feel, play, actions::queue, { album = it; artist = null; opened = true }, Modifier.weight(1f))
+                else { sortName = it.name; descending = it == SongSort.ADDED || it == SongSort.PLAYS || it == SongSort.LAST }
+            }, tapped ?: playing, playing, now.isPlaying, list, smart.heard, key in GATHERED && sort in listOf(SongSort.ORDER, SongSort.ARTIST, SongSort.ALBUM) && !searching, unfolded, feel, play, actions::queue, { album = it; artist = null; opened = true }, Modifier.weight(1f))
             page.collections.isEmpty() -> EmptyPane(page, false, false, "", actions, feel, Modifier.weight(1f))
             else -> CollectionArea(page.collections, layout, key == ARTISTS, unfolded, feel, onOpen, Modifier.weight(1f))
         }
         val busy = asking || page.loading || (library.isLoading && key != QUEUE)
-        StatusBar(
-            totals, busy, unfolded, key.takeIf { it.startsWith("spotify:") }?.let { uri -> { feel.tap(); actions.openInSpotify(uri) } }
-        )
+        val spotify = key.takeIf { it.startsWith("spotify:") }
+        if (unfolded) SideEffect { onFoot(Foot(totals, busy, spotify)) }
+        else StatusBar(totals, busy, spotify?.let { uri -> { feel.tap(); actions.openInSpotify(uri) } })
     }
 }
 
@@ -466,41 +513,10 @@ private fun PaneHeader(
 }
 
 @Composable
-private fun LayoutSwitch(layout: LibraryLayout, onLayout: (LibraryLayout) -> Unit) {
-    val look = LocalLook.current
-    Box(Modifier.height(48.dp), Alignment.Center) {
-        Box(Modifier.size(132.dp, 30.dp).gel(false))
-        Row {
-            LibraryLayout.entries.forEach { l ->
-                val on = l == layout
-                val source = remember { MutableInteractionSource() }
-                val (label, glyph) = when (l) {
-                    LibraryLayout.LIST -> "Song list" to Glyph.LIST
-                    LibraryLayout.GRID -> "Album grid" to Glyph.GRID
-                    LibraryLayout.FLOW -> "Cover flow" to Glyph.FLOW
-                }
-                Box(
-                    Modifier.size(44.dp, 48.dp).press(label, Role.Tab, source) { onLayout(l) }.semantics { selected = on }.drawBehind {
-                        val h = 30.dp.toPx()
-                        val top = (size.height - h) / 2
-                        if (on) {
-                            val r = CornerRadius(7.dp.toPx())
-                            val p = Path().apply {
-                                addRoundRect(androidx.compose.ui.geometry.RoundRect(
-                                    Rect(Offset(0f, top), Size(size.width, h)),
-                                    topLeft = if (l == LibraryLayout.LIST) r else CornerRadius.Zero, bottomLeft = if (l == LibraryLayout.LIST) r else CornerRadius.Zero,
-                                    topRight = if (l == LibraryLayout.FLOW) r else CornerRadius.Zero, bottomRight = if (l == LibraryLayout.FLOW) r else CornerRadius.Zero
-                                ))
-                            }
-                            drawPath(p, look.keyOn)
-                        }
-                        if (l != LibraryLayout.FLOW) drawLine(look.keyRim, Offset(size.width, top + 1), Offset(size.width, top + h - 1), 1.dp.toPx())
-                    }, Alignment.Center
-                ) { GlyphIcon(glyph, if (on) Color.White else MetalInk, Modifier.size(17.dp)) }
-            }
-        }
+private fun LayoutSwitch(layout: LibraryLayout, onLayout: (LibraryLayout) -> Unit) =
+    GelSegments(listOf("Song list", "Songs with covers", "Album grid", "Cover flow"), layout.ordinal, 42.dp, { onLayout(LibraryLayout.entries[it]) }) { i, ink ->
+        GlyphIcon(listOf(Glyph.LIST, Glyph.BESIDE, Glyph.GRID, Glyph.FLOW)[i], ink, Modifier.size(17.dp))
     }
-}
 
 @Composable
 private fun Notice(message: String?, onRetry: (() -> Unit)?, onDismiss: (() -> Unit)?) {
@@ -596,17 +612,44 @@ private fun EmptyPane(page: LibraryPage, searching: Boolean, asking: Boolean, qu
     }
 }
 
+/** What the bottom bar says about the page above it. [spotify] is its address there. */
+@Immutable
+private data class Foot(val text: String = "", val busy: Boolean = false, val spotify: String? = null)
+
+/** Pages whose songs may be put together by album; in a playlist or a queue their order means something. */
+private val GATHERED = setOf(LIKED, ALL, ADDED)
+
 @Composable
-private fun StatusBar(text: String, busy: Boolean, unfolded: Boolean, onSpotify: (() -> Unit)?) {
+private fun FootText(text: String, modifier: Modifier) =
+    Text(text, modifier, MetalInk, fontSize = 13.sp, maxLines = 1, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis, style = TextStyle(shadow = Etched, fontFeatureSettings = "tnum"))
+
+/** The bar along the bottom of the window: how the songs follow each other, what there is of them, and things to look at. */
+@Composable
+private fun WindowFoot(foot: Foot, now: LibraryNow, art: Boolean, ipodIsUp: Boolean, actions: LibraryActions, feel: Feel) =
+    Row(Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        MetalButton(if (now.shuffles) "Shuffle is on" else "Shuffle is off", Glyph.SHUFFLE, on = now.shuffles, enabled = now.canMix) { feel.key(); actions.shuffle() }
+        MetalButton(if (now.repeats) "Repeat is on" else "Repeat is off", Glyph.REPEAT, on = now.repeats, enabled = now.canMix) { feel.key(); actions.repeat() }
+        MetalButton(if (art) "Hide the cover" else "Show the cover", Glyph.ART, on = art) { feel.key(); actions.art(!art) }
+        Box(Modifier.weight(1f), Alignment.Center) {
+            if (foot.busy) BarberPole(Modifier.size(120.dp, 11.dp)) else FootText(foot.text, Modifier.padding(horizontal = 8.dp))
+        }
+        foot.spotify?.let { uri -> GelButton("Open in Spotify", null, Modifier.padding(end = 4.dp)) { feel.tap(); actions.openInSpotify(uri) } }
+        MetalButton(if (ipodIsUp) "Put the iPod away" else "Bring up the iPod", Glyph.POD, on = ipodIsUp) { feel.key(); actions.ipod() }
+        MetalButton("Visualizer", Glyph.BURST) { feel.key(); actions.visualizer() }
+    }
+
+/** The foot of a page in the window over the outer screen. */
+@Composable
+private fun StatusBar(text: String, busy: Boolean, onSpotify: (() -> Unit)?) {
     val look = LocalLook.current
     Box(
-        Modifier.fillMaxWidth().height(if (unfolded) 44.dp else 40.dp).background(look.foot)
+        Modifier.fillMaxWidth().height(40.dp).background(look.foot)
             .drawBehind { drawRect(DeckTexture.brushed, alpha = if (look.dark) 0.4f else 0.6f); drawLine(look.groove, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
     ) {
         if (busy) BarberPole(Modifier.align(Alignment.CenterStart).padding(start = 12.dp).size(64.dp, 10.dp))
-        Text(text, Modifier.align(Alignment.Center), MetalInk, fontSize = 13.sp, maxLines = 1, style = TextStyle(shadow = Etched, fontFeatureSettings = "tnum"))
+        FootText(text, Modifier.align(Alignment.Center))
         if (onSpotify != null) Box(
             Modifier.align(Alignment.CenterEnd).fillMaxHeight().clickable(onClickLabel = "Open in Spotify", onClick = onSpotify).padding(horizontal = 12.dp), Alignment.Center
-        ) { Text(if (unfolded) "Open in Spotify" else "Spotify ›", color = MetalInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, style = TextStyle(shadow = Etched)) }
+        ) { Text("Spotify \u203A", color = MetalInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, style = TextStyle(shadow = Etched)) }
     }
 }

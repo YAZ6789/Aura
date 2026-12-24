@@ -67,6 +67,7 @@ class AuraController(private val context: Context) {
         const val NOT_FOUND = "Spotify doesn't know this song."
         const val SINGLE = "aura:song"
         const val MONTH = "aura:month"
+        const val SMART = "aura:smart"
         /** The longest the shown time stands still while music plays. */
         const val STEP_MS = 200L
     }
@@ -568,8 +569,14 @@ class AuraController(private val context: Context) {
         return (cur.toFloat() / max.toFloat()).coerceIn(0f, 1f)
     }
 
-    fun toggleShuffle() = _uiState.update { it.copy(isShuffleEnabled = !it.isShuffleEnabled) }
-    fun toggleRepeat() = _uiState.update { it.copy(isRepeatEnabled = !it.isRepeatEnabled) }
+    fun toggleShuffle() = mix({ s, on -> s.copy(isShuffleEnabled = on) }, !_uiState.value.isShuffleEnabled) { spotify.shuffle(it) }
+    fun toggleRepeat() = mix({ s, on -> s.copy(isRepeatEnabled = on) }, !_uiState.value.isRepeatEnabled) { spotify.repeat(it) }
+
+    /** Spotify takes these orders but doesn't say how they stand, so what Aura asked for last is what is shown. */
+    private fun mix(show: (AuraUiState, Boolean) -> AuraUiState, on: Boolean, ask: suspend (Boolean) -> String?) {
+        _uiState.update { show(it, on) }
+        if (_uiState.value.activeSource == MusicSourceKind.SPOTIFY) scope.launch { ask(on)?.let { why -> _uiState.update { show(it, !on) }; say(why) } }
+    }
 
     // MARK: - Local Audio Import & Queue
 
@@ -694,6 +701,15 @@ class AuraController(private val context: Context) {
             spotify.lists[MONTH] = mine
             start(standIn(first), MONTH)
         }
+    }
+
+    /** Plays [songs] as one list, from [from] on, as far as Spotify's address of them is known. */
+    fun play(songs: List<LibraryTrack>, from: LibraryTrack? = null, shuffle: Boolean = false) {
+        val known = songs.filter { it.uri.startsWith("spotify:track:") }.let { if (shuffle) it.shuffled() else it }
+        val first = from ?: known.firstOrNull() ?: songs.firstOrNull() ?: return
+        if (first !in known) return playByName(first.title, first.artist)
+        spotify.lists[SMART] = known
+        start(standIn(first), SMART, first.uri)
     }
 
     /** Plays an album or artist that needn't be in your library. */
@@ -928,7 +944,7 @@ class AuraController(private val context: Context) {
                 picked = null, inner = if (it.showShelf) it.innerBefore else it.inner, activeSource = MusicSourceKind.SPOTIFY, activeAppDisplayName = "Spotify",
                 tracks = listOf(stand) + it.tracks.filterNot { t -> t.id.startsWith(PICK_ID) }, currentIndex = 0, isPlaying = false,
                 currentTime = 0.0, duration = stand.duration, currentLyrics = emptyList(), currentArtistProfile = null, currentArtwork = AuraImageCache.peek(stand.remoteArtworkUrl),
-                isFetchingLyrics = true, externalQueue = emptyList()
+                isFetchingLyrics = true, externalQueue = emptyList(), isShuffleEnabled = shuffle || it.isShuffleEnabled
             )
         }
         scope.launch {

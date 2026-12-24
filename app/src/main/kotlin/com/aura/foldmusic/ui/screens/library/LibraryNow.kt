@@ -1,5 +1,7 @@
 package com.aura.foldmusic.ui.screens.library
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,8 +21,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,55 +49,71 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aura.foldmusic.models.InnerScreen
+import com.aura.foldmusic.services.HeardSong
 import com.aura.foldmusic.ui.components.artSpot
 import com.aura.foldmusic.ui.screens.settings.glyph
 
 // The song that is on, as a page of the window: its cover, a like, and its words
 
 /**
- * The cover large with the words beside it, or above them where the page is narrow. [words] shows the lyrics; [onArtist] and
- * [onAlbum] go to where the song comes from, as the little arrows in the lists always did.
+ * The cover large, and beside it what comes next or, if you want them, the [words]. Under each other where the page is
+ * narrow. [onArtist] and [onAlbum] go to where the song comes from, as the little arrows in the lists always did.
  */
 @Composable
-internal fun NowPage(now: LibraryNow, unfolded: Boolean, actions: LibraryActions, feel: Feel, words: @Composable (Modifier) -> Unit, onArtist: () -> Unit, onAlbum: () -> Unit, modifier: Modifier) {
+internal fun NowPage(
+    now: LibraryNow, heard: HeardSong?, next: List<SongLine>, lyrics: Boolean, unfolded: Boolean, actions: LibraryActions, feel: Feel,
+    words: @Composable (Modifier) -> Unit, onArtist: () -> Unit, onAlbum: () -> Unit, modifier: Modifier
+) {
     val look = LocalLook.current
+    val beside = @Composable { m: Modifier -> Crossfade(lyrics, m, tween(260), label = "beside") { if (it) words(Modifier.fillMaxSize().padding(start = 20.dp, end = 16.dp)) else NextUp(next, unfolded, feel, actions, Modifier.fillMaxSize()) } }
     BoxWithConstraints(modifier.background(Brush.verticalGradient(listOf(look.paper, look.paperLow)))) {
-        val wide = maxWidth > 560.dp
         val across = maxWidth
-        val tall = maxHeight
-        if (wide) Row(Modifier.fillMaxSize()) {
-            val side = across * 0.48f
-            Column(Modifier.width(side).fillMaxHeight()) {
-                Heading("Now Playing")
-                Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-                    val size = minOf(side - 56.dp, (tall - 250.dp).coerceAtLeast(120.dp))
-                    Cover(now, size, unfolded)
-                    Reflection(now, size)
-                    About(now, actions, feel, onArtist, onAlbum, center = true)
+        val tall = maxHeight - 56.dp
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().height(56.dp).background(look.bar).underlined().padding(start = 12.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Now Playing", Modifier.weight(1f), Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                // Without the toolbar of the inner screen, it stands here
+                if (!unfolded) LikeKey(now, actions, feel)
+                GelSegments(listOf(now.queueTitle, "Lyrics"), if (lyrics) 1 else 0, if (now.queueTitle.length > 9) 124.dp else 84.dp, { feel.key(); actions.lyrics(it == 1) }) { i, ink ->
+                    Text(if (i == 0) now.queueTitle else "Lyrics", color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
-            Box(Modifier.width(1.dp).fillMaxHeight().background(look.line))
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                Heading("Lyrics")
-                words(Modifier.weight(1f).padding(start = 22.dp, end = 18.dp))
+            if (across > 560.dp) Row(Modifier.weight(1f).fillMaxWidth()) {
+                val side = across * 0.48f
+                Column(Modifier.width(side).fillMaxHeight().padding(horizontal = 24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+                    val size = minOf(side - 56.dp, ((tall - 206.dp) / 1.13f).coerceAtLeast(120.dp))
+                    Cover(now, size, unfolded)
+                    Reflection(now, size)
+                    About(now, heard, onArtist, onAlbum, center = true)
+                }
+                Box(Modifier.width(1.dp).fillMaxHeight().background(look.line))
+                beside(Modifier.weight(1f).fillMaxHeight())
+            } else {
+                Row(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
+                    Cover(now, minOf(across * 0.42f, tall * 0.36f), unfolded)
+                    Box(Modifier.weight(1f)) { About(now, heard, onArtist, onAlbum, center = false) }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(look.line))
+                beside(Modifier.weight(1f).fillMaxWidth())
             }
-        } else Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
-                Cover(now, minOf(across * 0.42f, tall * 0.36f), unfolded)
-                Box(Modifier.weight(1f)) { About(now, actions, feel, onArtist, onAlbum, center = false) }
-            }
-            Heading("Lyrics", above = true)
-            words(Modifier.weight(1f).padding(start = 18.dp, end = 16.dp))
         }
     }
 }
 
+/** What comes after this song, or what was on before it. */
 @Composable
-private fun Heading(text: String, above: Boolean = false) = Box(
-    Modifier.fillMaxWidth().height(34.dp).background(LocalLook.current.header).underlined(LocalLook.current.groove)
-        .then(if (above) LocalLook.current.groove.let { c -> Modifier.drawBehind { drawLine(c, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) } } else Modifier).padding(horizontal = 12.dp),
-    Alignment.CenterStart
-) { Text(text, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+private fun NextUp(next: List<SongLine>, unfolded: Boolean, feel: Feel, actions: LibraryActions, modifier: Modifier) {
+    if (next.isEmpty()) return Box(modifier.ruled(58.dp), Alignment.Center) {
+        Text("Nothing in line yet", Modifier.background(LocalLook.current.paper).padding(horizontal = 14.dp, vertical = 8.dp), InkSoft, fontSize = 15.sp)
+    }
+    val list = rememberLazyListState()
+    Box(modifier.ruled(58.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(end = 26.dp), list) {
+            itemsIndexed(next, key = { _, l -> l.key }) { i, line -> SongRow(line, i, false, false, false, Columns(artist = false), null, false, { feel.tap(); actions.playQueued(it.track.id) }, {}, Modifier.animateItem()) }
+        }
+        ScrollBar(list, next.size, { "${it + 1}" }, feel, Modifier.align(Alignment.CenterEnd))
+    }
+}
 
 @Composable
 private fun Cover(now: LibraryNow, size: Dp, unfolded: Boolean) =
@@ -108,7 +130,7 @@ private fun Reflection(now: LibraryNow, size: Dp) {
 }
 
 @Composable
-private fun About(now: LibraryNow, actions: LibraryActions, feel: Feel, onArtist: () -> Unit, onAlbum: () -> Unit, center: Boolean) =
+private fun About(now: LibraryNow, heard: HeardSong?, onArtist: () -> Unit, onAlbum: () -> Unit, center: Boolean) =
     Column(horizontalAlignment = if (center) Alignment.CenterHorizontally else Alignment.Start) {
         Text(
             now.title.ifBlank { "Nothing playing" }, color = Ink, fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -116,10 +138,7 @@ private fun About(now: LibraryNow, actions: LibraryActions, feel: Feel, onArtist
         )
         if (now.artist.isNotBlank()) Source(now.artist, "Go to the artist", onArtist)
         if (now.album.isNotBlank()) Source(now.album, "Go to the album", onAlbum)
-        if (now.canLike) GelButton(
-            if (now.liked == true) "Liked" else "Like", Glyph.HEART, Modifier.semantics { contentDescription = if (now.liked == true) "Remove from Liked Songs" else "Add to Liked Songs" },
-            glyphInk = if (now.liked == true) Color(0xFFE0303F) else null
-        ) { feel.key(); actions.like() }
+        if (heard != null && heard.plays > 0) Text("Played ${if (heard.plays == 1) "once" else "${heard.plays} times"}", color = InkSoft, fontSize = 13.sp)
     }
 
 /** A name with the arrow that leads there. */

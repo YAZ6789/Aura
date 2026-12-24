@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -51,6 +52,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -123,11 +125,11 @@ internal fun ChromeButton(label: String, glyph: Glyph, size: Dp, onClick: () -> 
 
 /** Small square-ish button sitting flush in the metal. */
 @Composable
-internal fun MetalButton(label: String, glyph: Glyph, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun MetalButton(label: String, glyph: Glyph, modifier: Modifier = Modifier, on: Boolean = false, ink: Color? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    Box(modifier.size(48.dp).press(label, source = source, onClick = onClick), Alignment.Center) {
-        Box(Modifier.size(34.dp, 30.dp).gel(pressed), Alignment.Center) { GlyphIcon(glyph, MetalInk, Modifier.size(14.dp)) }
+    Box(modifier.size(48.dp).press(label, source = source, enabled = enabled, onClick = onClick).semantics { if (on) selected = true }, Alignment.Center) {
+        Box(Modifier.size(34.dp, 30.dp).gel(pressed || on), Alignment.Center) { GlyphIcon(glyph, ink ?: if (on) Color.White else MetalInk.copy(alpha = if (enabled) 1f else 0.38f), Modifier.size(14.dp)) }
     }
 }
 
@@ -139,6 +141,33 @@ internal fun Modifier.gel(down: Boolean, radius: Dp = 7.dp): Modifier {
         drawRoundRect(Color.White.copy(alpha = 0.55f * look.gleam), Offset(0f, 1.2.dp.toPx()), size, r)
         drawRoundRect(if (down) look.keyDown else look.key, cornerRadius = r)
         drawRoundRect(look.keyRim, cornerRadius = r, style = Stroke(1.dp.toPx()))
+    }
+}
+
+/** Two or more buttons in one, of which one is pressed in. [content] draws what is on the one with that number, in the ink it is given. */
+@Composable
+internal fun GelSegments(names: List<String>, chosen: Int, each: Dp, onPick: (Int) -> Unit, content: @Composable (Int, Color) -> Unit) {
+    val look = LocalLook.current
+    Box(Modifier.height(48.dp), Alignment.Center) {
+        Box(Modifier.size(each * names.size, 30.dp).gel(false))
+        Row {
+            names.forEachIndexed { i, name ->
+                val on = i == chosen
+                val source = remember { MutableInteractionSource() }
+                Box(
+                    Modifier.size(each, 48.dp).press(name, Role.Tab, source) { onPick(i) }.semantics { selected = on }.drawBehind {
+                        val h = 30.dp.toPx()
+                        val top = (size.height - h) / 2
+                        if (on) {
+                            val left = if (i == 0) CornerRadius(7.dp.toPx()) else CornerRadius.Zero
+                            val right = if (i == names.lastIndex) CornerRadius(7.dp.toPx()) else CornerRadius.Zero
+                            drawPath(Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(Rect(Offset(0f, top), Size(size.width, h)), left, right, right, left)) }, look.keyOn)
+                        }
+                        if (i < names.lastIndex) drawLine(look.keyRim, Offset(size.width, top + 1), Offset(size.width, top + h - 1), 1.dp.toPx())
+                    }, Alignment.Center
+                ) { content(i, if (on) Color.White else MetalInk) }
+            }
+        }
     }
 }
 
@@ -255,7 +284,7 @@ internal inline fun DrawScope.translate(by: Offset, block: DrawScope.() -> Unit)
     drawContext.transform.translate(-by.x, -by.y)
 }
 
-internal enum class SourceIcon { NOW, QUEUE, HEART, DISC, PERSON, NOTE, PLAYLIST }
+internal enum class SourceIcon { NOW, QUEUE, HEART, DISC, PERSON, NOTE, PLAYLIST, SMART }
 
 internal fun heart(w: Float, h: Float) = Path().apply {
     moveTo(w * 0.5f, h * 0.93f)
@@ -290,6 +319,11 @@ internal fun DrawScope.sourceIcon(icon: SourceIcon) {
             drawRoundRect(shade(0xFFFFFFFF, 0xFFD3E2F5), at, s, CornerRadius(w * 0.08f)); drawRoundRect(Color(0xFF5A7CA8), at, s, CornerRadius(w * 0.08f), style = rim)
             for (i in 0..3) { val y = h * (0.21f + i * 0.2f); drawLine(Color(0xFF3F78C4), Offset(w * 0.26f, y), Offset(w * (if (i == 3) 0.56f else 0.75f), y), 1.6.dp.toPx(), StrokeCap.Round) }
         }
+        // The gear of the lists that fill themselves
+        SourceIcon.SMART -> {
+            drawRoundRect(shade(0xFFC7A4EE, 0xFF7A4BC0), cornerRadius = CornerRadius(w * 0.22f)); drawRoundRect(Color(0xFF4F2C86), cornerRadius = CornerRadius(w * 0.22f), style = rim)
+            translate(Offset(w * 0.18f, h * 0.18f)) { glyph(Glyph.GEAR, Color.White, Size(w * 0.64f, h * 0.64f)) }
+        }
         SourceIcon.NOW -> {
             drawRoundRect(shade(0xFFFFC46B, 0xFFE07A1E), cornerRadius = CornerRadius(w * 0.22f)); drawRoundRect(Color(0xFF9A4E0C), cornerRadius = CornerRadius(w * 0.22f), style = rim)
             translate(Offset(w * 0.2f, h * 0.2f)) { glyph(Glyph.SPEAKER, Color.White, Size(w * 0.68f, h * 0.6f)) }
@@ -301,7 +335,7 @@ internal fun DrawScope.sourceIcon(icon: SourceIcon) {
     }
 }
 
-internal enum class Glyph { PLAY, PAUSE, NEXT, PREVIOUS, NOTE, SPEAKER, QUIET, LIST, GRID, FLOW, BROWSE, SEARCH, CLOSE, BACK, FORWARD, SHUFFLE, HEART, MOON, SUN, GEAR }
+internal enum class Glyph { PLAY, PAUSE, NEXT, PREVIOUS, NOTE, SPEAKER, QUIET, LIST, GRID, FLOW, BROWSE, SEARCH, CLOSE, BACK, FORWARD, SHUFFLE, HEART, MOON, SUN, GEAR, ART, REPEAT, BURST, POD, BESIDE }
 
 @Composable
 internal fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier) = Canvas(modifier) { glyph(glyph, color, size) }
@@ -359,6 +393,22 @@ internal fun DrawScope.glyph(glyph: Glyph, color: Color, box: Size) {
         Glyph.GEAR -> {
             for (i in 0..7) rotate(i * 45f, Offset(w / 2, h / 2)) { rect(0.40f, 0f, 0.20f, 0.24f) }
             drawCircle(color, w * 0.27f, Offset(w / 2, h / 2), style = Stroke(w * 0.22f))
+        }
+        // A sleeve with its record looking out
+        Glyph.ART -> { drawCircle(color, w * 0.30f, Offset(w * 0.66f, h * 0.5f), style = Stroke(w * 0.10f)); drawRect(color, Offset(0f, h * 0.14f), Size(w * 0.68f, h * 0.72f)) }
+        // An album beside its songs
+        Glyph.BESIDE -> { rect(0f, 0.10f, 0.42f, 0.46f); for (i in 0..3) rect(0.54f, 0.10f + i * 0.23f, 0.46f, 0.11f) }
+        Glyph.REPEAT -> for (up in listOf(true, false)) rotate(if (up) 0f else 180f, Offset(w / 2, h / 2)) {
+            drawPath(Path().apply { moveTo(w * 0.05f, h * 0.52f); lineTo(w * 0.05f, h * 0.36f); quadraticTo(w * 0.05f, h * 0.20f, w * 0.22f, h * 0.20f); lineTo(w * 0.70f, h * 0.20f) }, color, style = Stroke(w * 0.13f))
+            drawPath(Path().apply { moveTo(w * 0.66f, 0f); lineTo(w * 0.96f, h * 0.20f); lineTo(w * 0.66f, h * 0.40f); close() }, color)
+        }
+        Glyph.BURST -> {
+            drawCircle(color, w * 0.13f, Offset(w / 2, h / 2))
+            for (i in 0..11) rotate(i * 30f, Offset(w / 2, h / 2)) { drawLine(color, Offset(w / 2, h * if (i % 2 == 0) 0f else 0.12f), Offset(w / 2, h * 0.27f), w * 0.08f, StrokeCap.Round) }
+        }
+        Glyph.POD -> {
+            drawRoundRect(color, Offset(w * 0.18f, 0f), Size(w * 0.64f, h), CornerRadius(w * 0.12f), style = Stroke(w * 0.10f))
+            rect(0.32f, 0.15f, 0.36f, 0.24f); drawCircle(color, w * 0.17f, Offset(w / 2, h * 0.68f), style = Stroke(w * 0.10f))
         }
         Glyph.SHUFFLE -> {
             for (up in listOf(true, false)) {

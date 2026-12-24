@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -65,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import com.aura.foldmusic.models.InnerScreen
 import com.aura.foldmusic.models.formatPlaybackTime
 import com.aura.foldmusic.ui.components.artSpot
+import com.aura.foldmusic.ui.components.spillSource
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -82,7 +84,8 @@ private fun Transport(now: LibraryNow, actions: LibraryActions, feel: Feel, smal
 @Composable
 internal fun Toolbar(now: LibraryNow, time: () -> Double, actions: LibraryActions, feel: Feel, wide: Boolean, query: String, onNow: () -> Unit, onQuery: (String) -> Unit) {
     val dark = LocalLook.current.dark
-    val light = @Composable { MetalButton(if (dark) "Classic look" else "Dark look", if (dark) Glyph.SUN else Glyph.MOON) { feel.key(); actions.dark(!dark) } }
+    val light = @Composable { MetalButton(if (dark) "Classic look" else "Dark look", if (dark) Glyph.SUN else Glyph.MOON, Modifier.spillSource()) { feel.key(); actions.dark(!dark) } }
+    val like = @Composable { LikeKey(now, actions, feel) }
     val settings = @Composable { MetalButton("Aura Settings", Glyph.GEAR) { feel.tap(); actions.settings() } }
     if (wide) Row(Modifier.fillMaxWidth().height(94.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Transport(now, actions, feel)
@@ -90,8 +93,8 @@ internal fun Toolbar(now: LibraryNow, time: () -> Double, actions: LibraryAction
         VolumeSlider(now.volume, actions, feel, Modifier.width(112.dp))
         Spacer(Modifier.width(14.dp))
         LcdDisplay(now, time, actions, feel, onNow, Modifier.weight(1f).height(74.dp))
-        Spacer(Modifier.width(14.dp))
-        SearchField(query, Modifier.width(160.dp), onQuery)
+        if (now.canLike) like() else Spacer(Modifier.width(14.dp))
+        SearchField(query, Modifier.width(150.dp), onQuery)
         Spacer(Modifier.width(4.dp))
         light()
         settings()
@@ -107,6 +110,7 @@ internal fun Toolbar(now: LibraryNow, time: () -> Double, actions: LibraryAction
         Row(Modifier.padding(end = 6.dp, top = 2.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             VolumeSlider(now.volume, actions, feel, Modifier.width(186.dp).padding(start = 6.dp))
             Spacer(Modifier.weight(1f))
+            like()
             SearchField(query, Modifier.width(280.dp), onQuery)
         }
     }
@@ -286,14 +290,20 @@ internal fun NowArt(now: LibraryNow, modifier: Modifier) {
 }
 
 @Composable
-internal fun NowPlayingArt(now: LibraryNow, visible: Boolean, onNow: () -> Unit) {
+internal fun NowPlayingArt(now: LibraryNow, visible: Boolean, most: Dp, onNow: () -> Unit) {
     val look = LocalLook.current
     AnimatedVisibility(visible, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-        Column(Modifier.clickable(onClickLabel = "Show the song", onClick = onNow)) {
+        Column(Modifier.clickable(onClickLabel = "Show the song", onClick = onNow), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 Modifier.fillMaxWidth().height(24.dp).background(look.split).underlined(look.groove).drawBehind { drawLine(look.groove, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }, Alignment.Center
             ) { Text("Now Playing", color = MetalInk, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
-            NowArt(now, Modifier.fillMaxWidth().aspectRatio(1f).artSpot(InnerScreen.ITUNES.name))
+            NowArt(now, Modifier.padding(vertical = if (most < 200.dp) 10.dp else 0.dp).heightIn(max = most).aspectRatio(1f).artSpot(InnerScreen.ITUNES.name))
         }
     }
+}
+
+/** The heart of the song that is on, where Spotify can be asked. */
+@Composable
+internal fun LikeKey(now: LibraryNow, actions: LibraryActions, feel: Feel) {
+    if (now.canLike) MetalButton(if (now.liked == true) "Remove from Liked Songs" else "Add to Liked Songs", Glyph.HEART, ink = if (now.liked == true) Color(0xFFE0303F) else null) { feel.key(); actions.like() }
 }

@@ -1030,6 +1030,15 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
         return null
     }
 
+    /** Switches shuffle or repeat. Answers why not, or null when it's done. */
+    suspend fun shuffle(on: Boolean) = tell { remote.shuffle(on) }
+    suspend fun repeat(on: Boolean) = tell { remote.repeat(on) }
+
+    private suspend fun tell(order: suspend () -> Boolean): String? {
+        if (!mayControl()) return whyNot()
+        return if (order().also { hearRemote() }) null else whyNot()
+    }
+
     /** Asks Spotify to go on with what it played last, without showing itself. */
     suspend fun resume(): Boolean = mayControl() && remote.resume().also { hearRemote() }
 

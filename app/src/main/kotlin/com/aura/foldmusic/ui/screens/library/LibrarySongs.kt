@@ -9,9 +9,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,8 +26,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -45,6 +49,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -65,9 +70,12 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aura.foldmusic.models.LibraryLayout
 import com.aura.foldmusic.models.formatPlaybackTime
+import com.aura.foldmusic.services.HeardSong
 import com.aura.foldmusic.services.LibraryTrack
 import com.aura.foldmusic.ui.components.songTouch
 import kotlin.math.roundToInt
@@ -79,11 +87,12 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun SongArea(
     lines: List<SongLine>, all: List<SongLine>, layout: LibraryLayout, browse: Boolean, artist: String?, album: String?, onArtist: (String?) -> Unit, onAlbum: (String?) -> Unit,
-    sort: SongSort, descending: Boolean, onSort: (SongSort) -> Unit, selected: String?, playing: String?, isPlaying: Boolean, list: LazyListState,
+    sort: SongSort, descending: Boolean, onSort: (SongSort) -> Unit, selected: String?, playing: String?, isPlaying: Boolean, list: LazyListState, heard: Map<String, HeardSong>, gather: Boolean,
     unfolded: Boolean, feel: Feel, onPlay: (SongLine) -> Unit, onQueue: (LibraryTrack) -> Unit, onOpenAlbum: (String) -> Unit, modifier: Modifier
 ) {
-    val covers = remember(lines, layout == LibraryLayout.LIST) {
-        if (layout == LibraryLayout.LIST) emptyList()
+    val pictures = layout == LibraryLayout.GRID || layout == LibraryLayout.FLOW
+    val covers = remember(lines, pictures) {
+        if (!pictures) emptyList()
         else lines.distinctBy { it.track.album }.map { Cover(it.track.album, it.track.album.ifBlank { it.track.title }, it.track.mainArtist, it.track.artworkUrl) }
     }
     val scope = rememberCoroutineScope()
@@ -108,22 +117,26 @@ internal fun SongArea(
                     if (row >= 0) scope.launch { list.animateScrollToItem(row) }
                 }) { i -> covers.getOrNull(i)?.let { c -> lines.firstOrNull { it.track.album == c.key } }?.let(onPlay) }
             }
-            SongTable(lines, sort, descending, onSort, selected, playing, isPlaying, list, unfolded, feel, onPlay, onQueue, Modifier.weight(1f))
+            SongTable(lines, layout == LibraryLayout.ARTWORK, gather, heard, sort, descending, onSort, selected, playing, isPlaying, list, unfolded, feel, onPlay, onQueue, Modifier.weight(1f))
         }
     }
 }
 
-private class Columns(val artist: Boolean, val album: Boolean)
+/** Which columns there is room for. [art] is how wide the covers beside the songs are, with some paper around them, if there are any. */
+internal class Columns(val artist: Boolean, val album: Boolean = false, val plays: Boolean = false, val last: Boolean = false, val art: Dp? = null)
+
 
 @Composable
 private fun SongTable(
-    lines: List<SongLine>, sort: SongSort, descending: Boolean, onSort: (SongSort) -> Unit, selected: String?, playing: String?, isPlaying: Boolean,
+    lines: List<SongLine>, art: Boolean, gather: Boolean, heard: Map<String, HeardSong>, sort: SongSort, descending: Boolean, onSort: (SongSort) -> Unit, selected: String?, playing: String?, isPlaying: Boolean,
     list: LazyListState, unfolded: Boolean, feel: Feel, onPlay: (SongLine) -> Unit, onQueue: (LibraryTrack) -> Unit, modifier: Modifier
 ) {
+    val rows = remember(lines, art, gather) { if (art) artRows(lines, gather) else null }
+    val count = rows?.size ?: lines.size
     // Start at the playing song, then follow it, unless you've scrolled somewhere else yourself
     val previous = remember(list) { intArrayOf(-2) }
-    LaunchedEffect(list, playing, lines) {
-        val at = lines.indexOfFirst { it.key == playing }
+    LaunchedEffect(list, playing, lines, art) {
+        val at = rows?.indexOfFirst { it.key == playing } ?: lines.indexOfFirst { it.key == playing }
         val visible = list.layoutInfo.visibleItemsInfo.map { it.index }
         val was = previous[0]
         previous[0] = at
@@ -132,38 +145,50 @@ private fun SongTable(
         else if (was != at && was in visible && !list.isScrollInProgress) list.animateScrollToItem((at - 2).coerceAtLeast(0))
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val columns = Columns(artist = unfolded, album = unfolded && maxWidth > 560.dp)
+        val roomy = unfolded && maxWidth > 560.dp
+        val columns = Columns(artist = if (art) roomy else unfolded, album = roomy && !art, plays = unfolded, last = roomy, art = if (!art) null else if (roomy) 132.dp else 104.dp)
         val dated = remember(lines) { lines.any { it.track.addedAt.isNotEmpty() } }
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().height(if (unfolded) 34.dp else 38.dp).background(LocalLook.current.header).underlined(LocalLook.current.groove).padding(end = 26.dp)) {
+                columns.art?.let { Box(Modifier.width(it).fillMaxHeight().padding(start = 12.dp), Alignment.CenterStart) { Text("Album", color = Ink, fontSize = 13.sp) } }
                 HeaderCell("#", SongSort.ORDER, sort, descending, onSort, Modifier.width(44.dp), center = true)
                 HeaderCell("Name", SongSort.NAME, sort, descending, onSort, Modifier.weight(if (unfolded) 1.5f else 1f))
                 if (columns.artist || !unfolded) HeaderCell("Artist", SongSort.ARTIST, sort, descending, onSort, Modifier.weight(1f))
                 if (columns.album) HeaderCell("Album", SongSort.ALBUM, sort, descending, onSort, Modifier.weight(1.1f))
                 if (!unfolded && dated) HeaderCell("Added", SongSort.ADDED, sort, descending, onSort, Modifier.width(76.dp))
-                HeaderCell("Time", SongSort.TIME, sort, descending, onSort, Modifier.width(62.dp), last = true)
+                HeaderCell("Time", SongSort.TIME, sort, descending, onSort, Modifier.width(62.dp), last = !unfolded)
+                if (columns.plays) HeaderCell("Plays", SongSort.PLAYS, sort, descending, onSort, Modifier.width(54.dp), last = !columns.last)
+                if (columns.last) HeaderCell("Last Played", SongSort.LAST, sort, descending, onSort, Modifier.width(92.dp), last = true)
             }
             Box(Modifier.weight(1f).ruled(if (unfolded) 48.dp else 58.dp)) {
                 LazyColumn(Modifier.fillMaxSize().padding(end = 26.dp), list) {
-                    itemsIndexed(lines, key = { _, l -> l.key }) { i, line ->
-                        SongRow(line, i, line.key == selected, line.key == playing, isPlaying, columns, unfolded, onPlay, onQueue, Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null))
+                    if (rows == null) itemsIndexed(lines, key = { _, l -> l.key }) { i, line ->
+                        SongRow(line, i, line.key == selected, line.key == playing, isPlaying, columns, heard[line.track.uri], unfolded, onPlay, onQueue, Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null))
+                    } else itemsIndexed(rows, key = { _, r -> r.key }) { i, row ->
+                        Row(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)) {
+                            ArtPart(row, columns.art ?: 0.dp, unfolded) { onPlay(row.first) }
+                            if (row.line == null) Box(Modifier.weight(1f).height(if (unfolded) 48.dp else 58.dp).background(LocalLook.current.run { if (i % 2 == 0) paper else stripe }))
+                            else SongRow(row.line, i, row.key == selected, row.key == playing, isPlaying, columns, heard[row.line.track.uri], unfolded, onPlay, onQueue, Modifier.weight(1f), if (!roomy) row.line.track.artist else if (row.part == 0) row.line.track.album else "")
+                        }
                     }
                 }
-                val letters = remember(lines, sort) {
+                val letters = remember(lines, rows, sort, heard) {
                     { i: Int ->
-                        lines.getOrNull(i)?.let { l ->
+                        (if (rows == null) lines.getOrNull(i) else rows.getOrNull(i)?.let { it.line ?: it.first })?.let { l ->
                             when (sort) {
                                 SongSort.NAME -> letter(l.track.title)
                                 SongSort.ARTIST -> letter(l.track.artist)
                                 SongSort.ALBUM -> letter(l.track.album)
                                 SongSort.ADDED -> l.track.addedAt.take(4)
                                 SongSort.TIME -> formatPlaybackTime(l.track.duration)
-                                SongSort.ORDER -> "${(i / 10) * 10 + 1}"
+                                SongSort.PLAYS -> "${heard[l.track.uri]?.plays ?: 0}"
+                                SongSort.LAST -> lastWords(heard[l.track.uri]?.last ?: 0L)
+                                SongSort.ORDER -> "${(l.number - 1) / 10 * 10 + 1}"
                             }
                         }.orEmpty()
                     }
                 }
-                ScrollBar(list, lines.size, letters, feel, Modifier.align(Alignment.CenterEnd))
+                ScrollBar(list, count, letters, feel, Modifier.align(Alignment.CenterEnd))
             }
         }
     }
@@ -191,7 +216,9 @@ private fun HeaderCell(label: String, column: SongSort, sort: SongSort, descendi
 }
 
 @Composable
-private fun SongRow(line: SongLine, index: Int, selected: Boolean, isCurrent: Boolean, isPlaying: Boolean, columns: Columns, unfolded: Boolean, onPlay: (SongLine) -> Unit, onQueue: (LibraryTrack) -> Unit, modifier: Modifier) {
+internal fun SongRow(line: SongLine, index: Int, selected: Boolean, isCurrent: Boolean, isPlaying: Boolean, columns: Columns, heard: HeardSong?, unfolded: Boolean, onPlay: (SongLine) -> Unit, onQueue: (LibraryTrack) -> Unit, modifier: Modifier,
+    under: String = if (unfolded) "" else listOf(line.track.artist, line.track.album).filter { it.isNotBlank() }.joinToString(" · ")
+) {
     val t = line.track
     val ink = if (selected) Color.White else Ink
     val soft = if (selected) Color.White.copy(alpha = 0.92f) else InkSoft
@@ -207,8 +234,8 @@ private fun SongRow(line: SongLine, index: Int, selected: Boolean, isCurrent: Bo
             else Text("${line.number}", color = soft, fontSize = if (line.number > 999) 11.sp else 12.sp, style = TextStyle(fontFeatureSettings = "tnum"))
         }
         Row(Modifier.weight(if (unfolded) 1.5f else 1f), verticalAlignment = Alignment.CenterVertically) {
-            CoverArt(t.artworkUrl, t.album.ifBlank { t.title }, Modifier.size(if (unfolded) 36.dp else 44.dp))
-            Column(Modifier.weight(1f).padding(start = 9.dp, end = 8.dp)) {
+            if (columns.art == null) CoverArt(t.artworkUrl, t.album.ifBlank { t.title }, Modifier.size(if (unfolded) 36.dp else 44.dp))
+            Column(Modifier.weight(1f).padding(start = if (columns.art != null) 4.dp else 9.dp, end = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Cell(t.title, ink, 15, Modifier.weight(1f, fill = false), if (selected) FontWeight.SemiBold else FontWeight.Normal)
                     if (t.explicit) Text(
@@ -216,12 +243,34 @@ private fun SongRow(line: SongLine, index: Int, selected: Boolean, isCurrent: Bo
                         if (selected) Color(0xFF2C73D0) else Color.White, fontSize = 9.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold
                     )
                 }
-                if (!unfolded) Cell(listOf(t.artist, t.album).filter { it.isNotBlank() }.joinToString(" · "), soft, 13)
+                if (under.isNotBlank()) Cell(under, soft, if (unfolded) 12 else 13)
             }
         }
         if (columns.artist) Cell(t.artist, ink, 14, Modifier.weight(1f).padding(horizontal = 8.dp))
         if (columns.album) Cell(t.album, ink, 14, Modifier.weight(1.1f).padding(horizontal = 8.dp))
         Text(if (t.duration > 0) formatPlaybackTime(t.duration) else "", Modifier.width(62.dp).padding(end = 10.dp), ink, fontSize = 13.sp, textAlign = TextAlign.Right, maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
+        if (columns.plays) Text(heard?.plays?.takeIf { it > 0 }?.toString().orEmpty(), Modifier.width(54.dp).padding(end = 12.dp), soft, fontSize = 13.sp, textAlign = TextAlign.Right, maxLines = 1, style = TextStyle(fontFeatureSettings = "tnum"))
+        if (columns.last) Cell(remember(heard?.last) { lastWords(heard?.last ?: 0L) }, soft, 13, Modifier.width(92.dp).padding(horizontal = 8.dp))
+    }
+}
+
+/** The part of a cover that lies in this row. In parts, the cover stays while its first songs have gone by, and every row is as tall as any other. */
+@Composable
+private fun ArtPart(row: ArtRow, wide: Dp, unfolded: Boolean, onClick: () -> Unit) {
+    val look = LocalLook.current
+    val h = if (unfolded) 48.dp else 58.dp
+    val size = h * row.parts - 14.dp
+    Box(
+        Modifier.size(wide, h).background(look.paper).clipToBounds().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Play from here", onClick = onClick)
+            .drawBehind {
+                if (row.part == 0) drawLine(look.line, Offset.Zero, Offset(this.size.width, 0f), 1.dp.toPx())
+                drawLine(look.line, Offset(this.size.width, 0f), Offset(this.size.width, this.size.height), 1.dp.toPx())
+            }
+    ) {
+        if (row.part < row.parts) CoverArt(
+            row.first.track.artworkUrl, row.first.track.album.ifBlank { row.first.track.title },
+            Modifier.align(Alignment.TopCenter).wrapContentHeight(Alignment.Top, unbounded = true).offset(y = 7.dp - h * row.part).requiredSize(minOf(size, wide - 14.dp)).border(1.dp, Color.Black.copy(alpha = 0.30f))
+        )
     }
 }
 
