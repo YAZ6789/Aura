@@ -1,8 +1,14 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// Your own values come from local.properties, which git leaves alone. local.properties.example says what can be in it.
+val own = Properties().apply { providers.fileContents(rootProject.layout.projectDirectory.file("local.properties")).asText.orNull?.let { load(it.reader()) } }
+fun own(name: String) = own.getProperty(name).orEmpty().trim()
 
 android {
     namespace = "com.aura.foldmusic"
@@ -14,6 +20,19 @@ android {
         targetSdk = 36
         versionCode = 16
         versionName = "4.0 beta 2.1"
+
+        // Your Client ID saves you the setup in your own build. One for other people is built with -Pshared, without it.
+        val clientId = if (providers.gradleProperty("shared").isPresent) "" else own("spotify.clientId")
+        require(clientId.isEmpty() || clientId.matches(Regex("[0-9a-fA-F]{32}"))) { "spotify.clientId in local.properties should be 32 letters and numbers" }
+        resValue("string", "spotify_client_id", clientId)
+    }
+
+    // The release key lives outside this folder. Without one, the debug key of this computer signs.
+    if (own("release.keystore").isNotEmpty()) signingConfigs.create("release") {
+        storeFile = file(own("release.keystore"))
+        storePassword = own("release.storePassword")
+        keyAlias = own("release.keyAlias")
+        keyPassword = own("release.keyPassword").ifEmpty { own("release.storePassword") }
     }
 
     buildTypes {
@@ -21,8 +40,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // The same key as every earlier build, so it installs over them
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {
@@ -34,6 +52,7 @@ android {
         compose = true
         aidl = false
         buildConfig = false
+        resValues = true
         shaders = false
     }
 

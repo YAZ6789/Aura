@@ -100,7 +100,7 @@ internal object SettingsIndex {
         add(
             SettingsCategory.MUSIC,
             Triple("spotify", "Connect your music", "spotify apple music link login notification access"),
-            Triple("playlists", "Your playlists", "spotify library premium account liked songs albums client id itunes heart like queue remote fingerprint package"),
+            Triple("playlists", "Your playlists", "spotify library premium account liked songs albums client id itunes heart like queue remote fingerprint package setup set up developer redirect copy"),
             Triple("listening", "Your listening", "stats statistics top songs artists month hours history"),
             Triple("files", "Songs on this phone", "import local audio files mp3 folder"),
             Triple("apps", "Open a music app", "spotify apple youtube samsung launch")
@@ -195,6 +195,8 @@ internal object SettingsIndex {
             Triple("version", "Version", "about number update"),
             Triple("gestures", "Getting around", "help gestures hold swipe tips how"),
             Triple("opening", "Opening animation", "intro logo start splash launch"),
+            Triple("backup", "Back up", "backup save export settings mixtapes file"),
+            Triple("restore", "Restore a backup", "import bring back settings new phone"),
             Triple("report", "Copy the report", "crash closed error problem trouble bug")
         )
     }

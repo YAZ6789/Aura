@@ -147,17 +147,29 @@ class ListeningStats(private val dir: File, private val zone: () -> ZoneId = { Z
         unsaved = 0.0
         val m = snapshot()
         _month.value = m
-        scope.launch {
-            withContext(Dispatchers.IO) {
-                saving.withLock {
-                    runCatching {
-                        dir.mkdirs()
-                        val next = File(dir, "${m.id}.new")
-                        next.writeText(json.encodeToString(m))
-                        if (!next.renameTo(file(m.id))) { file(m.id).delete(); next.renameTo(file(m.id)) }
-                    }
-                }
+        scope.launch { write(m) }
+    }
+
+    private suspend fun write(m: HeardMonth) = withContext(Dispatchers.IO) {
+        saving.withLock {
+            runCatching {
+                dir.mkdirs()
+                val next = File(dir, "${m.id}.new")
+                next.writeText(json.encodeToString(m))
+                if (!next.renameTo(file(m.id))) { file(m.id).delete(); next.renameTo(file(m.id)) }
             }
+        }
+    }
+
+    internal suspend fun everyMonth(): List<HeardMonth> = _ids.value.map { load(it) }.filter { it.songs.isNotEmpty() }
+
+    /** Takes the months of a backup. Where a month is on this phone too, the one with more music in it stays. */
+    internal suspend fun restore(months: List<HeardMonth>) {
+        for (m in months) {
+            if (!NAME.matches("${m.id}.json") || m.seconds <= load(m.id).seconds) continue
+            write(m)
+            if (m.id == id) { unsaved = 0.0; open(id) }
+            _ids.value = (_ids.value + m.id).distinct().sortedDescending()
         }
     }
 

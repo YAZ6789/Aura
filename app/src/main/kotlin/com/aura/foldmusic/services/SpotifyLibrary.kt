@@ -46,6 +46,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.KeyStore
+import com.aura.foldmusic.R
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
@@ -419,7 +420,7 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
     private val opening: Job
 
     init {
-        _state.update { it.copy(clientId = prefs.getString("client_id", "").orEmpty(), isLoggedIn = prefs.getBoolean("logged_in", false)) }
+        _state.update { it.copy(clientId = prefs.getString("client_id", "").orEmpty().ifEmpty { context.getString(R.string.spotify_client_id) }, isLoggedIn = prefs.getBoolean("logged_in", false)) }
         opening = scope.launch {
             val saved = withContext(Dispatchers.IO) { secrets.read(SESSION)?.let { runCatching { json.decodeFromString<Session>(it) }.getOrNull() } }
             val shelf = withContext(Dispatchers.IO) { readJson<Shelf>(File(dir, "library.json")) } ?: Shelf()
@@ -436,6 +437,14 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
 
     // ---- Login -----------------------------------------------------------------------------------------------------
 
+    private fun keepClientId(id: String) {
+        prefs.edit().putString("client_id", id).apply()
+        _state.update { it.copy(clientId = id, error = null) }
+    }
+
+    /** From a backup: saves you the setup, unless Aura knows one already. */
+    internal fun restoreClientId(id: String) { if (_state.value.clientId.isEmpty() && SpotifyAuth.looksLikeClientId(id)) keepClientId(id) }
+
     /** Saves the Client ID and opens Spotify's login page. */
     fun logIn(clientId: String) {
         val id = clientId.trim()
@@ -443,8 +452,7 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
             _state.update { it.copy(error = "That doesn't look like a Client ID. It's 32 letters and numbers, from your app's page on Spotify's developer site.") }
             return
         }
-        prefs.edit().putString("client_id", id).apply()
-        _state.update { it.copy(clientId = id, error = null) }
+        keepClientId(id)
         scope.launch {
             val pending = Pending(id, SpotifyAuth.randomText(24), SpotifyAuth.randomText())
             val opened = runCatching {

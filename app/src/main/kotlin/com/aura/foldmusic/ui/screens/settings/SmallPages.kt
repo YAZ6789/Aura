@@ -21,13 +21,17 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,17 +45,21 @@ import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.AuraGlyph
 import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
+import java.time.LocalDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** Asks once, in place, before something is gone for good. */
 @Composable
-internal fun Confirm(question: String, yes: String, onNo: () -> Unit, onYes: () -> Unit) {
-    Column(Modifier.padding(horizontal = Edge, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Paper.Raised).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+internal fun Confirm(question: String, yes: String, onNo: () -> Unit, no: String = "Keep", onYes: () -> Unit) {
+    val view = remember { BringIntoViewRequester() }
+    // It is taller than the row it stands in for; the page has to know its new height first
+    LaunchedEffect(Unit) { withFrameNanos {}; view.bringIntoView() }
+    Column(Modifier.bringIntoViewRequester(view).padding(horizontal = Edge, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Paper.Raised).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Label(question, maxLines = 4)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PillButton("Keep", Modifier.weight(1f), strong = false, onClick = onNo)
+            PillButton(no, Modifier.weight(1f), strong = false, onClick = onNo)
             PillButton(yes, Modifier.weight(1f), onClick = onYes)
         }
     }
@@ -92,7 +100,7 @@ internal fun LyricsPage(state: AuraUiState, controller: AuraController, onImport
         val nothing = v.cachedLyricsCount + v.cachedArtworkCount + v.cachedArtistsCount == 0
         if (confirming) Confirm("Clear saved lyrics and covers? Aura gets them again as you play, but lyrics files you added are gone for good.", "Clear", { confirming = false }) {
             confirming = false
-            controller.clearOfflineVault()
+            controller.details.clearVault()
         } else ActionRow(
             if (nothing) "Saved lyrics and covers" else "Clear saved lyrics",
             if (nothing) "Nothing yet. Songs you play are kept for offline." else "${count(v.cachedLyricsCount, "song")}, ${count(v.cachedArtworkCount, "cover")} and ${count(v.cachedArtistsCount, "artist")} kept for offline",
@@ -216,7 +224,7 @@ internal fun PermissionsPage(
     onRequestAudioPermission: () -> Unit
 ) {
     // Once refused for good, Android doesn't ask again; then its own page for Aura is the only way
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed -> controller.refreshPermissions(); if (!allowed) controller.openAppInfo() }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed -> controller.refreshPermissions(); if (!allowed) controller.apps.openAppInfo() }
     Column(Modifier.findable("permissions")) {
         AccessRow("Notification access", "Shows the song that Spotify or another app is playing", state.isNotificationAccessEnabled, onRequestNotificationListenerPermission)
         Line()
@@ -228,7 +236,7 @@ internal fun PermissionsPage(
     }
     Group {
         Line()
-        ActionRow("Open app info", "Android's own page for Aura", ending = AuraIcons.OpenOutside) { controller.openAppInfo() }
+        ActionRow("Open app info", "Android's own page for Aura", ending = AuraIcons.OpenOutside) { controller.apps.openAppInfo() }
     }
 }
 
@@ -261,12 +269,27 @@ internal fun AboutPage(state: AuraUiState, controller: AuraController) {
         if (gs.openingAnimation == OpeningAnimation.FRESH_START) Note("Only after Aura was fully closed.", Modifier.padding(horizontal = Edge).padding(top = 10.dp))
     }
 
+    BackupGroup(controller)
+
     // Only there when something did go wrong
     val trouble = remember { TroubleLog.report(context) }
     if (trouble != null) Group("If Aura closed by itself", "This stays on your phone until you paste it somewhere.") {
         ActionRow("Copy the report", "What went wrong and when", key = "report", ending = null) {
             context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Aura report", trouble))
         }
+    }
+}
+
+@Composable
+private fun BackupGroup(controller: AuraController) {
+    var asking by remember { mutableStateOf(false) }
+    val write = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { if (it != null) controller.saveBackup(it) }
+    val read = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) controller.restoreBackup(it) }
+    Group("Backup", "One file with your settings, mixtapes, listening, game scores and own lyrics files. After restoring it on a new phone, log in to Spotify and pick your own wallpaper photo again.") {
+        ActionRow("Back up", "Choose where to keep the file", key = "backup", ending = null) { write.launch("Aura backup ${LocalDate.now()}.json") }
+        Line()
+        if (asking) Confirm("Restore a backup? It replaces your settings. Everything else is added to what's here.", "Choose file", { asking = false }, "Cancel") { asking = false; read.launch(arrayOf("*/*")) }
+        else ActionRow("Restore", "From a file you saved before", key = "restore", ending = null) { asking = true }
     }
 }
 

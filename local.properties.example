@@ -1,0 +1,10 @@
+# Copy this file to local.properties and fill in what you need. Git leaves local.properties alone: never commit it.
+
+# Your app's Client ID from developer.spotify.com/dashboard. With it, your own build only asks you to log in.
+spotify.clientId=
+
+# A key of your own to sign releases with, kept outside this folder. Leave it empty to use this computer's debug key.
+# release.keystore=/somewhere/safe/aura-release.jks
+# release.storePassword=
+# release.keyAlias=aura
+# release.keyPassword=

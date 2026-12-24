@@ -156,6 +156,17 @@ class OfflineAuraVault(private val context: Context) {
             lyrics
         }
 
+    /** The lyrics files you added yourself, by the name they are kept under. All others can be fetched again. */
+    internal suspend fun ownLyrics(): Map<String, String> = withContext(Dispatchers.IO) {
+        timedDir.listFiles().orEmpty().mapNotNull { f -> runCatching { f.readText() }.getOrNull()?.takeIf(::isOwn)?.let { f.name to it } }.toMap()
+    }
+
+    internal suspend fun restoreLyrics(files: Map<String, String>) = withContext(Dispatchers.IO) {
+        for ((name, text) in files) if (LYRICS_NAME.matches(name) && isOwn(text)) runCatching { File(timedDir, name).replaceWith { it.writeText(text) } }
+    }
+
+    private fun isOwn(text: String) = runCatching { json.decodeFromString<SavedLyrics>(text).imported }.getOrDefault(false)
+
     // MARK: - Offline Album Cover Art
 
     suspend fun loadArtwork(title: String, artist: String): Bitmap? = withContext(Dispatchers.IO) {
@@ -237,3 +248,5 @@ class OfflineAuraVault(private val context: Context) {
         AuraImageCache.trim(context, limit = 0) // downloaded covers and wallpapers too
     }
 }
+
+private val LYRICS_NAME = Regex("[0-9a-f]{24}\\.json")

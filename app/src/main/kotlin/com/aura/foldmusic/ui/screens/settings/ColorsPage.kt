@@ -35,6 +35,8 @@ import com.aura.foldmusic.models.GlowColorPreset
 import com.aura.foldmusic.models.PaletteExtractor
 import com.aura.foldmusic.models.RGBColor
 import com.aura.foldmusic.services.AuraController
+import com.aura.foldmusic.services.applyGlowPreset
+import com.aura.foldmusic.services.shuffleRandomGlowColors
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.AuraIcons
 import kotlinx.coroutines.Dispatchers

@@ -78,6 +78,12 @@ class Mixtapes(private val file: File) {
         save()
     }
 
+    /** Adds the tapes of a backup that aren't here. */
+    internal fun restore(tapes: List<Mixtape>) {
+        _all.value = (_all.value + tapes.filter { of(it.id) == null }.distinctBy { it.id }).sortedByDescending { it.madeAt }
+        save()
+    }
+
     private fun save() {
         scope.launch {
             withContext(Dispatchers.IO) {

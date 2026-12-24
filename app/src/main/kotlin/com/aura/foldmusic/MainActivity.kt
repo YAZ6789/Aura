@@ -5,6 +5,7 @@ import com.aura.foldmusic.ui.screens.StatsView
 import com.aura.foldmusic.ui.screens.upperHalf
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.services.AuraController
+import com.aura.foldmusic.services.shuffleRandomGlowColors
 import androidx.compose.animation.ExitTransition
 import android.Manifest
 import android.content.Context
@@ -86,7 +87,7 @@ import com.aura.foldmusic.ui.screens.CoverScreenDecksView
 import com.aura.foldmusic.ui.screens.FoldPosture
 import com.aura.foldmusic.ui.screens.FullScreenStageView
 import com.aura.foldmusic.ui.screens.KeepScreenOn
-import com.aura.foldmusic.ui.screens.LibraryView
+import com.aura.foldmusic.ui.screens.library.LibraryView
 import com.aura.foldmusic.ui.screens.ShelfView
 import com.aura.foldmusic.ui.screens.isNight
 import com.aura.foldmusic.ui.screens.rememberFoldDisplayInfo
@@ -228,7 +229,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     fun openNotificationListenerSettings() {
-        controller.openMusicAccessSettings()
+        controller.apps.openMusicAccess()
     }
 
     /** Counts the touches, for whatever waits until nobody touches the phone any more. */
@@ -306,7 +307,7 @@ private fun AuraFoldRoot(activity: MainActivity) {
     val lrcPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) controller.importLocalLrcFile(uri)
+        if (uri != null) controller.details.importLyrics(uri)
     }
 
     val audioPermLauncher = rememberLauncherForActivityResult(

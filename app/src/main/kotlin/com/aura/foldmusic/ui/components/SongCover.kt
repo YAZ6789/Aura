@@ -41,8 +41,8 @@ import com.aura.foldmusic.services.AuraController
 /** The cover of [track], from wherever it can be found; until then a quiet tile with a note. */
 @Composable
 fun SongCover(controller: AuraController, track: Track, size: Dp, modifier: Modifier = Modifier, corner: Dp = 8.dp) {
-    var art by remember(track.title, track.artist) { mutableStateOf(controller.peekCover(track)) }
-    LaunchedEffect(track.title, track.artist) { if (art == null) art = controller.findCover(track) }
+    var art by remember(track.title, track.artist) { mutableStateOf(controller.details.peekCover(track)) }
+    LaunchedEffect(track.title, track.artist) { if (art == null) art = controller.details.findCover(track) }
     CoverTile(art, track.title, size, modifier, corner)
 }
 

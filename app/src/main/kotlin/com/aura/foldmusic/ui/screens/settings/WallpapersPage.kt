@@ -52,6 +52,8 @@ import com.aura.foldmusic.models.WallpaperPieces
 import com.aura.foldmusic.models.WallpaperCategory
 import com.aura.foldmusic.rendering.AgslMotionBackdrop
 import com.aura.foldmusic.services.AuraController
+import com.aura.foldmusic.services.selectCuratedWallpaper
+import com.aura.foldmusic.services.toggleFavoriteWallpaper
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.AuraAsyncImage
 import com.aura.foldmusic.ui.components.AuraIcon

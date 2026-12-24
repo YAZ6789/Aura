@@ -180,9 +180,9 @@ internal fun LyricTiming(state: AuraUiState, controller: AuraController, modifie
         if (!shown) Box(Modifier.size(48.dp).clip(CircleShape).clickable { controller.haptics.tap(haptics); open = true }, contentAlignment = Alignment.Center) {
             AuraIcon(AuraIcons.Shift, "Lyrics timing", tint = Color.White.copy(alpha = 0.58f), size = 20.dp)
         } else Row(Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.42f)), verticalAlignment = Alignment.CenterVertically) {
-            PillText("Later") { controller.haptics.faderDetent(haptics); controller.adjustLyricOffset(-0.2) }
+            PillText("Later") { controller.haptics.faderDetent(haptics); controller.details.adjustOffset(-0.2) }
             Text(if (kotlin.math.abs(state.lyricOffset) < 0.05) "0 s" else "%+.1f s".format(state.lyricOffset), Modifier.widthIn(min = 48.dp), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-            PillText("Sooner") { controller.haptics.faderDetent(haptics); controller.adjustLyricOffset(0.2) }
+            PillText("Sooner") { controller.haptics.faderDetent(haptics); controller.details.adjustOffset(0.2) }
         }
     }
 }

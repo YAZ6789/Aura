@@ -127,7 +127,7 @@ internal fun rememberMonthSleeve(month: HeardMonth, controller: AuraController, 
     val best = month.topSongs(1).firstOrNull()
     val art by produceState<Bitmap?>(null, month.id, (month.seconds / 60).toInt(), best?.title) {
         if (month.isEmpty && !blank) { value = null; return@produceState }
-        val cover = best?.let { controller.findCover(it.asTrack()) }
+        val cover = best?.let { controller.details.findCover(it.asTrack()) }
         value = withContext(Dispatchers.Default) { monthSleeve(month, cover) }
     }
     return art
@@ -232,7 +232,7 @@ private fun ArtistFace(a: HeardArtist, controller: AuraController, modifier: Mod
     val context = LocalContext.current
     var face by remember(a.name) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(a.name) {
-        face = controller.spotify.findArtist(a.name)?.artworkUrl?.let { AuraImageCache.load(context, it) } ?: controller.findCover(a.best.asTrack())
+        face = controller.spotify.findArtist(a.name)?.artworkUrl?.let { AuraImageCache.load(context, it) } ?: controller.details.findCover(a.best.asTrack())
     }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         CoverTile(face, a.name, 76.dp, corner = 38.dp)

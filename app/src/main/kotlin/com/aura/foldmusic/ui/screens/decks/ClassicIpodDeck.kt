@@ -228,7 +228,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
     val covers = remember(library.albums, upcoming, state.currentTrack?.id, state.currentArtwork) {
         if (library.albums.isNotEmpty()) library.albums.map { a -> FlowItem(a.title, a.subtitle, a.artworkUrl, null) { open(IpodScreen.SONGS, a.title, a) } }
         else listOfNotNull(state.currentTrack).map { FlowItem(it.title, it.artist, null, state.currentArtwork) { nowPlaying() } } +
-            upcoming.map { t -> FlowItem(t.title, t.artist, null, controller.peekCover(t), { controller.findCover(t) }) { controller.selectTrack(t.id); nowPlaying() } }
+            upcoming.map { t -> FlowItem(t.title, t.artist, null, controller.details.peekCover(t), { controller.details.findCover(t) }) { controller.selectTrack(t.id); nowPlaying() } }
     }
 
     // The quizzes: songs from every list you have, or else what was played lately
@@ -239,7 +239,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
             val songs = withContext(Dispatchers.Default) { quizSongs(library.tracks) }
             quiz.items = songs.ifEmpty {
                 (listOfNotNull(state.currentTrack) + upcoming).distinctBy { it.title.lowercase() }
-                    .map { t -> QuizItem(LyricsService.normalizeTitle(t.title), LyricsService.normalizeArtist(t.artist), t.album.ifBlank { t.title }) { controller.findCover(t) } }
+                    .map { t -> QuizItem(LyricsService.normalizeTitle(t.title), LyricsService.normalizeArtist(t.artist), t.album.ifBlank { t.title }) { controller.details.findCover(t) } }
             }
             quiz.loading = library.isLoading || library.loading.isNotEmpty()
         }
@@ -278,7 +278,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
                 } else add(MenuItem(LcdRow("Add My Playlists")) { controller.openSettings(SettingsCategory.MUSIC) })
                 add(go(state.upcomingTitle, IpodScreen.UP_NEXT))
                 add(MenuItem(LcdRow("Library Window")) { controller.openLibrary() })
-                add(MenuItem(LcdRow("Open Spotify")) { controller.launchMusicApp(AuraMediaListenerService.SPOTIFY_PACKAGE) })
+                add(MenuItem(LcdRow("Open Spotify")) { controller.apps.open(AuraMediaListenerService.SPOTIFY_PACKAGE) })
             }
             IpodScreen.PLAYLISTS -> collections(library.playlists, false)
             IpodScreen.ALBUMS -> collections(library.albums, true)

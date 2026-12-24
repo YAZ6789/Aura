@@ -86,7 +86,9 @@ internal object IpodGames {
         else -> null
     }
 
-    private fun prefs(context: Context) = context.getSharedPreferences("aura_ipod_games", Context.MODE_PRIVATE)
+    /** Where the best scores are kept, by the name of the game. */
+    const val SCORES = "aura_ipod_games"
+    private fun prefs(context: Context) = context.getSharedPreferences(SCORES, Context.MODE_PRIVATE)
     fun best(context: Context, game: IpodGame) = prefs(context).getInt(game.key, 0)
     fun keep(context: Context, game: IpodGame) {
         if (game.score > best(context, game)) prefs(context).edit().putInt(game.key, game.score).apply()
