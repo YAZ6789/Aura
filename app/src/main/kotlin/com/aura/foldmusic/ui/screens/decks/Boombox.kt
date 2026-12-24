@@ -99,12 +99,12 @@ private fun Boombox(state: AuraUiState, controller: AuraController, tape: TapeTr
                 val inner = w - side * 2
                 val speaker = min((h - top - bottom) * 0.44f, inner * 0.32f)
                 Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Speaker(design, colors, light, tape.motion, Modifier.size(speaker))
+                    Speaker(design, colors, tape.motion, Modifier.size(speaker))
                     Column(Modifier.width(inner - speaker * 2 - 36.dp).height(speaker), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
                         door(min(inner - speaker * 2 - 36.dp, (speaker - 86.dp) / 0.665f))
                         keys(Modifier.fillMaxWidth().height(76.dp))
                     }
-                    Speaker(design, colors, light, tape.motion, Modifier.size(speaker))
+                    Speaker(design, colors, tape.motion, Modifier.size(speaker))
                 }
                 Row(Modifier.fillMaxWidth().height(72.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     TapeLevels(design, tape.motion, colors, counter, 12.dp, Modifier.width(inner * 0.50f).height(58.dp))
@@ -121,12 +121,12 @@ private fun Boombox(state: AuraUiState, controller: AuraController, tape: TapeTr
                 keys(Modifier.fillMaxWidth().height(92.dp))
                 val speaker = min((w - side * 2) * 0.355f, h * 0.26f)
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Speaker(design, colors, light, tape.motion, Modifier.size(speaker))
+                    Speaker(design, colors, tape.motion, Modifier.size(speaker))
                     Column(Modifier.weight(1f).padding(horizontal = 14.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
                         TapeCounter(design, counter, Modifier.size(94.dp, 60.dp), light)
                         TapeMeters(design, tape.motion, colors, 8.dp, Modifier.fillMaxWidth().height(54.dp))
                     }
-                    Speaker(design, colors, light, tape.motion, Modifier.size(speaker))
+                    Speaker(design, colors, tape.motion, Modifier.size(speaker))
                 }
             }
         }

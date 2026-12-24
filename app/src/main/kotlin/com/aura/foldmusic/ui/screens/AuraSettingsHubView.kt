@@ -1,8 +1,5 @@
 package com.aura.foldmusic.ui.screens
 
-import com.aura.foldmusic.TroubleLog
-import com.aura.foldmusic.versionOf
-import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
@@ -57,25 +54,27 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aura.foldmusic.TroubleLog
 import com.aura.foldmusic.models.ColorMix
 import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
-import com.aura.foldmusic.ui.screens.settings.ArtThumb
-import com.aura.foldmusic.ui.screens.settings.ColorsPage
 import com.aura.foldmusic.ui.screens.settings.AboutPage
+import com.aura.foldmusic.ui.screens.settings.ArtThumb
 import com.aura.foldmusic.ui.screens.settings.BatteryPage
+import com.aura.foldmusic.ui.screens.settings.ColorsPage
 import com.aura.foldmusic.ui.screens.settings.Edge
 import com.aura.foldmusic.ui.screens.settings.Findable
 import com.aura.foldmusic.ui.screens.settings.InnerPage
@@ -89,18 +88,20 @@ import com.aura.foldmusic.ui.screens.settings.LyricsPage
 import com.aura.foldmusic.ui.screens.settings.MixEditor
 import com.aura.foldmusic.ui.screens.settings.MusicPage
 import com.aura.foldmusic.ui.screens.settings.Note
+import com.aura.foldmusic.ui.screens.settings.OuterPage
 import com.aura.foldmusic.ui.screens.settings.PageScroll
 import com.aura.foldmusic.ui.screens.settings.Paper
-import com.aura.foldmusic.ui.screens.settings.OuterPage
 import com.aura.foldmusic.ui.screens.settings.PermissionsPage
 import com.aura.foldmusic.ui.screens.settings.RoundButton
 import com.aura.foldmusic.ui.screens.settings.SettingsIndex
-import com.aura.foldmusic.ui.screens.settings.Title
 import com.aura.foldmusic.ui.screens.settings.SoundPage
+import com.aura.foldmusic.ui.screens.settings.TentPage
+import com.aura.foldmusic.ui.screens.settings.Title
 import com.aura.foldmusic.ui.screens.settings.WallpapersPage
 import com.aura.foldmusic.ui.screens.settings.glyph
 import com.aura.foldmusic.ui.screens.settings.rememberKit
 import com.aura.foldmusic.ui.screens.settings.status
+import com.aura.foldmusic.versionOf
 import kotlinx.coroutines.launch
 
 /** Where you are: the list, a category, a page inside one, or the mix editor inside Colors. */
@@ -163,6 +164,7 @@ fun AuraSettingsHubView(
                 SettingsCategory.OUTER_SCREEN -> OuterPage(state, controller) { open(it) }
                 SettingsCategory.COLORS -> ColorsPage(state, controller) { mix -> editing = mix; editorOpen = true }
                 SettingsCategory.WALLPAPERS -> WallpapersPage(state, controller, onPickCustomWallpaper)
+                SettingsCategory.TENT -> TentPage(state, controller)
                 SettingsCategory.EDGE_LIGHTING -> LightsPage(state, controller, { open(it) }, onRequestOverlayPermission, onRequestAudioPermission)
                 SettingsCategory.LYRICS -> LyricsPage(state, controller, onImportLrcFile, onRequestOverlayPermission)
                 SettingsCategory.SOUND -> SoundPage(state, controller)

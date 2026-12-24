@@ -49,7 +49,7 @@ data class FoldDisplayInfo(
     val isFlex get() = posture == FoldPosture.FLEX_BOOK || posture == FoldPosture.FLEX_TABLETOP
 }
 
-/** What the phone tells Aura about its hinge, shown in settings so it's clear why half-folded mode does or doesn't react. */
+/** What the phone tells Aura about its hinge, shown in settings so it's clear why tent mode does or doesn't react. */
 object HingeReadout {
     var angle by mutableStateOf<Float?>(null)
     var hasSensor by mutableStateOf(true)

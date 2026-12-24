@@ -158,6 +158,7 @@ enum class SettingsCategory(val title: String) {
     MUSIC("Spotify and music"),
     INNER_SCREEN("Inner screen"),
     OUTER_SCREEN("Outer screen"),
+    TENT("Tent mode"),
     EDGE_LIGHTING("Edge lighting"),
     SOUND("Sounds and vibration"),
     BATTERY("Battery"),
@@ -375,7 +376,7 @@ data class GlowSettings(
 
     // Samsung Galaxy Z Fold 8 & Android-Native Ergonomics
     val flexModeEnabled: Boolean = true,
-    val nightClockAlone: Boolean = true,     // Comes by itself at night when nobody touches the half-folded phone
+    val nightClockAlone: Boolean = true,     // Comes by itself at night when nobody touches the phone in tent mode
     val nightLight: Float = 0.35f,           // The soft light under the night clock
     val laptopPlayer: LaptopPlayer = LaptopPlayer.RECORD,
     val flexFlipped: Boolean = false,

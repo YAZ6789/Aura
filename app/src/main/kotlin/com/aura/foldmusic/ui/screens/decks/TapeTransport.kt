@@ -58,10 +58,6 @@ internal class TapeMotion {
     val levelRight = mutableFloatStateOf(0f)
     /** How far the speakers are thrown out: 1 is a hard beat, below 0 they swing back in. */
     val boom = mutableFloatStateOf(0f)
-    /** The light of the last beat, which goes out more slowly than the cone moves. */
-    val flash = mutableFloatStateOf(0f)
-    /** The wave of the last beat, from the rim of the speaker (0) until it is gone (1). */
-    val wave = mutableFloatStateOf(1f)
     var velocity = 0f
 }
 
@@ -133,7 +129,6 @@ internal class TapeTransport(private val controller: AuraController, private val
         var ratio = 0f
         var winding = 0
         var swing = 0f
-        var beat = 0L
         paced { dt ->
             val s = now
             val plays = s.isPlaying && s.hasActiveTrack
@@ -179,10 +174,7 @@ internal class TapeTransport(private val controller: AuraController, private val
             var out = motion.boom.floatValue
             repeat(4) { val t = dt / 4; swing += ((push - out) * 1_300f - swing * 26f) * t; out += swing * t }
             motion.boom.floatValue = out.coerceIn(-0.45f, 1.15f)
-            motion.flash.floatValue = (if (live) hit else 0f).coerceAtLeast(motion.flash.floatValue * exp(-dt / 0.13f)).let { if (it < 0.01f) 0f else it }
-            if (live && last != beat) { beat = last; motion.wave.floatValue = 0f }
-            else if (motion.wave.floatValue < 1f) motion.wave.floatValue = (motion.wave.floatValue + dt / 0.40f).coerceAtMost(1f)
-            moving() || abs(motion.velocity) > 0.01f || motion.levelLeft.floatValue > 0.004f || motion.levelRight.floatValue > 0.004f || abs(motion.boom.floatValue) > 0.004f || abs(swing) > 0.05f || motion.flash.floatValue > 0f || motion.wave.floatValue < 1f
+            moving() || abs(motion.velocity) > 0.01f || motion.levelLeft.floatValue > 0.004f || motion.levelRight.floatValue > 0.004f || abs(motion.boom.floatValue) > 0.004f || abs(swing) > 0.05f
         }
     }
 }

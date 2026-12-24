@@ -1,11 +1,12 @@
 package com.aura.foldmusic.ui.screens.settings
 
 import com.aura.foldmusic.models.AlwaysOn
+import com.aura.foldmusic.models.CoverDeckStyle
 import com.aura.foldmusic.models.GlowColorMode
 import com.aura.foldmusic.models.GlowColorPreset
 import com.aura.foldmusic.models.GlowSettings
-import com.aura.foldmusic.models.CoverDeckStyle
 import com.aura.foldmusic.models.HapticStrength
+import com.aura.foldmusic.models.LaptopPlayer
 import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.models.StageBackgroundMode
 import com.aura.foldmusic.models.WallpaperCatalog
@@ -23,6 +24,7 @@ internal val SettingsCategory.glyph: AuraGlyph
         SettingsCategory.MUSIC -> AuraIcons.Music
         SettingsCategory.INNER_SCREEN -> AuraIcons.Fold
         SettingsCategory.OUTER_SCREEN -> AuraIcons.CoverScreen
+        SettingsCategory.TENT -> AuraIcons.Tent
         SettingsCategory.EDGE_LIGHTING -> AuraIcons.EdgeLights
         SettingsCategory.SOUND -> AuraIcons.Touch
         SettingsCategory.BATTERY -> AuraIcons.Battery
@@ -49,6 +51,7 @@ internal fun SettingsCategory.status(state: AuraUiState, libraryConnected: Boole
             CoverDeckStyle.CASSETTE -> "Tape player, ${CassetteDesign.byId(gs.cassetteDesignId).title.lowercase()}"
             CoverDeckStyle.MINI -> "Mini player"
         }
+        SettingsCategory.TENT -> if (!gs.flexModeEnabled) "Off" else if (gs.laptopPlayer == LaptopPlayer.PLAIN) "On" else "On, ${gs.laptopPlayer.title.lowercase()}"
         SettingsCategory.EDGE_LIGHTING -> if (!gs.isEnabled) "Off" else "On, ${gs.motionStyle.title}"
         SettingsCategory.SOUND -> if (!gs.hapticControls) "Vibration off" else when (gs.hapticStrength) {
             HapticStrength.LIGHT -> "Light vibration"
@@ -110,9 +113,6 @@ internal object SettingsIndex {
             Triple("libraryDark", "Dark iTunes", "itunes library window night mode black graphite silver classic look theme"),
             Triple("libraryLyrics", "Lyrics in iTunes", "words now playing up next hide"),
             Triple("innerDefault", "When I open the phone", "default inner screen unfold first covers carousel record player itunes tape lyrics start same as outside match"),
-            Triple("flex", "Half-folded mode", "flex tabletop hinge laptop book"),
-            Triple("flexPlayer", "On the lower half", "half folded laptop table record player tape plain"),
-            Triple("nightClock", "Night clock", "nightstand bedside lamp moon sleep dim light alarm"),
             Triple("swipe", "Swipe the cover to change songs", "skip next previous gesture"),
             Triple("shift", "Protect the screen", "burn in clock drift oled amoled")
         )
@@ -150,6 +150,12 @@ internal object SettingsIndex {
             Triple("stayOpen", "Stay open when I close the phone", "fold close cover continue swipe lock"),
             Triple("nightLight", "Night light", "outer screen closed lamp dim bright bedside sleep torch"),
             Triple("widgets", "Widgets", "home screen widget nano tape recorder record add color")
+        )
+        add(
+            SettingsCategory.TENT,
+            Triple("flex", "Tent mode", "half folded half open flex tabletop hinge laptop book stand"),
+            Triple("flexPlayer", "On the lower half", "tent half folded laptop table record player tape plain"),
+            Triple("nightClock", "Night clock", "tent nightstand bedside lamp moon sleep dim light alarm")
         )
         add(
             SettingsCategory.EDGE_LIGHTING,

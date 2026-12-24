@@ -20,7 +20,7 @@ Aura plays through the Spotify app on your phone. It also shows and controls wha
 </p>
 <p align="center">
   <img src="docs/mixtape.webp" width="49%" alt="Making a mixtape and writing on its label">
-  <img src="docs/half.webp" width="31%" alt="Half folded, with a record player on the lower half">
+  <img src="docs/half.webp" width="31%" alt="Tent mode, with a record player on the lower half">
 </p>
 
 ## What it does
@@ -37,7 +37,7 @@ Aura plays through the Spotify app on your phone. It also shows and controls wha
 - **iTunes**, silver or dark: the covers beside your songs, how often you played each and when last, a Top 25 that fills itself, lyrics if you want them, and a visualizer. An iPod can be brought up in its dock.
 - Leaf through your covers, leave one in front and close the phone: it starts to play.
 - Lyrics that follow the song, Up Next, a page about the artist, and your month of listening as a record sleeve.
-- Half folded, it stands on the table as a record player, a tape player or a night clock.
+- **Tent mode:** half open, it stands on the table as a record player, a tape player or a night clock.
 
 **Edge lights**
 - Twelve patterns that follow the beat, the bass, the voice or the words and notes that stand out, also over other apps if you like. The record player, iTunes and the boombox can each have a light of their own that suits them.
