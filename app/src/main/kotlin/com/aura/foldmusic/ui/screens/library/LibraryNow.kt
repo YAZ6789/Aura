@@ -31,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -40,8 +39,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,7 +62,7 @@ internal fun NowPage(
     words: @Composable (Modifier) -> Unit, onArtist: () -> Unit, onAlbum: () -> Unit, modifier: Modifier
 ) {
     val look = LocalLook.current
-    val beside = @Composable { m: Modifier -> Crossfade(lyrics, m, tween(260), label = "beside") { if (it) words(Modifier.fillMaxSize().padding(start = 20.dp, end = 16.dp)) else NextUp(next, unfolded, feel, actions, Modifier.fillMaxSize()) } }
+    val beside = @Composable { m: Modifier -> Crossfade(lyrics, m, tween(260), label = "beside") { if (it) words(Modifier.fillMaxSize().padding(start = 20.dp, end = 16.dp)) else NextUp(next, feel, actions, Modifier.fillMaxSize()) } }
     BoxWithConstraints(modifier.background(Brush.verticalGradient(listOf(look.paper, look.paperLow)))) {
         val across = maxWidth
         val tall = maxHeight - 56.dp
@@ -102,7 +99,7 @@ internal fun NowPage(
 
 /** What comes after this song, or what was on before it. */
 @Composable
-private fun NextUp(next: List<SongLine>, unfolded: Boolean, feel: Feel, actions: LibraryActions, modifier: Modifier) {
+private fun NextUp(next: List<SongLine>, feel: Feel, actions: LibraryActions, modifier: Modifier) {
     if (next.isEmpty()) return Box(modifier.ruled(58.dp), Alignment.Center) {
         Text("Nothing in line yet", Modifier.background(LocalLook.current.paper).padding(horizontal = 14.dp, vertical = 8.dp), InkSoft, fontSize = 15.sp)
     }

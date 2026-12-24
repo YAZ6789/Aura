@@ -67,7 +67,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.aura.foldmusic.R
 import com.aura.foldmusic.models.ColorLab
 import com.aura.foldmusic.models.RGBColor
 import com.aura.foldmusic.rendering.SoftLayer

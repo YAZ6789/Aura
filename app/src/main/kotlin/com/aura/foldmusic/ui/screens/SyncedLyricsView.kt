@@ -46,7 +46,6 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -72,8 +71,7 @@ fun SyncedLyricsView(
     controller: AuraController,
     compactMode: Boolean = false,
     modifier: Modifier = Modifier,
-    ink: Color = Color.White,
-    font: FontFamily = FontFamily.Default
+    ink: Color = Color.White
 ) {
     val lines = state.currentLyrics
     if (lines.isEmpty()) {
@@ -160,7 +158,7 @@ fun SyncedLyricsView(
                             transformOrigin = TransformOrigin(0f, 0.5f)
                         }
                 ) {
-                    val style = TextStyle(fontSize = size.sp, lineHeight = (size * 1.26f).sp, fontWeight = FontWeight.Bold, fontFamily = font)
+                    val style = TextStyle(fontSize = size.sp, lineHeight = (size * 1.26f).sp, fontWeight = FontWeight.Bold)
                     if (on) LyricSweep(line, time, ink, ink.copy(alpha = 0.42f), style)
                     else Text(line.text, color = ink, style = style, modifier = Modifier.fillMaxWidth())
                 }

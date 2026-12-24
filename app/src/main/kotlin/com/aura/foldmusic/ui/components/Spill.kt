@@ -22,7 +22,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -32,10 +31,10 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
 
-private var source: LayoutCoordinates? = null
+private var source: Rect? = null
 
 /** The button the color pours out of. */
-internal fun Modifier.spillSource() = onGloballyPositioned { source = it }
+internal fun Modifier.spillSource() = onGloballyPositioned { source = it.boundsInRoot() }
 
 private val Pour = CubicBezierEasing(0.45f, 0.02f, 0.25f, 1f)
 
@@ -55,7 +54,7 @@ internal fun <T> Spill(target: T, milk: (T) -> Color, content: @Composable (T) -
     LaunchedEffect(target) {
         if (target == shown && cover.value == 0f) return@LaunchedEffect
         if (!seen) { shown = target; cover.snapTo(0f); return@LaunchedEffect }
-        puddle.from = source?.takeIf { it.isAttached }?.boundsInRoot()
+        puddle.from = source
         puddle.color = milk(target)
         poured.snapTo(0f)
         cover.snapTo(1f)

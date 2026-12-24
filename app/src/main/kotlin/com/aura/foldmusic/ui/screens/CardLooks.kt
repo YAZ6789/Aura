@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -68,8 +67,7 @@ import com.aura.foldmusic.ui.screens.decks.TurntableDesign
 import com.aura.foldmusic.ui.screens.settings.MovingDrawing
 import kotlin.math.min
 
-// The tilted cards and the looks under them came in one commit of their own, "Player cards with depth, and each player's
-// looks under its card". To go back to the flat cards without looks: git revert that commit. Nothing else depends on it.
+// To go back to flat cards without looks under them: git apply ../Tests/flat-cards.patch. It also deletes this file.
 
 /** One look of a player: a spot of color, a letter or a small wallpaper under its card. */
 internal class CardLook(

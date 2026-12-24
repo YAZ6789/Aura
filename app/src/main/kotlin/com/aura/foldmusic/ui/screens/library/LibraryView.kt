@@ -66,15 +66,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -388,7 +385,9 @@ private fun LibraryPane(
     layout: LibraryLayout, onLayout: (LibraryLayout) -> Unit, smart: SmartLists, onFoot: (Foot) -> Unit, browse: Boolean, onBrowse: () -> Unit, query: String,
     canGoBack: Boolean, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier
 ) {
-    val page = remember(key, library, queue, now.queueTitle, smart) { libraryPage(key, library, queue, now.queueTitle, smart) }
+    // What was heard changes all the time, and only the lists made of it care
+    val lists = if (key.startsWith("smart:")) smart else null
+    val page = remember(key, library, queue, now.queueTitle, lists) { libraryPage(key, library, queue, now.queueTitle, lists ?: SmartLists()) }
     val searching = query.isNotBlank()
     var sortName by rememberSaveable(key) { mutableStateOf((if (key == ALL) SongSort.ARTIST else SongSort.ORDER).name) }
     var descending by rememberSaveable(key) { mutableStateOf(false) }

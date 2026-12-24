@@ -54,7 +54,6 @@ import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.ui.components.Standstill
 import com.aura.foldmusic.ui.screens.decks.holdForSettings
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
