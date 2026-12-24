@@ -70,6 +70,10 @@ dependencies {
     implementation("androidx.navigationevent:navigationevent:1.0.2")
     implementation("androidx.navigationevent:navigationevent-compose:1.0.2")
 
+    // Spotify's App Remote, from github.com/spotify/android-sdk (Apache 2.0). It isn't on Maven, and it needs Gson.
+    implementation(files("libs/spotify-app-remote-release-0.8.0.aar"))
+    implementation(libs.gson)
+
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     testImplementation(libs.junit)

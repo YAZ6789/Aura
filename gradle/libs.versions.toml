@@ -8,6 +8,7 @@ androidxWindow = "1.5.0"
 kotlinxSerializationJson = "1.11.0"
 coroutines = "1.10.2"
 androidxTest = "1.7.0"
+gson = "2.13.2"
 junit = "4.13.2"
 kotlin = "2.3.20"
 
@@ -26,6 +27,7 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTest" }
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
