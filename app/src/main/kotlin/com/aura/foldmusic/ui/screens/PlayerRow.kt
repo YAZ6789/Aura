@@ -69,7 +69,7 @@ internal val CardInk = Color(0xFFFFF3E0)
 @Composable
 internal fun PlayerRow(
     names: List<String>, chosen: Int, state: AuraUiState, controller: AuraController, covered: Boolean, hint: String?, onHinted: () -> Unit,
-    onChoose: (Int) -> Unit, free: Boolean = true, holds: (Int) -> Boolean = { true }, looks: (Int) -> List<CardLook> = { emptyList() }, page: @Composable (Int, AuraUiState) -> Unit
+    onChoose: (Int) -> Unit, free: Boolean = true, holds: (Int) -> Boolean = { true }, looks: (Int) -> List<CardLook> = { emptyList() }, onCards: ((Boolean) -> Unit)? = null, page: @Composable (Int, AuraUiState) -> Unit
 ) {
     val night = names.size // one turn past the last player: the night light
     val target by rememberUpdatedState(chosen)
@@ -89,6 +89,13 @@ internal fun PlayerRow(
             controller.setNightClock(page == night)
             if (page != night) choose(page)
         }
+    }
+
+    // Said when the cards lie there, and again once one of them has been chosen
+    if (onCards != null) LaunchedEffect(switcher) {
+        try {
+            snapshotFlow { if (switcher.isOpen) true else if (switcher.isDecided) false else null }.filterNotNull().distinctUntilChanged().collect { onCards(it) }
+        } finally { onCards(false) }
     }
 
     // Under something else, once that is fully in; back the moment it starts to leave

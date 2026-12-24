@@ -950,6 +950,7 @@ class AuraController(private val context: Context) {
     // MARK: - The edge lights
 
     private var halfFolded = false
+    private var choosing = false
     /** Something came over Aura while it is in front, or another app is about to take its place. */
     private var focused = true
     private var leaving = false
@@ -985,6 +986,13 @@ class AuraController(private val context: Context) {
         arrangeLights()
     }
 
+    /** The players of the inner screen lie side by side, or one of them fills it again. */
+    fun setChoosing(on: Boolean) {
+        if (choosing == on) return
+        choosing = on
+        arrangeLights()
+    }
+
     fun setHalfFolded(half: Boolean) {
         halfFolded = half
         arrangeLights()
@@ -997,15 +1005,15 @@ class AuraController(private val context: Context) {
     private fun arrangeLights() {
         val s = _uiState.updateAndGet { it.copy(canDrawOverlays = Settings.canDrawOverlays(context)) }
         val gs = s.glowSettings
-        val plan = LightPlan.of(s, front.value && !leaving, halfFolded, watched = focused)
+        val plan = LightPlan.of(s, front.value && !leaving, halfFolded, watched = focused, choosing = choosing)
         _lights.value = plan
         val saving = gs.ecoModeOnBattery && s.batteryStatus.isOnBattery
         beatEngine.pace = if (saving || plan.dark != null) 33L else 16L
         beatEngine.accents.isWanted = wantsAccents(s)
-        val colors = s.activeGlowColors
+        val colors = plan.own?.let { gs.eraColors(it, s.activeGlowColors) } ?: s.activeGlowColors
         edgeLightState.run {
             targetColors = Array(4) { idx -> colors.getOrElse(idx) { RGBColor.defaultPalette[idx] }.floatArray }
-            dress(if (plan.onMini) gs.onMini() else gs)
+            dress(if (plan.onMini) gs.onMini() else plan.own?.let { gs.eraLight(it) } ?: gs)
             ecoModeActive = saving
             isPlaying = s.isPlaying
             calm = !focused || !front.value

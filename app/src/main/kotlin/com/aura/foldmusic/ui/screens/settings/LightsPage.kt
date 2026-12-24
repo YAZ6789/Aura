@@ -29,6 +29,7 @@ import com.aura.foldmusic.models.BeatReactivityMode
 import com.aura.foldmusic.models.GlowColorMode
 import com.aura.foldmusic.models.GlowEdgeMask
 import com.aura.foldmusic.models.GlowMotionStyle
+import com.aura.foldmusic.models.InnerScreen
 import com.aura.foldmusic.models.OverApps
 import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.services.AuraController
@@ -59,7 +60,7 @@ internal fun LightsPage(
 
     SwitchRow(
         "lights", "Edge lights",
-        if (dark == null || dark == Dark.SWITCHED_OFF) "A glow around the inner screen, in the colors of the music" else dark.words(gs.lowBatteryThreshold),
+        if (dark == null || dark == Dark.SWITCHED_OFF) "A glow around the big player, in the colors of the music" else dark.words(gs.lowBatteryThreshold),
         gs.isEnabled
     ) { v -> controller.updateGlowSettings { it.copy(isEnabled = v) } }
     Line()
@@ -101,6 +102,17 @@ internal fun LightsPage(
         Ends("Jumps with the music, crisp", "Flows, soft")
         SliderRow("brightness", "Brightness", gs.intensity.toFloat(), 0.15f..1.25f, Usual.brightness) { v -> controller.updateGlowSettings { it.copy(intensity = v.toDouble()) } }
         SliderRow("size", "Size", gs.thickness.toFloat(), 0.10f..1f, Usual.size) { v -> controller.updateGlowSettings { it.copy(thickness = v.toDouble()) } }
+    }
+    Group("On your players", "Each has a light in the style of its time. While they lie side by side, the light above is around all of them.") {
+        Column {
+            listOf(InnerScreen.RECORD to "Warm, like the lamp next to it", InnerScreen.ITUNES to "Light and soft, or deep when iTunes is dark", InnerScreen.TAPE to "Bars like its level lamps").forEachIndexed { i, (screen, note) ->
+                if (i > 0) Line()
+                SwitchRow("light${screen.name}", screen.title, note, gs.isEnabled && screen in gs.ownLights) { v ->
+                    // One of them on its own can't shine while all lights are off
+                    controller.updateGlowSettings { it.copy(ownLights = if (v) it.ownLights + screen else it.ownLights - screen, isEnabled = it.isEnabled || v) }
+                }
+            }
+        }
     }
     Group("Over other apps", "Keeps the glow on when you leave Aura.") {
         Box(Modifier.findable("everyApp")) {

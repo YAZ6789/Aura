@@ -257,6 +257,9 @@ enum class InnerScreen(val title: String, val deck: CoverDeckStyle?) {
     PLAYER("Big player", CoverDeckStyle.MINI),
     COVERS("Covers", null);
 
+    /** The big player has the light chosen in Settings. These are devices of their time: their light goes with them, or stays off. */
+    val hasOwnLight get() = this == RECORD || this == ITUNES || this == TAPE
+
     companion object {
         fun of(deck: CoverDeckStyle) = entries.first { it.deck == deck }
     }
@@ -295,6 +298,7 @@ data class GlowSettings(
     val beatReactivityMode: BeatReactivityMode = BeatReactivityMode.BEAT,
     val onlyGlowWhilePlaying: Boolean = false, // Defaults to visible so user sees edge glow immediately on Z Fold 8
     val overOtherApps: OverApps = OverApps.OFF, // So edge lights never appear over movies or other apps unless opted in!
+    val ownLights: Set<InnerScreen> = emptySet(), // The inner screens whose own edge light is on: see EraLight
     val shelfShowsPlaylists: Boolean = false,  // How this was saved before there were mixtapes
     val shelfTab: ShelfTab? = null,            // The covers you see on opening
     val innerDefault: InnerScreen? = null,     // What the open phone starts with; null goes with the player outside
