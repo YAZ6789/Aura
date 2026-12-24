@@ -107,8 +107,7 @@ internal object SettingsIndex {
         )
         add(
             SettingsCategory.INNER_SCREEN,
-            Triple("openTo", "When I open the phone", "unfold first covers carousel vinyl player song lyrics start ipod"),
-            Triple("startWith", "When I start Aura", "inner screen first covers carousel vinyl player song lyrics launch home"),
+            Triple("innerDefault", "When I open the phone", "default inner screen unfold first covers carousel record player itunes tape lyrics start same as outside match"),
             Triple("flex", "Half-folded mode", "flex tabletop hinge laptop book"),
             Triple("flexPlayer", "On the lower half", "half folded laptop table record player tape plain"),
             Triple("nightClock", "Night clock", "nightstand bedside lamp moon sleep dim light alarm"),

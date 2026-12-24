@@ -1,26 +1,27 @@
 package com.aura.foldmusic.services
 
-import kotlinx.coroutines.Job
-import com.aura.foldmusic.ui.components.readPicture
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
-import com.aura.foldmusic.ui.components.AuraImageCache
+import com.aura.foldmusic.TroubleLog
+import com.aura.foldmusic.models.ArtistProfile
 import com.aura.foldmusic.models.MusicSourceKind
 import com.aura.foldmusic.models.PaletteExtractor
 import com.aura.foldmusic.models.RGBColor
 import com.aura.foldmusic.models.Track
-import com.aura.foldmusic.TroubleLog
+import com.aura.foldmusic.ui.components.AuraImageCache
+import com.aura.foldmusic.ui.components.readPicture
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 /** What belongs to the song that is on: its cover and colors, its lyrics and its artist, from the phone or the internet. */
 class SongDetails internal constructor(
@@ -129,9 +130,7 @@ class SongDetails internal constructor(
                     else it.copy(isFetchingLyrics = false)
                 }
             }
-            val profile = cachedProfile ?: safely { LyricsService.fetchArtistProfile(track.artist) }?.also { fetched ->
-                vault.saveArtistProfile(track.artist, fetched)
-            }
+            val profile = cachedProfile ?: artist(track.artist)
 
             if (!stillPlaying()) return@launch
             state.update { it.copy(currentArtistProfile = profile) }
@@ -141,6 +140,10 @@ class SongDetails internal constructor(
             }
         }
     }
+
+    /** What [name] is known for: from this phone, or looked up and kept. */
+    suspend fun artist(name: String): ArtistProfile? =
+        vault.loadArtistProfile(name) ?: safely { LyricsService.fetchArtistProfile(name) }?.also { vault.saveArtistProfile(name, it) }
 
     fun importLyrics(uri: Uri) {
         val track = state.value.currentTrack ?: return

@@ -1,10 +1,5 @@
 package com.aura.foldmusic.services
 
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import android.Manifest
 import android.content.ComponentName
 import android.content.Context
@@ -18,14 +13,14 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.view.KeyEvent
 import android.widget.Toast
+import com.aura.foldmusic.TroubleLog
 import com.aura.foldmusic.models.BeatReactivityMode
-import com.aura.foldmusic.models.GlowColorMode
 import com.aura.foldmusic.models.CoverDeckStyle
-import com.aura.foldmusic.ui.components.AuraImageCache
+import com.aura.foldmusic.models.GlowColorMode
 import com.aura.foldmusic.models.GlowSettings
+import com.aura.foldmusic.models.InnerScreen
 import com.aura.foldmusic.models.LyricLine
 import com.aura.foldmusic.models.MusicSourceKind
-import com.aura.foldmusic.models.OpenTo
 import com.aura.foldmusic.models.PaletteExtractor
 import com.aura.foldmusic.models.RGBColor
 import com.aura.foldmusic.models.SettingsCategory
@@ -34,16 +29,22 @@ import com.aura.foldmusic.models.StageRightPanel
 import com.aura.foldmusic.models.Track
 import com.aura.foldmusic.overlay.AuraOverlayService
 import com.aura.foldmusic.overlay.OverlayHost
-import com.aura.foldmusic.TroubleLog
 import com.aura.foldmusic.rendering.EdgeLightStateBox
+import com.aura.foldmusic.ui.components.AuraImageCache
+import java.io.File
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -51,11 +52,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.File
-import kotlin.math.max
-import kotlin.math.min
 
 /**
  * Everything Aura can do, and the one place that changes [AuraUiState]. One for the whole app, shared by the screens, the
@@ -649,10 +649,14 @@ class AuraController(private val context: Context) {
         scope.launch {
             val song = if (title.isBlank()) null else spotify.findSong(title, artist)
             if (mine != asked) return@launch // something else was picked meanwhile
-            if (song == null) { AuraMediaListenerService.instance?.playFromSearch("$title $artist".trim()); return@launch }
-            spotify.lists[SINGLE] = listOf(song)
-            start(standIn(song), SINGLE, song.uri)
+            if (song == null) AuraMediaListenerService.instance?.playFromSearch("$title $artist".trim()) else play(song)
         }
+    }
+
+    /** Plays a song that needn't be in your library. */
+    fun play(song: LibraryTrack) {
+        spotify.lists[SINGLE] = listOf(song)
+        start(standIn(song), SINGLE, song.uri)
     }
 
     /** The best songs of a month as one list, as far as they can be found; else the first of them. */
@@ -724,6 +728,22 @@ class AuraController(private val context: Context) {
 
     fun setStageRightPanel(panel: StageRightPanel) {
         _uiState.update { it.copy(stageRightPanel = panel) }
+        if (panel == StageRightPanel.MUSIC) spotify.refreshIfOld()
+    }
+
+    fun showMusic(shelf: MusicShelf) = _uiState.update { it.copy(musicShelf = shelf) }
+    fun search(words: String) = _uiState.update { it.copy(searchWords = words) }
+
+    /** Opens [page] in the music browser, or in the search if that is where it was found. */
+    fun browse(page: MusicPlace) = _uiState.update {
+        val panel = if (it.stageRightPanel == StageRightPanel.SEARCH) StageRightPanel.SEARCH else StageRightPanel.MUSIC
+        val open = it.musicPages[panel].orEmpty()
+        it.copy(stageRightPanel = panel, musicPages = it.musicPages + (panel to if (open.lastOrNull() == page) open else open + page))
+    }
+
+    /** One page back in the music browser, or all the way to where it [starts][toStart]. */
+    fun browseBack(toStart: Boolean = false) = _uiState.update {
+        it.copy(musicPages = it.musicPages + (it.stageRightPanel to if (toStart) emptyList() else it.musicPages[it.stageRightPanel].orEmpty().dropLast(1)))
     }
 
     fun openSettings(category: SettingsCategory? = null) {
@@ -737,31 +757,58 @@ class AuraController(private val context: Context) {
         openSettings()
     }
 
-    /** The iTunes-style Spotify library. */
-    fun openLibrary() = _uiState.update { it.copy(showLibrary = true, showSettingsSheet = false) }
+    /** The iTunes-style Spotify library: a window over the outer screen, and one of the screens of the open phone. */
+    fun openLibrary() {
+        val open = _uiState.value.isCurrentlyUnfolded
+        _uiState.update { it.copy(showLibrary = !open, showSettingsSheet = false) }
+        if (open) show(InnerScreen.ITUNES)
+    }
     fun closeLibrary() = _uiState.update { it.copy(showLibrary = false) }
+
+    // MARK: - The screens of the open phone
+
+    /** Aura is started, on either screen: with the player chosen for the outer one, if there is one. */
+    fun begin() {
+        _uiState.update { it.copy(innerIsOn = false) }
+        _uiState.value.glowSettings.outerDefault?.let(::outside)
+    }
+
+    /** The inner screen comes on, with the screen chosen for it or the one that goes with the player outside. */
+    fun arrive() {
+        updateFoldUnfoldedState(true)
+        val gs = _uiState.value.glowSettings
+        val pair = InnerScreen.of(gs.coverDeckStyle)
+        _uiState.update { it.copy(inner = gs.innerDefault ?: pair, innerBefore = gs.innerDefault?.takeIf { s -> s != InnerScreen.COVERS } ?: pair, innerIsOn = true, showLibrary = false, picked = null) }
+        spotify.refreshIfOld() // so the covers are there when they are asked for
+        lightUp()
+    }
+
+    /** The phone closes: what was picked off the shelf plays, on the player that has its place outside. */
+    fun leaveInner() {
+        playPicked(closing = true)
+        if (_uiState.value.innerIsOn) _uiState.value.glowSettings.outerDefault?.let(::outside)
+        _uiState.update { it.copy(innerIsOn = false, picked = null, showStats = false, tapeOnDesk = null) }
+    }
+
+    /** Shows another screen of the open phone. Unless one of the two has a default, the player that goes with it waits outside. */
+    fun show(screen: InnerScreen) {
+        _uiState.update { it.copy(inner = screen, innerBefore = if (it.showShelf) it.innerBefore else it.inner, picked = null) }
+        val gs = _uiState.value.glowSettings
+        if (gs.innerDefault == null && gs.outerDefault == null) screen.deck?.let(::outside)
+        if (screen == InnerScreen.COVERS) spotify.refreshIfOld() else lightUp()
+    }
+
+    /** The player the outer screen has when the phone is closed. A mixtape stays in its player. */
+    private fun outside(deck: CoverDeckStyle) {
+        val gs = _uiState.value.glowSettings
+        if (gs.coverDeckStyle != deck && gs.tapeId.isEmpty()) updateGlowSettings { it.copy(coverDeckStyle = deck) }
+    }
 
     // MARK: - The shelf: pick a cover, then close the phone or press play
 
-    /** The inner screen comes on, with the covers or straight at the song. */
-    fun arrive(at: OpenTo) {
-        updateFoldUnfoldedState(true)
-        if (at == OpenTo.COVERS) openShelf() else {
-            _uiState.update { it.copy(showLibrary = false) }
-            spotify.refreshIfOld() // so the covers are there when they are asked for
-            closeShelf()
-        }
-    }
+    fun openShelf() = show(InnerScreen.COVERS)
 
-    fun openShelf() {
-        _uiState.update { it.copy(showShelf = true, showLibrary = false, picked = null) }
-        spotify.refreshIfOld()
-    }
-
-    fun closeShelf() {
-        _uiState.update { it.copy(showShelf = false, picked = null) }
-        lightUp()
-    }
+    fun closeShelf() { if (_uiState.value.showShelf) show(_uiState.value.innerBefore) else lightUp() }
 
     fun pick(choice: ShelfPick?) {
         if (_uiState.value.picked == choice) return
@@ -813,6 +860,7 @@ class AuraController(private val context: Context) {
         updateGlowSettings {
             it.copy(tapeId = tape.id, deckBeforeTape = if (it.coverDeckStyle == CoverDeckStyle.CASSETTE) it.deckBeforeTape else it.coverDeckStyle, coverDeckStyle = CoverDeckStyle.CASSETTE)
         }
+        if (_uiState.value.isCurrentlyUnfolded && _uiState.value.glowSettings.innerDefault == null) show(InnerScreen.TAPE)
     }
 
     /** Takes the mixtape out. The player from before returns, unless another one was chosen meanwhile. */
@@ -855,7 +903,7 @@ class AuraController(private val context: Context) {
         clock.set(0.0, 0f)
         _uiState.update {
             it.copy(
-                picked = null, showShelf = false, activeSource = MusicSourceKind.SPOTIFY, activeAppDisplayName = "Spotify",
+                picked = null, inner = if (it.showShelf) it.innerBefore else it.inner, activeSource = MusicSourceKind.SPOTIFY, activeAppDisplayName = "Spotify",
                 tracks = listOf(stand) + it.tracks.filterNot { t -> t.id.startsWith(PICK_ID) }, currentIndex = 0, isPlaying = false,
                 currentTime = 0.0, duration = stand.duration, currentLyrics = emptyList(), currentArtistProfile = null, currentArtwork = AuraImageCache.peek(stand.remoteArtworkUrl),
                 isFetchingLyrics = true, externalQueue = emptyList()
@@ -914,9 +962,8 @@ class AuraController(private val context: Context) {
         arrangeLights()
     }
 
-    fun setHalfFolded(half: Boolean, laptop: Boolean) {
+    fun setHalfFolded(half: Boolean) {
         halfFolded = half
-        if (!laptop) setNightClock(false)
         arrangeLights()
     }
 

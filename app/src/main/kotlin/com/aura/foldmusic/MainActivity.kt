@@ -1,12 +1,5 @@
 package com.aura.foldmusic
 
-import com.aura.foldmusic.ui.screens.TapeDesk
-import com.aura.foldmusic.ui.screens.StatsView
-import com.aura.foldmusic.ui.screens.upperHalf
-import com.aura.foldmusic.services.AuraUiState
-import com.aura.foldmusic.services.AuraController
-import com.aura.foldmusic.services.shuffleRandomGlowColors
-import androidx.compose.animation.ExitTransition
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -30,6 +23,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -75,23 +69,26 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.aura.foldmusic.models.AlwaysOn
-import com.aura.foldmusic.models.OpenTo
+import com.aura.foldmusic.models.InnerScreen
 import com.aura.foldmusic.models.OpeningAnimation
 import com.aura.foldmusic.rendering.InAppEdgeLightOverlay
-import com.aura.foldmusic.ui.components.ArtSpots
+import com.aura.foldmusic.services.AuraController
+import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.services.shuffleRandomGlowColors
 import com.aura.foldmusic.ui.components.FoldMorph
-import com.aura.foldmusic.ui.components.SpillReveal
 import com.aura.foldmusic.ui.screens.AuraOpeningView
 import com.aura.foldmusic.ui.screens.AuraSettingsHubView
 import com.aura.foldmusic.ui.screens.CoverScreenDecksView
 import com.aura.foldmusic.ui.screens.FoldPosture
-import com.aura.foldmusic.ui.screens.FullScreenStageView
+import com.aura.foldmusic.ui.screens.InnerScreensView
 import com.aura.foldmusic.ui.screens.KeepScreenOn
-import com.aura.foldmusic.ui.screens.library.LibraryView
-import com.aura.foldmusic.ui.screens.ShelfView
+import com.aura.foldmusic.ui.screens.StatsView
+import com.aura.foldmusic.ui.screens.TapeDesk
 import com.aura.foldmusic.ui.screens.isNight
+import com.aura.foldmusic.ui.screens.library.LibraryView
 import com.aura.foldmusic.ui.screens.rememberFoldDisplayInfo
 import com.aura.foldmusic.ui.screens.turned
+import com.aura.foldmusic.ui.screens.upperHalf
 import kotlin.math.sqrt
 
 class MainActivity : ComponentActivity(), SensorEventListener {
@@ -137,6 +134,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         continuity.create()
 
+        if (savedInstanceState == null) controller.begin()
         if (savedInstanceState == null && !controller.spotify.handleRedirect(intent?.data)) playOpening(short = false)
 
         setContent {
@@ -259,36 +257,30 @@ private fun AuraFoldRoot(activity: MainActivity) {
         onPauseOrDispose { activity.watchShaking(false) }
     }
 
-    // Opening the phone, or starting Aura on it, shows the song or your covers, as chosen; closing it plays what you picked
-    var handledFold by remember { mutableStateOf<Boolean?>(null) }
-    val first = if (handledFold == null) state.glowSettings.startWith else state.glowSettings.openTo
+    // Opening the phone, or starting Aura on it, shows the screen that goes with the player outside, or the one you chose
+    val first = state.glowSettings.innerDefault ?: InnerScreen.of(state.glowSettings.coverDeckStyle)
     var home by remember { mutableStateOf(first) }
-    LaunchedEffect(isUnfolded) {
-        if (isUnfolded) { home = first; controller.arrive(first) } else { controller.playPicked(closing = true); controller.closeShelf(); controller.showStats(false); controller.editTape(null) }
-        handledFold = isUnfolded
-    }
-    LaunchedEffect(foldInfo.posture) { controller.setHalfFolded(foldInfo.isFlex, laptop = foldInfo.posture == FoldPosture.FLEX_TABLETOP) }
-    val shelf = isUnfolded && !foldInfo.isFlex && (if (handledFold == true) state.showShelf else first == OpenTo.COVERS)
+    LaunchedEffect(isUnfolded) { if (isUnfolded) { home = first; controller.arrive() } else controller.leaveInner() }
+    LaunchedEffect(foldInfo.posture) { controller.setHalfFolded(foldInfo.isFlex) }
+    val inner = if (state.innerIsOn) state.inner else first
     // The inner screen keeps showing what it was showing while it leaves; nothing new is built just to be dropped
-    val wasShelf = remember { booleanArrayOf(shelf) }
-    if (isUnfolded) wasShelf[0] = shelf
+    val was = remember { arrayOf(inner) }
+    if (isUnfolded) was[0] = inner
     // Back leads to where you came in, and from there out of Aura
-    BackHandler(enabled = isUnfolded && !foldInfo.isFlex && shelf != (home == OpenTo.COVERS)) { if (shelf) controller.closeShelf() else controller.openShelf() }
+    BackHandler(enabled = isUnfolded && !foldInfo.isFlex && inner != home) { controller.show(home) }
 
     LaunchedEffect(isUnfolded, state.glowSettings.stayOpenWhenClosed) {
         activity.continuity.update(isUnfolded, state.glowSettings.stayOpenWhenClosed)
     }
 
-    // Closed: hide the status and navigation bars so the iPod / turntable fills the whole outer screen
-    // (swipe in from the edge to peek at them). Open: bring them back.
-    LaunchedEffect(isUnfolded, foldInfo.turn) {
+    // The player fills the whole outer screen, without bars; they come with a swipe from the edge. On the inner screen only
+    // the one along the bottom goes, for the swipe that changes players starts there.
+    LaunchedEffect(isUnfolded, foldInfo.isFlex, foldInfo.turn) {
         val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        if (isUnfolded && foldInfo.turn == 0) {
-            bars.show(WindowInsetsCompat.Type.systemBars())
-        } else {
-            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            bars.hide(WindowInsetsCompat.Type.systemBars())
-        }
+        val shown = if (!isUnfolded || foldInfo.turn != 0) 0 else if (foldInfo.isFlex) WindowInsetsCompat.Type.systemBars() else WindowInsetsCompat.Type.statusBars()
+        bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars.hide(WindowInsetsCompat.Type.systemBars() and shown.inv())
+        if (shown != 0) bars.show(shown)
     }
 
     // File Pickers & Permission Launchers
@@ -340,9 +332,6 @@ private fun AuraFoldRoot(activity: MainActivity) {
     Box(modifier = Modifier.fillMaxSize().background(Color.Black).turned(foldInfo.turn).graphicsLayer { alpha = turnIn.value }) {
       // The app comes forward a little as the opening parts
       Box(Modifier.fillMaxSize().graphicsLayer { val s = 0.90f + 0.10f * revealed; scaleX = s; scaleY = s }) {
-        // Automatic Z Fold 8 Experience:
-        // - Unfolded (Open) -> Straight into Full-Screen Stage!
-        // - Folded (Outer Screen) -> Tactile Hardware Decks (Vinyl Record Player / Classic iPod / Cassette Tape)!
         AnimatedContent(
             targetState = isUnfolded,
             transitionSpec = {
@@ -351,40 +340,25 @@ private fun AuraFoldRoot(activity: MainActivity) {
             },
             label = "fold_posture_root"
         ) { open ->
-            if (open) {
-                AnimatedContent(
-                    targetState = if (isUnfolded) shelf else wasShelf[0],
-                    transitionSpec = {
-                        (fadeIn(tween(420)) + scaleIn(spring(0.90f, 240f), initialScale = if (targetState) 1.06f else 0.90f)) togetherWith
-                            (fadeOut(tween(260)) + scaleOut(tween(320), targetScale = if (targetState) 0.94f else 1.10f))
-                    },
-                    label = "shelf"
-                ) { covers ->
-                    if (covers) ShelfView(state, controller)
-                    else Live(controller) {
-                        FullScreenStageView(
-                            state = it,
-                            controller = controller,
-                            foldInfo = foldInfo,
-                            onImportLocalAudio = { localAudioPicker.launch(arrayOf("audio/*")) }
-                        )
-                    }
-                }
-            } else {
-                Live(controller) { CoverScreenDecksView(state = it, controller = controller, onImportLocalAudio = { localAudioPicker.launch(arrayOf("audio/*")) }) }
+            Live(controller) {
+                val addFiles = { localAudioPicker.launch(arrayOf("audio/*")) }
+                if (open) InnerScreensView(it, was[0], controller, foldInfo, addFiles) else CoverScreenDecksView(it, controller, addFiles)
             }
         }
 
         FoldMorph(
             open = isUnfolded,
-            target = if (isUnfolded) (if (shelf) ArtSpots.SHELF else ArtSpots.STAGE) else state.glowSettings.coverDeckStyle.name,
+            target = if (isUnfolded) (if (foldInfo.isFlex) InnerScreen.PLAYER else inner).name else state.deck.name,
             art = remember(state.currentArtwork) { state.currentArtwork?.takeIf { !it.isRecycled }?.asImageBitmap() },
             enabled = !state.showLibrary && !state.showSettingsSheet && !state.showStats && state.tapeOnDesk == null && !foldInfo.isFlex,
             onLand = { controller.haptics.deckSwitchThump(state.glowSettings.hapticControls) }
         )
 
-        // Spotify library, laid out like the original iTunes
-        SpillReveal(state.showLibrary) { LibraryView(state, controller, isUnfolded, onClose = controller::closeLibrary) }
+        // Spotify library, laid out like the original iTunes. On the inner screen it is a screen of its own.
+        AnimatedVisibility(
+            state.showLibrary && !isUnfolded, enter = fadeIn(tween(220)) + scaleIn(spring(0.86f, 380f), initialScale = 0.92f),
+            exit = fadeOut(tween(200)) + scaleOut(tween(240), targetScale = 0.94f), modifier = Modifier.fillMaxSize()
+        ) { LibraryView(state, controller, isUnfolded = false) }
 
         // The month's record, and the desk where tapes are made
         val rise = fadeIn(tween(260)) + scaleIn(spring(0.88f, 300f), initialScale = 0.94f)

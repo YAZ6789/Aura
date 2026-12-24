@@ -167,6 +167,11 @@ internal fun OuterPage(state: AuraUiState, controller: AuraController, onOpen: (
     }
 
     Group("Closing the phone") {
+        Label("What I see then", Modifier.padding(horizontal = Edge).padding(bottom = 10.dp))
+        Box(Modifier.findable("outerDefault").padding(bottom = 14.dp)) {
+            Chips(listOf<Pair<CoverDeckStyle?, String>>(null to "Same as inside") + CoverDeckStyle.entries.map { it to it.title }, gs.outerDefault) { v -> controller.updateGlowSettings { it.copy(outerDefault = v) } }
+        }
+        Line()
         SwitchRow("stayOpen", "Stay open when I close the phone", "Aura goes straight to the outer screen, no swipe needed", gs.stayOpenWhenClosed) { v -> controller.updateGlowSettings { it.copy(stayOpenWhenClosed = v) } }
         Line()
         Column(Modifier.findable("nightLight").fillMaxWidth().padding(horizontal = Edge, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

@@ -1,8 +1,5 @@
 package com.aura.foldmusic.ui.screens
 
-import com.aura.foldmusic.ui.components.Symbols
-import com.aura.foldmusic.services.HeardMonth
-import com.aura.foldmusic.models.ShelfTab
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.ComposeShader
@@ -102,21 +99,24 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aura.foldmusic.models.InnerScreen
 import com.aura.foldmusic.models.SettingsCategory
+import com.aura.foldmusic.models.ShelfTab
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraHaptics
 import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.services.HeardMonth
 import com.aura.foldmusic.services.LibraryCollection
 import com.aura.foldmusic.services.ShelfPick
 import com.aura.foldmusic.services.SpotifyLibrary
 import com.aura.foldmusic.services.SpotifyLibraryState
-import com.aura.foldmusic.ui.components.ArtSpots
 import com.aura.foldmusic.ui.components.AuraAsyncImage
 import com.aura.foldmusic.ui.components.AuraIcons
 import com.aura.foldmusic.ui.components.AuraImageCache
 import com.aura.foldmusic.ui.components.GlassCircleButton
+import com.aura.foldmusic.ui.components.LocalSeen
+import com.aura.foldmusic.ui.components.Symbols
 import com.aura.foldmusic.ui.components.artSpot
-import com.aura.foldmusic.ui.components.spillSource
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -203,7 +203,7 @@ internal fun ShelfContent(
     motion.count = covers.size
     val picked = state.picked
 
-    BackHandler(enabled = picked != null) { onPick(null) }
+    BackHandler(enabled = picked != null && LocalSeen.current) { onPick(null) }
 
     Box(Modifier.fillMaxSize().background(Color(0xFF0D0C0B))) {
         if (tab == ShelfTab.TAPES) tapes() else Room(covers, motion)
@@ -255,7 +255,7 @@ internal fun ShelfContent(
                 ShelfTab.entries.forEach { t -> Tab(t.title, t == tab) { if (t != tab) { haptics?.faderDetent(on); onPick(null); onTab(t) } } }
             }
             Row(
-                Modifier.align(Alignment.CenterEnd).spillSource().clip(CircleShape).background(Color.White.copy(alpha = 0.13f))
+                Modifier.align(Alignment.CenterEnd).clip(CircleShape).background(Color.White.copy(alpha = 0.13f))
                     .clickable(role = Role.Button) { haptics?.mechanicalClick(on); onLibrary() }.height(44.dp).padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
@@ -458,7 +458,7 @@ internal fun CoverSlot(s: Sleeve, i: Int, motion: ShelfMotion, side: Dp, top: Dp
             Modifier.size(side, side * 1.16f).semantics { contentDescription = "${s.title}, ${s.subtitle}" }
                 .then(if (onClick != null) Modifier.clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { tap?.invoke() } else Modifier)
         )
-        if (s.isNow && onClick != null) Box(Modifier.size(side).artSpot(ArtSpots.SHELF))
+        if (s.isNow && onClick != null) Box(Modifier.size(side).artSpot(InnerScreen.COVERS.name))
     }
 }
 

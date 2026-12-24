@@ -86,6 +86,14 @@ data class LibraryTrack(
     fun asTrack() = Track(id = uri, title = title, artist = artist, album = album, duration = duration, remoteArtworkUrl = artworkUrl, uri = uri)
 }
 
+/** What Spotify has for some [words]: ten of each at most. With [failed] it couldn't be asked. */
+data class Found(
+    val words: String, val songs: List<LibraryTrack> = emptyList(), val artists: List<LibraryCollection> = emptyList(),
+    val albums: List<LibraryCollection> = emptyList(), val playlists: List<LibraryCollection> = emptyList(), val failed: Boolean = false
+) {
+    val isEmpty: Boolean get() = songs.isEmpty() && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty()
+}
+
 data class SpotifyLibraryState(
     val clientId: String = "",
     val isLoggedIn: Boolean = false,
@@ -99,6 +107,9 @@ data class SpotifyLibraryState(
     val tracks: Map<String, List<LibraryTrack>> = emptyMap(),
     /** Albums per artist uri, filled by [SpotifyLibrary.loadArtistAlbums]. */
     val artistAlbums: Map<String, List<LibraryCollection>> = emptyMap(),
+    /** The last search, and what was opened without being in your library, by its address. */
+    val found: Found? = null,
+    val visited: Map<String, LibraryCollection> = emptyMap(),
     /** Collections whose songs are still arriving. */
     val loading: Set<String> = emptySet(),
     /** Why a collection could not be read, in words for the user. */
@@ -109,7 +120,7 @@ data class SpotifyLibraryState(
     val remoteProblem: RemoteProblem? = null
 ) {
     /** A playlist, album or artist Aura has seen, by its address. */
-    fun find(uri: String): LibraryCollection? = (playlists.asSequence() + albums + artists + artistAlbums.values.asSequence().flatten()).firstOrNull { it.uri == uri }
+    fun find(uri: String): LibraryCollection? = visited[uri] ?: (playlists.asSequence() + albums + artists + artistAlbums.values.asSequence().flatten()).firstOrNull { it.uri == uri }
 }
 
 /** The Spotify app on this phone, as far as Android lets another app hear and steer it. */
@@ -247,14 +258,20 @@ internal object SpotifyJson {
     fun savedAlbums(page: JsonObject) = page(page) { e, _ -> album(e.obj("album")) }
     fun artistAlbums(page: JsonObject) = page(page) { e, _ -> album(e) }
 
+    private fun artist(o: JsonElement?) = LibraryCollection(o.str("id") ?: "", o.str("uri") ?: "", o.str("name").orEmpty(), artworkUrl = picture(o)).takeIf { it.id.isNotEmpty() && it.uri.isNotEmpty() }
+
     fun artists(reply: JsonObject): Page<LibraryCollection> {
         val a = reply.obj("artists") ?: return Page(emptyList(), 0, 0, false)
-        val items = a.arr("items").mapNotNull { o ->
-            LibraryCollection(o.str("id") ?: return@mapNotNull null, o.str("uri") ?: return@mapNotNull null, o.str("name").orEmpty(), artworkUrl = picture(o))
-        }
+        val items = a.arr("items").mapNotNull(::artist)
         val after = a.obj("cursors").str("after")
         return Page(items, a.arr("items").size, a.int("total"), after != null && a.str("next") != null, after)
     }
+
+    /** The answer to a search; Spotify leaves gaps in it where something may not be shown. */
+    fun found(words: String, reply: JsonObject) = Found(
+        words, reply.obj("tracks").arr("items").mapNotNull { track(it) }, reply.obj("artists").arr("items").mapNotNull(::artist),
+        reply.obj("albums").arr("items").mapNotNull(::album), reply.obj("playlists").arr("items").mapNotNull(::playlist)
+    )
 
     private fun <T : Any> page(o: JsonObject, read: (JsonElement, Int) -> T?): Page<T> {
         val raw = o.arr("items")
@@ -720,6 +737,12 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
         dir, "tracks_" + MessageDigest.getInstance("SHA-256").digest(uri.toByteArray()).take(10).joinToString("") { "%02x".format(it) } + ".json"
     )
 
+    /** Looks at an album or a playlist that needn't be in your library, and gets its songs. */
+    fun visit(c: LibraryCollection) {
+        _state.update { if (c.uri == LIKED || it.find(c.uri) != null) it else it.copy(visited = it.visited + (c.uri to c)) }
+        loadTracks(c.uri)
+    }
+
     /** Loads the songs of a playlist or album into [SpotifyLibraryState.tracks]. For an artist, loads their albums. */
     fun loadTracks(collectionUri: String) {
         if (collectionUri.startsWith("spotify:artist:")) return loadArtistAlbums(collectionUri)
@@ -761,7 +784,7 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
         // Albums never change, and a playlist with the same marker hasn't either: nothing to ask Spotify for
         if (saved?.complete == true && (isAlbum || (version.isNotEmpty() && version == saved.version))) return
 
-        val album = if (isAlbum) _state.value.let { s -> s.albums + s.artistAlbums.values.flatten() }.firstOrNull { it.uri == uri } else null
+        val album = if (isAlbum) _state.value.find(uri) else null
         val all = ArrayList<LibraryTrack>()
         var offset = 0
         var more: Boolean
@@ -836,6 +859,24 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
         _state.value.artists.named()?.let { return it }
         val reply = ask("/search?type=artist&limit=5&q=" + URLEncoder.encode(name, "UTF-8")) ?: return null
         return SpotifyJson.artists(reply).items.named()
+    }
+
+    /** An album by its name, from your library or from all that Spotify has. */
+    suspend fun findAlbum(title: String, artist: String): LibraryCollection? {
+        val by = LyricsService.normalizeArtist(artist)
+        fun List<LibraryCollection>.named() = filter { it.title.equals(title, true) || LyricsService.normalizeTitle(it.title).equals(LyricsService.normalizeTitle(title), true) }
+            .let { same -> same.firstOrNull { it.subtitle.contains(by, true) } }
+        _state.value.run { albums + artistAlbums.values.flatten() }.named()?.let { return it }
+        val reply = ask("/search?type=album&limit=10&q=" + URLEncoder.encode("$title $by", "UTF-8")) ?: return null
+        return SpotifyJson.found(title, reply).albums.run { named() ?: firstOrNull { it.title.equals(title, true) } }
+    }
+
+    /** Looks for [words] in everything Spotify has. The answer comes in [SpotifyLibraryState.found]. */
+    suspend fun search(words: String) {
+        val asked = words.trim()
+        if (asked.length < 2 || _state.value.found?.let { it.words == asked && !it.failed } == true) return
+        val reply = ask("/search?type=track,artist,album,playlist&limit=10&q=" + URLEncoder.encode(asked, "UTF-8"))
+        _state.update { it.copy(found = if (reply == null) Found(asked, failed = true) else SpotifyJson.found(asked, reply)) }
     }
 
     suspend fun findSong(title: String, artist: String): LibraryTrack? {

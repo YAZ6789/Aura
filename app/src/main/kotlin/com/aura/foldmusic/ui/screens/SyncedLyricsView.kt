@@ -61,15 +61,17 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 /**
- * Lyrics on the inner screen. The line being sung stays a third of the way down and its words light up in
- * time; scroll away to read ahead and it comes back by itself. Songs without timing read as plain text.
+ * Lyrics on the inner screen, in white or in the [ink] of what they are printed on. The line being sung stays a third of
+ * the way down and its words light up in time; scroll away to read ahead and it comes back by itself. Songs without
+ * timing read as plain text.
  */
 @Composable
 fun SyncedLyricsView(
     state: AuraUiState,
     controller: AuraController,
     compactMode: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    ink: Color = Color.White
 ) {
     val lines = state.currentLyrics
     if (lines.isEmpty()) {
@@ -81,12 +83,12 @@ fun SyncedLyricsView(
                         state.isFetchingLyrics -> "Looking for lyrics…"
                         else -> "No lyrics for this song"
                     },
-                    color = Color.White.copy(alpha = 0.85f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center
+                    color = ink.copy(alpha = 0.85f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center
                 )
                 if (!state.isFetchingLyrics) Text(
                     if (state.hasActiveTrack) "Instrumental, or nobody has added them yet. You can import an .lrc file in Settings, under Lyrics."
                     else "Play something in Spotify or any music app.",
-                    color = Color.White.copy(alpha = 0.60f), fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center
+                    color = ink.copy(alpha = 0.60f), fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center
                 )
             }
         }
@@ -157,8 +159,8 @@ fun SyncedLyricsView(
                         }
                 ) {
                     val style = TextStyle(fontSize = size.sp, lineHeight = (size * 1.26f).sp, fontWeight = FontWeight.Bold)
-                    if (on) LyricSweep(line, time, Color.White, Color.White.copy(alpha = 0.42f), style)
-                    else Text(line.text, color = Color.White, style = style, modifier = Modifier.fillMaxWidth())
+                    if (on) LyricSweep(line, time, ink, ink.copy(alpha = 0.42f), style)
+                    else Text(line.text, color = ink, style = style, modifier = Modifier.fillMaxWidth())
                 }
             }
         }

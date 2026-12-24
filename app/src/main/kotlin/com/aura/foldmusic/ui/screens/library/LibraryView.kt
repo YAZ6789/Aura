@@ -53,7 +53,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,6 +86,7 @@ import com.aura.foldmusic.models.Track
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraHaptics
 import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.services.LibraryTrack
 import com.aura.foldmusic.services.SpotifyLibraryState
 import com.aura.foldmusic.ui.screens.decks.DeckTexture
@@ -94,7 +94,7 @@ import java.util.Locale
 
 /** The Spotify library in the style of an early desktop jukebox. */
 @Composable
-fun LibraryView(state: AuraUiState, controller: AuraController, isUnfolded: Boolean, onClose: () -> Unit) {
+fun LibraryView(state: AuraUiState, controller: AuraController, isUnfolded: Boolean) {
     val library by controller.spotify.state.collectAsStateWithLifecycle()
     val track = state.currentTrack
     val artwork = remember(state.currentArtwork) { state.currentArtwork?.takeIf { !it.isRecycled }?.asImageBitmap() }
@@ -106,7 +106,6 @@ fun LibraryView(state: AuraUiState, controller: AuraController, isUnfolded: Bool
         (listOfNotNull(state.currentTrack) + state.upcomingTracks).distinctBy { it.id }
     }
     val live = controller.uiState.collectAsStateWithLifecycle()
-    val close = rememberUpdatedState(onClose)
     val actions = remember(controller) {
         object : LibraryActions {
             override fun play(collection: String, track: String?, shuffle: Boolean) = controller.playFromLibrary(collection, track, shuffle)
@@ -124,7 +123,7 @@ fun LibraryView(state: AuraUiState, controller: AuraController, isUnfolded: Bool
             override fun scrub(ratio: Float) = controller.scrubPreview(ratio)
             override fun scrubEnd(ratio: Float) = controller.endScrubbing(ratio)
             override fun volume(level: Float) = controller.updateVolume(level)
-            override fun close() = close.value()
+            override fun close() = controller.closeLibrary()
         }
     }
     LaunchedEffect(library.isLoggedIn) { if (library.isLoggedIn) controller.spotify.refreshIfOld() }
@@ -176,7 +175,8 @@ internal fun LibraryContent(
             else -> actions.close()
         }
     }
-    BackHandler(onBack = back)
+    // The window over the outer screen closes in the end; on the inner screen there is nothing behind it
+    BackHandler(LocalSeen.current && (!isUnfolded || query.isNotEmpty() || path.size > 1), back)
 
     LaunchedEffect(key, library.isLoggedIn, library.isLoading) {
         if (library.isLoggedIn) when (key) {

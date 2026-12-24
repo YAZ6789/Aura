@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -44,6 +45,15 @@ fun SongCover(controller: AuraController, track: Track, size: Dp, modifier: Modi
     var art by remember(track.title, track.artist) { mutableStateOf(controller.details.peekCover(track)) }
     LaunchedEffect(track.title, track.artist) { if (art == null) art = controller.details.findCover(track) }
     CoverTile(art, track.title, size, modifier, corner)
+}
+
+/** The picture at [url], for things that aren't songs or that tell where theirs is. */
+@Composable
+fun PictureTile(url: String?, title: String, size: Dp, modifier: Modifier = Modifier, corner: Dp = 8.dp) {
+    val context = LocalContext.current
+    var art by remember(url) { mutableStateOf(AuraImageCache.peek(url)) }
+    LaunchedEffect(url) { if (art == null && url != null) art = AuraImageCache.load(context, url) }
+    CoverTile(art, title, size, modifier, corner)
 }
 
 @Composable

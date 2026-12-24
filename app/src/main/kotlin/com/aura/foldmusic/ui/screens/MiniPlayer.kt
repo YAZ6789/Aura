@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -48,7 +47,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,7 +57,7 @@ import com.aura.foldmusic.models.StageRightPanel
 import com.aura.foldmusic.rendering.InAppEdgeLightOverlay
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
-import com.aura.foldmusic.ui.components.AuraIcon
+import com.aura.foldmusic.services.MusicPlace
 import com.aura.foldmusic.ui.components.AuraIcons
 import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.ui.components.MotionArtworkView
@@ -73,13 +71,13 @@ import com.aura.foldmusic.ui.screens.settings.Paper
 import com.aura.foldmusic.ui.screens.settings.RoundButton
 import com.aura.foldmusic.ui.screens.settings.rememberKit
 
-/** The buttons for lyrics, queue and artist stand right above the strip for changing players. */
+/** The buttons stand right above the strip for changing players. */
 private val DockBottom = PlayerSwitcher.EDGE + 4.dp
 private val AboveDock = DockBottom + 66.dp
 
 /**
  * The player of the inner screen, made small for the outer one, with the same wallpaper, colors and keys: a large cover,
- * or the lyrics, the queue or the artist with the cover beside the title. Its background and edge lights can be its own.
+ * or the lyrics, the queue, your music or the search with the cover beside the title. Its background and edge lights can be its own.
  */
 @Composable
 internal fun MiniPlayer(state: AuraUiState, controller: AuraController, onImportLocalAudio: () -> Unit) {
@@ -95,10 +93,11 @@ internal fun MiniPlayer(state: AuraUiState, controller: AuraController, onImport
     fun showPanel(on: Boolean) = controller.updateGlowSettings { it.copy(miniPanel = on) }
     fun open(panel: StageRightPanel) {
         controller.triggerControlHaptic()
-        if (showsPanel && state.stageRightPanel == panel) { showPanel(false); return }
+        if (showsPanel && state.stageRightPanel == panel) { if (state.musicPages[panel].isNullOrEmpty()) showPanel(false) else controller.browseBack(toStart = true); return }
         controller.setStageRightPanel(panel)
         controller.updateGlowSettings { it.copy(miniPanel = true, showLyrics = it.showLyrics || panel == StageRightPanel.LYRICS) }
     }
+    val openPage = { page: MusicPlace -> controller.triggerControlHaptic(); controller.browse(page); showPanel(true) }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         StageBackdropLayer(backdrop, accent, gs.miniMoves)
@@ -110,7 +109,7 @@ internal fun MiniPlayer(state: AuraUiState, controller: AuraController, onImport
             },
             label = "mini", modifier = Modifier.fillMaxSize()
         ) { panel ->
-            if (panel) Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, top = 56.dp, bottom = AboveDock), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (panel) Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, top = 56.dp).above(AboveDock), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     MotionArtworkView(
                         bitmap = state.currentArtwork, fallbackColors = state.activeGlowColors, isPlaying = state.isPlaying, enableMotion = false, cornerRadius = 12.dp,
@@ -118,12 +117,12 @@ internal fun MiniPlayer(state: AuraUiState, controller: AuraController, onImport
                     )
                     Column(Modifier.weight(1f)) {
                         Text(state.currentTrack?.title ?: "Nothing playing", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(state.currentTrack?.artist ?: "Start a song in any music app", color = Color.White.copy(alpha = 0.78f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        SongBy(state.currentTrack?.let { Triple(it.title, it.artist, it.album) }, 15, openPage)
                     }
                     if (canLike(state, controller)) HeartKey(state, controller)
                 }
                 RightContentStage(state, controller, onImportLocalAudio, Modifier.weight(1f).fillMaxWidth())
-                StageControlsBlock(state, controller, accent, showHeader = false, showVolume = false, onArtistClick = {})
+                if (!isTyping()) StageControlsBlock(state, controller, accent, showHeader = false, showVolume = false) // the keyboard needs the room
             }
             else Box(Modifier.fillMaxSize().swipeToSkip(gs.swipeArtToSkip, controller)) {
                 val spot = Modifier.artSpot(CoverDeckStyle.MINI.name)
@@ -135,7 +134,7 @@ internal fun MiniPlayer(state: AuraUiState, controller: AuraController, onImport
                     )
                 }
                 StageControlsBlock(
-                    state, controller, accent, onArtistClick = { open(StageRightPanel.ARTIST) },
+                    state, controller, accent, onOpen = openPage,
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 28.dp, end = 28.dp, bottom = AboveDock)
                 )
             }
@@ -145,9 +144,8 @@ internal fun MiniPlayer(state: AuraUiState, controller: AuraController, onImport
         Box(Modifier.fillMaxWidth().height(96.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.34f), Color.Transparent))))
         Box(Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 20.dp)) { StageClock(gs.stageClockStyle, clock) }
         Box(Modifier.align(Alignment.TopStart).padding(top = 12.dp, start = 20.dp)) { ConnectKey(state, controller) }
-        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = DockBottom), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            BottomRightPanelDock(showsPanel, state.stageRightPanel, ::open)
-            LampKey { controller.triggerControlHaptic(); looks = true }
+        StageDock(state.stageRightPanel.takeIf { showsPanel }, ::open, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = DockBottom + 4.dp)) {
+            DockKey(AuraIcons.Lamp, "Background and edge lights") { controller.triggerControlHaptic(); looks = true }
         }
 
         if (looks) {
@@ -165,13 +163,6 @@ internal fun MiniPlayer(state: AuraUiState, controller: AuraController, onImport
         if (shines) InAppEdgeLightOverlay(controller.edgeLightState, listOf(gs, state.isPlaying, state.activeGlowColors, state.nightClock), Modifier.graphicsLayer { alpha = shine })
     }
 }
-
-/** A small pill of its own beside the others: the light and the background of this player. */
-@Composable
-private fun LampKey(onClick: () -> Unit) = Box(
-    contentAlignment = Alignment.Center,
-    modifier = Modifier.size(48.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.42f)).border(0.8.dp, Color.White.copy(alpha = 0.16f), CircleShape).clickable(role = Role.Button, onClick = onClick)
-) { AuraIcon(AuraIcons.Lamp, "Background and edge lights", tint = Color.White.copy(alpha = 0.86f), size = 21.dp) }
 
 /** Its settings, low enough that the background and the lights can be seen changing above and around them. */
 @Composable

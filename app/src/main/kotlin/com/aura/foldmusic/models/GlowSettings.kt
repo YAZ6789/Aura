@@ -139,7 +139,8 @@ enum class AlwaysOn(val title: String) { OFF("Off"), INNER("Inner screen"), BOTH
 enum class StageRightPanel(val label: String) {
     LYRICS("Lyrics"),
     QUEUE("Up Next"),
-    ARTIST("Artist")
+    MUSIC("Music"),
+    SEARCH("Search")
 }
 
 @Serializable
@@ -246,9 +247,19 @@ enum class OpeningAnimation(val title: String) {
 @Serializable
 enum class ShelfTab(val title: String) { ALBUMS("Albums"), PLAYLISTS("Playlists"), TAPES("Mixtapes") }
 
-/** What the inner screen shows first. */
+/** The screens of the open phone: one that goes with each player of the outer screen, and the covers. */
 @Serializable
-enum class OpenTo(val title: String) { PLAYER("Song and lyrics"), COVERS("Covers") }
+enum class InnerScreen(val title: String, val deck: CoverDeckStyle?) {
+    RECORD("Record player", CoverDeckStyle.VINYL),
+    ITUNES("iTunes", CoverDeckStyle.IPOD),
+    TAPE("Tape machine", CoverDeckStyle.CASSETTE),
+    PLAYER("Big player", CoverDeckStyle.MINI),
+    COVERS("Covers", null);
+
+    companion object {
+        fun of(deck: CoverDeckStyle) = entries.first { it.deck == deck }
+    }
+}
 
 /** What lies on the lower half when the phone stands like a laptop. */
 @Serializable
@@ -285,8 +296,7 @@ data class GlowSettings(
     val overOtherApps: OverApps = OverApps.OFF, // So edge lights never appear over movies or other apps unless opted in!
     val shelfShowsPlaylists: Boolean = false,  // How this was saved before there were mixtapes
     val shelfTab: ShelfTab? = null,            // The covers you see on opening
-    val openTo: OpenTo = OpenTo.PLAYER,        // When the phone is opened with Aura on the outer screen
-    val startWith: OpenTo = OpenTo.PLAYER,     // When Aura is started on the inner screen
+    val innerDefault: InnerScreen? = null,     // What the open phone starts with; null goes with the player outside
 
     // Experience: Stage, Wallpapers & Lyrics
     val showLyrics: Boolean = true,
@@ -308,6 +318,7 @@ data class GlowSettings(
 
     // Outer Screen Players & Haptics (edge lighting only on the mini player, and only when chosen)
     val coverDeckStyle: CoverDeckStyle = CoverDeckStyle.VINYL,
+    val outerDefault: CoverDeckStyle? = null,  // What the closed phone starts with; null is the last one, or the one that goes with the inner screen
     val miniPanel: Boolean = false,            // The mini player shows its lyrics, queue or artist instead of the large cover
     val miniLights: Boolean = false,
     val miniBackground: StageBackgroundMode? = null, // Null follows the inner screen
@@ -316,6 +327,7 @@ data class GlowSettings(
     val miniLightStyle: GlowMotionStyle? = null, // Null is the one of the inner screen
     val miniLightStrength: Double = 0.85,
     val hintShown: Boolean = false,            // How to open Settings and change players, told once
+    val innerHintShown: Boolean = false,
     val ipodSkinId: String = "classic_silver",
     val ipodDarkScreen: Boolean = false,       // White on black
     val ipodOneColor: Boolean = false,         // The oldest iPods with the black-and-white screen they really had

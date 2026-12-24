@@ -1,17 +1,14 @@
 package com.aura.foldmusic.ui.screens.decks
 
-import com.aura.foldmusic.ui.components.LocalSeen
-import androidx.compose.runtime.DisposableEffect
-import kotlin.math.roundToInt
-import kotlinx.coroutines.flow.collectLatest
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.snapshotFlow
-import com.aura.foldmusic.ui.components.paced
-import com.aura.foldmusic.models.ShelfTab
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.unit.IntOffset
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -24,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,16 +31,23 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,18 +58,22 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -74,36 +83,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.aura.foldmusic.models.CoverDeckStyle
+import com.aura.foldmusic.models.InnerScreen
+import com.aura.foldmusic.models.SettingsCategory
+import com.aura.foldmusic.models.ShelfTab
 import com.aura.foldmusic.models.formatPlaybackTime
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
-import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.services.LibraryTrack
 import com.aura.foldmusic.ui.components.AuraImageCache
+import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.ui.components.artSpot
+import com.aura.foldmusic.ui.components.paced
+import com.aura.foldmusic.ui.screens.HeartKey
 import com.aura.foldmusic.ui.screens.ShelfMotion
 import com.aura.foldmusic.ui.screens.Sleeve
+import com.aura.foldmusic.ui.screens.SyncedLyricsView
+import com.aura.foldmusic.ui.screens.canLike
 import com.aura.foldmusic.ui.screens.sleeves
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.key
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.zIndex
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -111,8 +115,10 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.random.Random
+import kotlinx.coroutines.flow.collectLatest
 
 enum class TurntableDesign(
     val id: String,
@@ -197,10 +203,14 @@ internal object ArmGeometry {
     }
 }
 
-/** The closed Fold 8 as a turntable that fills the whole outer screen, or the lower half of a phone standing [onTable] like a laptop. */
+/** Where a player is: on the closed phone, on the lower half of one that stands like a laptop, or on the whole inner screen. */
+enum class DeckPlace { OUTER, TABLE, INNER }
+
+/** A turntable that fills the whole outer screen, the lower half of the open phone, or all of it: then with a like and all the lyrics. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: Boolean = false) {
+fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, at: DeckPlace = DeckPlace.OUTER) {
+    val inside = at == DeckPlace.INNER
     val scope = rememberCoroutineScope()
     val haptics = state.glowSettings.hapticControls
     val design = TurntableDesign.byId(state.glowSettings.turntableDesignId)
@@ -318,22 +328,25 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
                 scaleY = swap.scale
                 transformOrigin = TransformOrigin(ArmGeometry.spindle.x, ArmGeometry.spindle.y / ArmGeometry.HEIGHT)
                 alpha = if (swap.place == RecordPlace.SLEEVE) 0f else 1f
-            }) { Record(record, art, palette, w, spin::floatValue) }
+            }) { Record(record, art, palette, w, if (inside) InnerScreen.RECORD.name else CoverDeckStyle.VINYL.name, spin::floatValue) }
             Box(Modifier.fillMaxSize().drawBehind { drawArm(design, arm(), playing && onPlatter, draggedArm != null || !onPlatter) })
         }
     }
 
-    val panel: @Composable (Modifier) -> Unit = { modifier ->
+    // Beside the record there is room for all the lyrics, under it only for a line
+    val panel: @Composable (Modifier, Boolean) -> Unit = { modifier, words ->
         Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                PanelText(state.currentTrack?.title ?: "Drop the needle to start", design.ink, 21f, FontWeight.Bold)
-                PanelText(
-                    state.currentTrack?.artist ?: if (state.isNotificationAccessEnabled) "Play a song in any music app" else "Connect your music first",
-                    design.inkSoft, 15f, FontWeight.Medium
-                )
+            val heart = inside && canLike(state, controller)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (heart) Spacer(Modifier.size(52.dp))
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    PanelText(state.currentTrack?.title ?: "Drop the needle to start", design.ink, if (inside) 25f else 21f, FontWeight.Bold)
+                    PanelText(
+                        state.currentTrack?.artist ?: if (state.isNotificationAccessEnabled) "Play a song in any music app" else "Connect your music first",
+                        design.inkSoft, if (inside) 17f else 15f, FontWeight.Medium
+                    )
+                }
+                if (heart) HeartKey(state, controller, design.ink)
             }
             if (!state.hasActiveTrack) {
                 Text(
@@ -345,10 +358,11 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
                 )
             } else {
                 val line = state.activeLyricIndex?.let { state.currentLyrics.getOrNull(it)?.text }.orEmpty()
-                if (state.currentLyrics.isNotEmpty() && !onTable) Box(Modifier.height(22.dp), contentAlignment = Alignment.Center) {
+                if (words) SyncedLyricsView(state, controller, compactMode = true, Modifier.weight(1f).padding(top = 10.dp, bottom = 14.dp), design.ink)
+                else if (state.currentLyrics.isNotEmpty() && at != DeckPlace.TABLE) Box(Modifier.height(22.dp), contentAlignment = Alignment.Center) {
                     PanelText(line, design.ink, 16f, FontWeight.SemiBold)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.padding(bottom = if (words) 20.dp else 0.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PanelText(formatPlaybackTime(state.currentTime), design.inkSoft, 12f, FontWeight.Medium)
                     Box(Modifier.weight(1f).height(4.dp).drawBehind {
                         val r = CornerRadius(size.height / 2)
@@ -372,12 +386,12 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
     }
 
     // The sleeves take the place of the buttons while they are out
-    val lower: @Composable (Modifier, Dp) -> Unit = { modifier, stageW ->
+    val lower: @Composable (Modifier, Dp, Boolean) -> Unit = { modifier, stageW, words ->
         AnimatedContent(
             swap.open, modifier,
             transitionSpec = { (fadeIn(tween(240)) + slideInVertically(spring(0.86f, 320f)) { it / 4 }) togetherWith fadeOut(tween(140)) using null }, label = "lower"
         ) { open ->
-            if (!open) panel(Modifier.fillMaxSize())
+            if (!open) panel(Modifier.fillMaxSize(), words)
             else RecordCrate(
                 design, covers, library, playlists, swap, motion, stageW, Modifier.fillMaxSize(),
                 onTab = { p -> if (p != playlists) { controller.haptics.faderDetent(haptics); controller.updateGlowSettings { it.copy(shelfShowsPlaylists = p, shelfTab = if (p) ShelfTab.PLAYLISTS else ShelfTab.ALBUMS) } } },
@@ -399,19 +413,19 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
         val h = maxHeight
         val top = (cutout * 0.55f).coerceAtLeast(12.dp)
         val sideways = w > h * 1.05f
-        val stageW = if (sideways) min(w * 0.58f, (h - top) / ArmGeometry.HEIGHT) else min(w, (h - top - 244.dp) / ArmGeometry.HEIGHT)
+        val stageW = if (sideways) min(w * 0.58f, (h - top) / ArmGeometry.HEIGHT) else min(w * (if (inside) 0.90f else 1f), (h - top - (if (inside) 316.dp else 244.dp)) / ArmGeometry.HEIGHT)
         val stageH = stageW * ArmGeometry.HEIGHT
         Plinth(design, if (sideways) stageW else w, if (sideways) (h + stageH) / 2 else top + stageH, sideways, glow.takeIf { playing })
         if (sideways) {
-            val edge = if (onTable) 28.dp else 54.dp
+            val edge = when (at) { DeckPlace.TABLE -> 28.dp; DeckPlace.OUTER -> 54.dp; DeckPlace.INNER -> 60.dp }
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 stage(stageW)
-                lower(Modifier.weight(1f).padding(start = 32.dp, end = 28.dp, bottom = edge, top = edge).fillMaxSize(), stageW)
+                lower(Modifier.weight(1f).padding(start = 32.dp, end = 28.dp, bottom = edge, top = edge).fillMaxSize(), stageW, inside && state.glowSettings.showLyrics)
             }
         } else {
             Column(Modifier.fillMaxSize().padding(top = top), horizontalAlignment = Alignment.CenterHorizontally) {
                 stage(stageW)
-                lower(Modifier.weight(1f).fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = 24.dp), stageW)
+                lower(Modifier.weight(1f).fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = if (inside) 40.dp else 24.dp).widthIn(max = 520.dp), stageW, false)
             }
         }
         turned?.let { s ->
@@ -652,7 +666,7 @@ private fun Platter(design: TurntableDesign, width: Dp, spin: () -> Float) {
 }
 
 @Composable
-private fun Record(style: RecordStyle, art: ImageBitmap?, palette: List<Color>, width: Dp, spin: () -> Float) {
+private fun Record(style: RecordStyle, art: ImageBitmap?, palette: List<Color>, width: Dp, spot: String, spin: () -> Float) {
     val r = width * ArmGeometry.VINYL
     val label = width * ArmGeometry.LABEL
     val c1 = palette.getOrElse(0) { Color(0xFF38BDF8) }
@@ -727,7 +741,7 @@ private fun Record(style: RecordStyle, art: ImageBitmap?, palette: List<Color>, 
                 }
             ) { if (art != null) Image(art, "Album cover", Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         }
-        Box(Modifier.size(if (style == RecordStyle.PICTURE) r * 2 else label * 2).artSpot(CoverDeckStyle.VINYL.name, round = true))
+        Box(Modifier.size(if (style == RecordStyle.PICTURE) r * 2 else label * 2).artSpot(spot, round = true))
         // Light stays still while the record turns underneath
         Box(Modifier.fillMaxSize().drawWithCache {
             val rad = size.minDimension / 2

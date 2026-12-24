@@ -2,8 +2,10 @@ package com.aura.foldmusic.services
 
 import android.graphics.Bitmap
 import com.aura.foldmusic.models.ArtistProfile
+import com.aura.foldmusic.models.CoverDeckStyle
 import com.aura.foldmusic.models.GlowColorMode
 import com.aura.foldmusic.models.GlowSettings
+import com.aura.foldmusic.models.InnerScreen
 import com.aura.foldmusic.models.LyricLine
 import com.aura.foldmusic.models.MusicSourceKind
 import com.aura.foldmusic.models.RGBColor
@@ -14,6 +16,18 @@ import kotlin.math.max
 
 /** An album or playlist taken off the shelf, waiting for the phone to be closed or Play to be pressed. */
 data class ShelfPick(val uri: String, val title: String, val subtitle: String, val artworkUrl: String?)
+
+/** The lists the music browser of the mini and the big player starts with. */
+enum class MusicShelf(val title: String) { PLAYLISTS("Playlists"), ARTISTS("Artists"), ALBUMS("Albums") }
+
+/** What was opened in the music browser. */
+sealed interface MusicPlace {
+    /** Liked Songs, a playlist or an album. */
+    data class Songs(val of: LibraryCollection) : MusicPlace
+    /** An album known only by name, as players tell it. */
+    data class Album(val title: String, val artist: String) : MusicPlace
+    data class Artist(val name: String) : MusicPlace
+}
 
 /** All that the screens show. */
 data class AuraUiState(
@@ -42,8 +56,11 @@ data class AuraUiState(
     val isAppMinimized: Boolean = false,
     val showSettingsSheet: Boolean = false,
     val showLibrary: Boolean = false,
-    /** The covers the open phone starts with. */
-    val showShelf: Boolean = false,
+    /** What the open phone shows, and which screen that was before the covers. */
+    val inner: InnerScreen = InnerScreen.PLAYER,
+    val innerBefore: InnerScreen = InnerScreen.PLAYER,
+    /** False until it is known what the open phone starts with. */
+    val innerIsOn: Boolean = false,
     /** The month you listened to, as a record sleeve. */
     val showStats: Boolean = false,
     /** The mixtape being made or changed. */
@@ -53,6 +70,10 @@ data class AuraUiState(
     val picked: ShelfPick? = null,
     val selectedSettingsCategory: SettingsCategory? = null,
     val stageRightPanel: StageRightPanel = StageRightPanel.LYRICS,
+    val musicShelf: MusicShelf = MusicShelf.PLAYLISTS,
+    /** What was opened one after the other, for the music and for the search. */
+    val musicPages: Map<StageRightPanel, List<MusicPlace>> = emptyMap(),
+    val searchWords: String = "",
     val glowSettings: GlowSettings = GlowSettings(),
     val canDrawOverlays: Boolean = false,
     val isNotificationAccessEnabled: Boolean = false,
@@ -66,6 +87,13 @@ data class AuraUiState(
 ) {
     val currentTrack: Track?
         get() = tracks.getOrNull(currentIndex)
+
+    val showShelf: Boolean
+        get() = inner == InnerScreen.COVERS
+
+    /** The player outside. While the phone is open, that is already the one chosen to be there when it closes. */
+    val deck: CoverDeckStyle
+        get() = glowSettings.run { outerDefault?.takeIf { innerIsOn && tapeId.isEmpty() } ?: coverDeckStyle }
 
     val hasActiveTrack: Boolean
         get() = currentTrack != null

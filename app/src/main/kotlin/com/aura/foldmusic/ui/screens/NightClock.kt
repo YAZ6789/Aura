@@ -95,11 +95,11 @@ internal fun glassFor(light: Float) = (0.012f + light * light * 0.988f).coerceIn
 
 /**
  * A clock and a lamp for the nightstand. Half folded, the upper half is a dim clock with the song that's on and the lower
- * half is the lamp. On the closed phone ([onCover]) the light rises from the bottom of the whole screen. A finger sliding
+ * half is the lamp. Otherwise ([whole]) the light rises from the bottom of the whole screen. A finger sliding
  * up and down makes it brighter and dimmer; a touch brings the few buttons it has.
  */
 @Composable
-internal fun NightClock(state: AuraUiState, controller: AuraController, upper: Dp, gap: Dp, modifier: Modifier = Modifier, onCover: Boolean = false) {
+internal fun NightClock(state: AuraUiState, controller: AuraController, upper: Dp, gap: Dp, modifier: Modifier = Modifier, whole: Boolean = false) {
     val context = LocalContext.current
     val haptics = state.glowSettings.hapticControls
     val on = state.nightClock
@@ -156,11 +156,11 @@ internal fun NightClock(state: AuraUiState, controller: AuraController, upper: D
             ?.takeIf { it - now in 0..20 * 3_600_000L }?.let { DateFormat.getTimeFormat(context).format(Date(it)) }
     }
 
-    val slide = Modifier.semantics { contentDescription = "Lamp. Slide up or down" }.pointerInput(onCover) {
-        val edge = PlayerSwitcher.EDGE.toPx() // from the bottom of the outer screen, a finger swipes up to the other players
+    val slide = Modifier.semantics { contentDescription = "Lamp. Slide up or down" }.pointerInput(whole) {
+        val edge = PlayerSwitcher.EDGE.toPx() // from the bottom of the screen, a finger swipes up to the other players
         awaitEachGesture {
             val down = awaitFirstDown()
-            if (onCover && down.position.y > size.height - edge) return@awaitEachGesture
+            if (whole && down.position.y > size.height - edge) return@awaitEachGesture
             var last = down.position.y
             var slid = false
             var mark = (wanted.floatValue * 20).toInt()
@@ -170,7 +170,7 @@ internal fun NightClock(state: AuraUiState, controller: AuraController, upper: D
                 if (abs(c.position.y - down.position.y) > viewConfiguration.touchSlop) slid = true
                 if (slid) {
                     val before = wanted.floatValue
-                    val next = (before - (c.position.y - last) / size.height * if (onCover) 1.7f else 1.25f).coerceIn(0f, 1f)
+                    val next = (before - (c.position.y - last) / size.height * if (whole) 1.7f else 1.25f).coerceIn(0f, 1f)
                     wanted.floatValue = next
                     val notch = (next * 20).toInt()
                     if (next != before && (next == 0f || next == 1f)) controller.haptics.menuBoundaryBump(haptics)
@@ -198,7 +198,7 @@ internal fun NightClock(state: AuraUiState, controller: AuraController, upper: D
                         NightKey(if (state.isPlaying) AuraIcons.Pause else AuraIcons.Play, if (state.isPlaying) "Pause" else "Play", ink, 34.dp) { touched++; controller.haptics.mechanicalClick(haptics); controller.togglePlayPause() }
                         NightKey(AuraIcons.Next, "Next", ink) { touched++; controller.haptics.skip(haptics); controller.nextTrack() }
                     }
-                    NightKey(AuraIcons.Close, if (onCover) "Leave the night light" else "Leave the night clock", ink, onClick = leave)
+                    NightKey(AuraIcons.Close, if (whole) "Leave the night light" else "Leave the night clock", ink, onClick = leave)
                 }
                 Text("Slide up or down for the light", color = ink.copy(alpha = 0.80f), fontSize = 16.sp)
             }
@@ -229,7 +229,7 @@ internal fun NightClock(state: AuraUiState, controller: AuraController, upper: D
         }
     }
 
-    if (onCover) BoxWithConstraints(modifier.fillMaxSize().clipToBounds().background(Color.Black).then(slide).drawBehind { lamp(light.floatValue, 0.86f) }) {
+    if (whole) BoxWithConstraints(modifier.fillMaxSize().clipToBounds().background(Color.Black).then(slide).drawBehind { lamp(light.floatValue, 0.86f) }) {
         val big = minOf(maxWidth.value * 0.27f, maxHeight.value * 0.20f)
         Column(Modifier.align(Alignment.TopCenter).offset(driftX, driftY).padding(top = maxHeight * 0.11f), horizontalAlignment = Alignment.CenterHorizontally) {
             face(big)

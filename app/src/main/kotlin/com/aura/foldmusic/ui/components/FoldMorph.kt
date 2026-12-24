@@ -35,10 +35,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Where the album cover currently sits on each screen, so it can fly there when the phone opens or closes. */
+/** Where the album cover currently sits on each player and screen, so it can fly there when the phone opens or closes. */
 object ArtSpots {
-    const val STAGE = "stage"
-    const val SHELF = "shelf"
     internal class Spot(val at: LayoutCoordinates, val round: Boolean)
     internal val spots = HashMap<String, Spot>()
 }

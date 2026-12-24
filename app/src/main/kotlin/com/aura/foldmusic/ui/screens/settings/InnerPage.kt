@@ -6,8 +6,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.aura.foldmusic.models.InnerScreen
 import com.aura.foldmusic.models.LaptopPlayer
-import com.aura.foldmusic.models.OpenTo
 import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
@@ -22,12 +22,10 @@ internal fun InnerPage(state: AuraUiState, controller: AuraController, onOpen: (
     Line()
     PageRow(SettingsCategory.LYRICS, gs.lyricsWords(), onOpen)
 
-    Group("What you see first") {
-        Label("When I open the phone", Modifier.padding(horizontal = Edge).padding(bottom = 10.dp))
-        Box(Modifier.findable("openTo")) { Segments(OpenTo.entries.map { it to it.title }, gs.openTo) { v -> controller.updateGlowSettings { it.copy(openTo = v) } } }
-        Label("When I start Aura here", Modifier.padding(horizontal = Edge).padding(top = 18.dp, bottom = 10.dp))
-        Box(Modifier.findable("startWith")) { Segments(OpenTo.entries.map { it to it.title }, gs.startWith) { v -> controller.updateGlowSettings { it.copy(startWith = v) } } }
-        Note("Your covers are always one tap away, on the button next to the gear.", Modifier.padding(horizontal = Edge).padding(top = 12.dp))
+    Group("When I open the phone", "Every player of the outer screen has its own screen in here. Swipe up from the bottom edge and rest there to change.") {
+        Box(Modifier.findable("innerDefault")) {
+            Chips(listOf<Pair<InnerScreen?, String>>(null to "Same as outside") + InnerScreen.entries.map { it to it.title }, gs.innerDefault) { v -> controller.updateGlowSettings { it.copy(innerDefault = v) } }
+        }
     }
 
     Group("Half-folded") {
