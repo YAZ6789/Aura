@@ -1,6 +1,7 @@
 package com.aura.foldmusic.ui.screens
 
 import com.aura.foldmusic.TroubleLog
+import com.aura.foldmusic.versionOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
@@ -75,10 +76,11 @@ import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
 import com.aura.foldmusic.ui.screens.settings.ArtThumb
 import com.aura.foldmusic.ui.screens.settings.ColorsPage
-import com.aura.foldmusic.ui.screens.settings.CoverPage
+import com.aura.foldmusic.ui.screens.settings.AboutPage
+import com.aura.foldmusic.ui.screens.settings.BatteryPage
 import com.aura.foldmusic.ui.screens.settings.Edge
 import com.aura.foldmusic.ui.screens.settings.Findable
-import com.aura.foldmusic.ui.screens.settings.FoldPage
+import com.aura.foldmusic.ui.screens.settings.InnerPage
 import com.aura.foldmusic.ui.screens.settings.Kit
 import com.aura.foldmusic.ui.screens.settings.Label
 import com.aura.foldmusic.ui.screens.settings.LightsHeader
@@ -92,18 +94,20 @@ import com.aura.foldmusic.ui.screens.settings.MusicPage
 import com.aura.foldmusic.ui.screens.settings.Note
 import com.aura.foldmusic.ui.screens.settings.PageScroll
 import com.aura.foldmusic.ui.screens.settings.Paper
+import com.aura.foldmusic.ui.screens.settings.OuterPage
+import com.aura.foldmusic.ui.screens.settings.PermissionsPage
 import com.aura.foldmusic.ui.screens.settings.RoundButton
 import com.aura.foldmusic.ui.screens.settings.SettingsIndex
 import com.aura.foldmusic.ui.screens.settings.Title
-import com.aura.foldmusic.ui.screens.settings.TouchPage
+import com.aura.foldmusic.ui.screens.settings.SoundPage
 import com.aura.foldmusic.ui.screens.settings.WallpapersPage
 import com.aura.foldmusic.ui.screens.settings.glyph
 import com.aura.foldmusic.ui.screens.settings.status
 import kotlinx.coroutines.launch
 
-/** Where you are: the list, a category, or the mix editor inside Colors. */
+/** Where you are: the list, a category, a page inside one, or the mix editor inside Colors. */
 private data class Spot(val category: SettingsCategory?, val editor: Boolean = false) {
-    val depth: Int get() = if (editor) 2 else if (category != null) 1 else 0
+    val depth: Int get() = if (editor) 3 else if (category == null) 0 else if (category.within != null) 2 else 1
 }
 
 /**
@@ -134,15 +138,19 @@ fun AuraSettingsHubView(
     }
 
     val category = state.selectedSettingsCategory
+    // The category a page was opened from, which can be another than the one it lies in
+    var from by remember { mutableStateOf<SettingsCategory?>(null) }
+    val parent = category?.within?.let { from ?: it }
     val inEditor = editorOpen && category == SettingsCategory.COLORS
     fun open(c: SettingsCategory?, key: String? = null) {
         found = key?.let { SettingsIndex.landing(it, state.glowSettings) }
+        from = category?.takeIf { it.within == null }
         editorOpen = false
         controller.selectSettingsCategory(c)
     }
 
     fun back() {
-        if (inEditor) editorOpen = false else open(null)
+        if (inEditor) editorOpen = false else open(parent)
     }
 
     @Composable
@@ -150,20 +158,23 @@ fun AuraSettingsHubView(
         val c = spot.category ?: return
         PageFrame(
             title = if (spot.editor) (if (editing == null) "New mix" else "Edit mix") else c.title,
-            onBack = if (showBack || spot.editor) ::back else null,
+            onBack = if (showBack || spot.depth > 1) ::back else null,
             onClose = onClose,
             header = { if (c == SettingsCategory.EDGE_LIGHTING) LightsHeader(state) }
         ) {
             if (spot.editor) MixEditor(state, controller, editing) { editorOpen = false }
             else when (c) {
-                SettingsCategory.MUSIC -> MusicPage(state, controller, onImportLocalAudio, onRequestOverlayPermission, onRequestNotificationListenerPermission, onRequestAudioPermission)
-                SettingsCategory.COVER_DECKS -> CoverPage(state, controller)
+                SettingsCategory.MUSIC -> MusicPage(state, controller, onImportLocalAudio)
+                SettingsCategory.INNER_SCREEN -> InnerPage(state, controller) { open(it) }
+                SettingsCategory.OUTER_SCREEN -> OuterPage(state, controller) { open(it) }
                 SettingsCategory.COLORS -> ColorsPage(state, controller) { mix -> editing = mix; editorOpen = true }
                 SettingsCategory.WALLPAPERS -> WallpapersPage(state, controller, onPickCustomWallpaper)
                 SettingsCategory.EDGE_LIGHTING -> LightsPage(state, controller, { open(it) }, onRequestOverlayPermission, onRequestAudioPermission)
-                SettingsCategory.LYRICS_VAULT -> LyricsPage(state, controller, onImportLrcFile, onRequestOverlayPermission)
-                SettingsCategory.HAPTICS -> TouchPage(state, controller)
-                SettingsCategory.FOLD_POWER -> FoldPage(state, controller)
+                SettingsCategory.LYRICS -> LyricsPage(state, controller, onImportLrcFile, onRequestOverlayPermission)
+                SettingsCategory.SOUND -> SoundPage(state, controller)
+                SettingsCategory.BATTERY -> BatteryPage(state, controller)
+                SettingsCategory.PERMISSIONS -> PermissionsPage(state, controller, onRequestOverlayPermission, onRequestNotificationListenerPermission, onRequestAudioPermission)
+                SettingsCategory.ABOUT -> AboutPage(state, controller)
             }
         }
     }
@@ -174,9 +185,9 @@ fun AuraSettingsHubView(
             val listWidth = maxWidth * 0.40f
             if (wide) {
                 val shown = category ?: SettingsCategory.MUSIC
-                predictiveBack(true) { if (inEditor) editorOpen = false else onClose() }
+                predictiveBack(true) { if (inEditor || parent != null) back() else onClose() }
                 Row(Modifier.fillMaxSize()) {
-                    Box(Modifier.width(listWidth).fillMaxHeight()) { Home(state, query, { query = it }, shown, null) { c, k -> open(c, k) } }
+                    Box(Modifier.width(listWidth).fillMaxHeight()) { Home(state, query, { query = it }, parent ?: shown, null) { c, k -> open(c, k) } }
                     Box(Modifier.width(1.dp).fillMaxHeight().background(Paper.Line))
                     Box(Modifier.weight(1f).fillMaxHeight()) { Pages(Spot(shown, inEditor)) { Page(it, false) } }
                 }
@@ -271,6 +282,7 @@ private fun Home(
     val focus = LocalFocusManager.current
     val library by kit.controller.spotify.state.collectAsState()
     val context = LocalContext.current
+    val version = remember { versionOf(context) }
     // The report is only there when something did go wrong
     val results = remember(query) { SettingsIndex.search(query).filter { it.key != "report" || TroubleLog.report(context) != null } }
     Column(Modifier.fillMaxSize()) {
@@ -293,9 +305,9 @@ private fun Home(
             }
             SearchField(query, onQuery)
             Spacer(Modifier.height(12.dp))
-            if (query.isBlank()) SettingsCategory.entries.forEachIndexed { i, c ->
+            if (query.isBlank()) SettingsCategory.entries.filter { it.within == null }.forEachIndexed { i, c ->
                 if (i > 0) Line(inset = 68.dp)
-                HomeRow(c, c.title, c.status(state, library.isLoggedIn), c == current) { onOpen(c, null) }
+                HomeRow(c, c.title, c.status(state, library.isLoggedIn, version).orEmpty(), c == current) { onOpen(c, null) }
             } else {
                 results.forEachIndexed { i, r: Findable ->
                     if (i > 0) Line(inset = 68.dp)

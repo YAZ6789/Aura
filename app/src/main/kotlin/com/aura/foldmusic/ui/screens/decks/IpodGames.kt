@@ -658,6 +658,7 @@ internal fun LcdGame(theme: LcdTheme, game: IpodGame, palette: List<Color>, onFe
                 // The screen itself works too: slide on it, or tap it like the center button
                 awaitEachGesture {
                     val down = awaitFirstDown()
+                    down.consume()
                     var slid = false
                     while (true) {
                         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
@@ -726,7 +727,7 @@ private fun QuizBoard(theme: LcdTheme, look: GameLook, game: QuizGame, palette: 
                 }
                 Box(
                     Modifier.fillMaxWidth().height(33.dp).background(back ?: Brush.verticalGradient(listOf(look.faint, look.faint)))
-                        .pointerInput(game, i) { awaitEachGesture { awaitFirstDown(); do { val e = awaitPointerEvent() } while (e.changes.any { it.pressed }); game.answer(i) } }
+                        .pointerInput(game, i) { awaitEachGesture { awaitFirstDown().consume(); do { val e = awaitPointerEvent() } while (e.changes.any { it.pressed }); game.answer(i) } }
                         .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {

@@ -58,7 +58,6 @@ import com.aura.foldmusic.ui.screens.decks.IpodSkin
 import com.aura.foldmusic.ui.screens.decks.LcdTheme
 import com.aura.foldmusic.ui.screens.decks.RecordStyle
 import com.aura.foldmusic.ui.screens.decks.TurntableDesign
-import kotlin.math.max
 import kotlin.math.min
 
 @Composable
@@ -101,7 +100,7 @@ internal fun GlowPreview(state: AuraUiState, colors: List<RGBColor>, modifier: M
     box.dress(gs)
     box.isLit = gs.isEnabled || alwaysOn
     box.targetColors = Array(4) { colors.getOrElse(it) { colors.first() }.floatArray }
-    box.cornerRadiusDp = max(24f, gs.unfoldedCornerRadius.toFloat())
+    box.cornerRadiusDp = 24f
     box.isPlaying = state.isPlaying
     Box(modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xFF0B0B0C)), contentAlignment = Alignment.Center) {
         InAppEdgeLightOverlay(box, Triple(gs, state.isPlaying, colors))
@@ -109,7 +108,7 @@ internal fun GlowPreview(state: AuraUiState, colors: List<RGBColor>, modifier: M
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Small drawings of the cover screen
+// Small drawings of the outer screen
 // ---------------------------------------------------------------------------------------------------------------------
 
 private fun DrawScope.art(image: ImageBitmap?, at: Offset, size: Size, fallback: List<Color>) {
@@ -120,6 +119,35 @@ private fun DrawScope.art(image: ImageBitmap?, at: Offset, size: Size, fallback:
             IntOffset(at.x.toInt(), at.y.toInt()), IntSize(size.width.toInt(), size.height.toInt())
         )
     } else drawRect(Brush.linearGradient(fallback, at, Offset(at.x + size.width, at.y + size.height)), at, size)
+}
+
+/** The mini player: the cover on top, the song and its keys below. */
+@Composable
+internal fun MiniDrawing(art: Bitmap?, palette: List<Color>, modifier: Modifier) {
+    val image = rememberArt(art)
+    Canvas(modifier) {
+        val h = size.height
+        val w = h * 0.633f
+        val x0 = (size.width - w) / 2
+        val shape = Path().apply { addRoundRect(RoundRect(Rect(Offset(x0, 0f), Size(w, h)), CornerRadius(w * 0.09f))) }
+        clipPath(shape) {
+            drawRect(Brush.verticalGradient(listOf(lerp(palette.first(), Color.Black, 0.45f), lerp(palette.last(), Color.Black, 0.72f))), Offset(x0, 0f), Size(w, h))
+            art(image, Offset(x0, 0f), Size(w, w), palette)
+            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color(0xFF111114)), w * 0.55f, w * 1.02f), Offset(x0, w * 0.55f), Size(w, h - w * 0.55f))
+        }
+        fun bar(y: Float, from: Float, to: Float, tall: Float, alpha: Float) = drawRoundRect(Color.White.copy(alpha = alpha), Offset(x0 + w * from, h * y), Size(w * (to - from), h * tall), CornerRadius(h * tall / 2))
+        bar(0.655f, 0.09f, 0.62f, 0.026f, 0.95f)
+        bar(0.700f, 0.09f, 0.42f, 0.018f, 0.60f)
+        bar(0.750f, 0.09f, 0.91f, 0.011f, 0.24f)
+        bar(0.750f, 0.09f, 0.45f, 0.011f, 0.95f)
+        val y = h * 0.845f
+        val c = x0 + w / 2
+        val k = w * 0.062f
+        fun arrow(x: Float, way: Float, s: Float) = drawPath(Path().apply { moveTo(x - way * s * 0.8f, y - s); lineTo(x + way * s, y); lineTo(x - way * s * 0.8f, y + s); close() }, Color.White)
+        arrow(c, 1f, k * 1.25f)
+        for (way in listOf(-1f, 1f)) for (step in 0..1) arrow(c + way * (w * 0.26f + step * k * 1.1f), way, k * 0.62f)
+        drawPath(shape, Color.White.copy(alpha = 0.22f), style = Stroke(1.dp.toPx()))
+    }
 }
 
 @Composable

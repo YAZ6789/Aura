@@ -1,5 +1,6 @@
 package com.aura.foldmusic.services
 
+import com.aura.foldmusic.models.OverApps
 import com.aura.foldmusic.rendering.EdgeLightStateBox
 
 /** Why the edge lights are dark, in the words Settings shows. */
@@ -36,15 +37,15 @@ data class LightPlan(
     companion object {
         fun of(s: AuraUiState, inFront: Boolean, halfFolded: Boolean): LightPlan {
             val gs = s.glowSettings
-            val outside = gs.showAcrossAllApps && s.canDrawOverlays
+            val outside = gs.overOtherApps != OverApps.OFF && s.canDrawOverlays
             val covers = s.showShelf && !halfFolded
             val inside = inFront || !outside
             val dark = when {
                 !gs.isEnabled -> Dark.SWITCHED_OFF
                 s.isAppMinimized -> Dark.ASLEEP
                 s.lightsRestingForBattery -> Dark.LOW_BATTERY
-                !s.isCurrentlyUnfolded -> Dark.CLOSED // never on the cover screen
-                gs.pauseLightsWhenScreenOff && s.isScreenOff -> Dark.SCREEN_OFF
+                !s.isCurrentlyUnfolded -> Dark.CLOSED // never on the outer screen
+                s.isScreenOff -> Dark.SCREEN_OFF
                 gs.onlyGlowWhilePlaying && !s.isPlaying -> Dark.PAUSED
                 inside && s.nightClock -> Dark.NIGHT_CLOCK
                 inside && covers -> Dark.COVERS
@@ -53,7 +54,7 @@ data class LightPlan(
             return LightPlan(
                 place = when {
                     inside -> if (covers || s.nightClock) EdgeLightStateBox.HIDDEN else EdgeLightStateBox.FULL
-                    gs.outsideBottomOnly -> EdgeLightStateBox.BOTTOM
+                    gs.overOtherApps == OverApps.BOTTOM -> EdgeLightStateBox.BOTTOM
                     else -> EdgeLightStateBox.FULL
                 },
                 dark = dark,

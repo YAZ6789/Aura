@@ -65,14 +65,7 @@ private val musicApps = listOf(
 )
 
 @Composable
-internal fun MusicPage(
-    state: AuraUiState,
-    controller: AuraController,
-    onImportLocalAudio: () -> Unit,
-    onRequestOverlayPermission: () -> Unit,
-    onRequestNotificationListenerPermission: () -> Unit,
-    onRequestAudioPermission: () -> Unit
-) {
+internal fun MusicPage(state: AuraUiState, controller: AuraController, onImportLocalAudio: () -> Unit) {
     Box(Modifier.findable("spotify")) { ConnectCard(state, controller) }
 
     Group("Your playlists", "See and play your Spotify playlists, albums and Liked Songs inside Aura. Playing music works without this.") {
@@ -102,16 +95,6 @@ internal fun MusicPage(
                 if (i > 0) Line()
                 ActionRow(name, ending = AuraIcons.OpenOutside) { controller.launchMusicApp(pkg) }
             }
-        }
-    }
-
-    More(setOf("permissions"), "What Aura can use") {
-        Column(Modifier.findable("permissions")) {
-            AccessRow("See what's playing", "Shows the song from Spotify and other apps", state.isNotificationAccessEnabled, onRequestNotificationListenerPermission)
-            Line()
-            AccessRow("Hear the beat", "Lets the edge lights move with the music", state.hasAudioPermission, onRequestAudioPermission)
-            Line()
-            AccessRow("Show over other apps", "For edge lights and lyrics outside Aura", state.canDrawOverlays, onRequestOverlayPermission)
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import com.aura.foldmusic.versionOf
 import com.aura.foldmusic.models.Track
 import com.aura.foldmusic.ui.components.LocalSeen
 import android.os.SystemClock
@@ -325,7 +326,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
                 MenuItem(LcdRow(finish.title, null, listOf(finish.body, finish.wheel), checked = finish == savedSkin, arrow = false)) { save(finish); nowPlaying() }
             }
             IpodScreen.ABOUT -> listOf(
-                LcdRow("Aura", runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull(), arrow = false),
+                LcdRow("Aura", versionOf(context), arrow = false),
                 LcdRow("Playlists", "${library.playlists.size}", arrow = false),
                 LcdRow("Albums", "${library.albums.size}", arrow = false),
                 LcdRow("Saved Lyrics", "${state.vaultStats.cachedLyricsCount}", arrow = false),
@@ -425,7 +426,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
     /** Holding a button; true when that does something of its own. */
     fun hold(key: Key): Boolean {
         when (key) {
-            Key.CENTER -> { controller.haptics.settingsLongPress(haptics); controller.openSettings() }
+            Key.CENTER -> controller.holdForSettings()
             Key.MENU -> { controller.haptics.settingsLongPress(haptics); scrubbing = false; while (stack.size > 1) stack.removeAt(stack.lastIndex) }
             Key.PLAY -> { controller.haptics.settingsLongPress(haptics); if (state.isPlaying) controller.togglePlayPause(); asleep = true }
             Key.NEXT, Key.PREVIOUS -> {

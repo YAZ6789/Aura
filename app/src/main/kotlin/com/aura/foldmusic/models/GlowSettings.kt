@@ -119,14 +119,22 @@ enum class StageClockStyle(val title: String) {
     HIDDEN("Hidden")
 }
 
-/** The part of the music the edge lights move with. */
 /** What the lights listen to. Each choice moves in its own way. Those there were before 4.0 are now part of Beat. */
 @Serializable
 enum class BeatReactivityMode(val title: String, val note: String) {
     @SerialName("DRUM_KICKS") BEAT("Beat", "Listens to the drums. The whole edge flashes on every beat."),
     @SerialName("SMOOTH_BASS") BASS("Bass", "Listens to the deep notes. The light swells slowly up from the bottom."),
-    @SerialName("VOICE") VOICE("Voice and melody", "Listens to the singing and the tune. The light climbs with high notes and sinks with low ones.")
+    @SerialName("VOICE") VOICE("Voice", "Listens to the singing and the tune. The light climbs with high notes and sinks with low ones."),
+    @SerialName("NOTHING") NOTHING("Nothing", "Keeps its own calm pace, whatever is playing.")
 }
+
+/** Where the edge lights go while another app is in front. */
+@Serializable
+enum class OverApps(val title: String) { OFF("Off"), BOTTOM("Bottom edge"), ALL("All around") }
+
+/** On which screens Aura keeps the phone from going dark while music plays. */
+@Serializable
+enum class AlwaysOn(val title: String) { OFF("Off"), INNER("Inner screen"), BOTH("Both screens") }
 
 enum class StageRightPanel(val label: String) {
     LYRICS("Lyrics"),
@@ -135,21 +143,34 @@ enum class StageRightPanel(val label: String) {
 }
 
 @Serializable
-enum class CoverDeckStyle(val title: String) {
-    VINYL("Record Player"),
-    IPOD("Classic iPod"),
-    CASSETTE("Cassette Tape")
+enum class CoverDeckStyle(val title: String, val short: String) {
+    VINYL("Record player", "Record"),
+    IPOD("iPod", "iPod"),
+    CASSETTE("Tape player", "Tape"),
+    /** The player of the inner screen, made small. */
+    MINI("Mini player", "Mini")
 }
 
-enum class SettingsCategory(val title: String, val subtitle: String) {
-    MUSIC("Music & Spotify", "Connect, playlists, local files"),
-    COVER_DECKS("Cover screen", "iPod, record player, tape"),
-    COLORS("Colors", "Album colors and your own mixes"),
-    WALLPAPERS("Wallpapers", "Motion, photos and your own"),
-    EDGE_LIGHTING("Edge lights", "Glow around the open screen"),
-    LYRICS_VAULT("Lyrics", "Timing, saved lyrics, .lrc files"),
-    HAPTICS("Touch & sound", "Vibration strength, wheel click"),
-    FOLD_POWER("Fold & battery", "Flex mode, opening, power")
+/** The pages of Settings. Those [within] another one are opened from there and don't stand on the first page. */
+enum class SettingsCategory(val title: String) {
+    MUSIC("Spotify and music"),
+    INNER_SCREEN("Inner screen"),
+    OUTER_SCREEN("Outer screen"),
+    EDGE_LIGHTING("Edge lighting"),
+    SOUND("Sounds and vibration"),
+    BATTERY("Battery"),
+    PERMISSIONS("Permissions"),
+    ABOUT("About Aura"),
+    WALLPAPERS("Wallpaper"),
+    LYRICS("Lyrics"),
+    COLORS("Colors");
+
+    val within: SettingsCategory?
+        get() = when (this) {
+            WALLPAPERS, LYRICS -> INNER_SCREEN
+            COLORS -> EDGE_LIGHTING
+            else -> null
+        }
 }
 
 data class GlowColorPreset(
@@ -225,7 +246,7 @@ enum class OpeningAnimation(val title: String) {
 @Serializable
 enum class ShelfTab(val title: String) { ALBUMS("Albums"), PLAYLISTS("Playlists"), TAPES("Mixtapes") }
 
-/** What the big screen shows first. */
+/** What the inner screen shows first. */
 @Serializable
 enum class OpenTo(val title: String) { PLAYER("Song and lyrics"), COVERS("Covers") }
 
@@ -259,16 +280,13 @@ data class GlowSettings(
     val feel: Double = 0.0, // 0 is Snappy, 1 is Smooth: how fast the lights rise and fade, and how soft they are
     val speed: Double = 0.65,
     val reverseDirection: Boolean = false,
-    val audioReactive: Boolean = true,
     val beatReactivityMode: BeatReactivityMode = BeatReactivityMode.BEAT,
-    val kickSensitivity: Double = 0.68,
     val onlyGlowWhilePlaying: Boolean = false, // Defaults to visible so user sees edge glow immediately on Z Fold 8
-    val outsideBottomOnly: Boolean = true,     // Over other apps only the bottom edge glows
+    val overOtherApps: OverApps = OverApps.OFF, // So edge lights never appear over movies or other apps unless opted in!
     val shelfShowsPlaylists: Boolean = false,  // How this was saved before there were mixtapes
     val shelfTab: ShelfTab? = null,            // The covers you see on opening
-    val openTo: OpenTo = OpenTo.PLAYER,        // When the phone is opened with Aura on the cover screen
-    val startWith: OpenTo = OpenTo.PLAYER,     // When Aura is started on the open phone
-    val showAcrossAllApps: Boolean = false,    // Off by default so edge lights never appear over movies or other apps unless opted in!
+    val openTo: OpenTo = OpenTo.PLAYER,        // When the phone is opened with Aura on the outer screen
+    val startWith: OpenTo = OpenTo.PLAYER,     // When Aura is started on the inner screen
 
     // Experience: Stage, Wallpapers & Lyrics
     val showLyrics: Boolean = true,
@@ -288,15 +306,17 @@ data class GlowSettings(
     val lowBatteryThreshold: Int = 20,
     val autoSleepOnLowBattery: Boolean = false,
 
-    // Cover Screen Hardware Deck & Haptics (Zero edge lighting on cover screen!)
+    // Outer Screen Players & Haptics (Zero edge lighting on the outer screen!)
     val coverDeckStyle: CoverDeckStyle = CoverDeckStyle.VINYL,
+    val miniPanel: Boolean = false,            // The mini player shows its lyrics, queue or artist instead of the large cover
+    val hintShown: Boolean = false,            // How to open Settings and change players, told once
     val ipodSkinId: String = "classic_silver",
     val ipodDarkScreen: Boolean = false,       // White on black
     val ipodOneColor: Boolean = false,         // The oldest iPods with the black-and-white screen they really had
     val turntableDesignId: String = "midnight",
     val recordStyleId: String = "black",
     val recordControlsId: String = "keys",
-    // The widgets keep their own look; empty follows the cover screen
+    // The widgets keep their own look; empty follows the outer screen
     val widgetNanoId: String = "",
     val widgetTapeId: String = "",
     val widgetTurntableId: String = "",
@@ -328,12 +348,10 @@ data class GlowSettings(
     val laptopPlayer: LaptopPlayer = LaptopPlayer.RECORD,
     val flexFlipped: Boolean = false,
     val stayOpenWhenClosed: Boolean = true,
-    val unfoldedCornerRadius: Double = 0.0, // 0dp = 100% flush all the way into all 4 physical Z Fold 8 inner corners!
-    val keepScreenOnInStage: Boolean = true,
+    val alwaysOn: AlwaysOn = AlwaysOn.INNER,
     val oledBurnInShift: Boolean = true,
     val swipeArtToSkip: Boolean = true,
-    val shakeToShuffleColors: Boolean = false,
-    val pauseLightsWhenScreenOff: Boolean = true
+    val shakeToShuffleColors: Boolean = false
 ) {
     val shelf: ShelfTab get() = shelfTab ?: if (shelfShowsPlaylists) ShelfTab.PLAYLISTS else ShelfTab.ALBUMS
 

@@ -28,7 +28,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-/** The longest side a picture is read at: enough for the open screen, whichever way it is cropped. */
+/** The longest side a picture is read at: enough for the inner screen, whichever way it is cropped. */
 internal const val PICTURE_SIDE = 3200
 
 /**

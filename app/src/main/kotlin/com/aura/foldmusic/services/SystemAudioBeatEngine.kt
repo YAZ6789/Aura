@@ -36,8 +36,6 @@ class SystemAudioBeatEngine(
     /** Aura hears the music. A quiet moment in a song doesn't change that. */
     fun hearsNow() = SystemClock.elapsedRealtime() - heardAt < SILENCE
 
-    fun setSensitivity(value: Float) { ear.clock.sensitivity = value.coerceIn(0f, 1f) }
-
     fun hasPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 

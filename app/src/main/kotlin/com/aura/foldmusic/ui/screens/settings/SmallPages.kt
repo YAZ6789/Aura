@@ -1,11 +1,10 @@
 package com.aura.foldmusic.ui.screens.settings
 
-import androidx.core.content.ContextCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
-import android.content.pm.PackageManager
 import android.Manifest
 import com.aura.foldmusic.TroubleLog
+import com.aura.foldmusic.versionOf
 import androidx.compose.ui.platform.LocalContext
 import android.content.ClipboardManager
 import android.content.ClipData
@@ -34,16 +33,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import com.aura.foldmusic.models.AlwaysOn
 import com.aura.foldmusic.models.HapticStrength
-import com.aura.foldmusic.models.OpenTo
 import com.aura.foldmusic.models.OpeningAnimation
-import com.aura.foldmusic.models.LaptopPlayer
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.AuraGlyph
 import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
-import com.aura.foldmusic.ui.screens.HingeReadout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -69,7 +66,7 @@ internal fun LyricsPage(state: AuraUiState, controller: AuraController, onImport
     val gs = state.glowSettings
     var confirming by remember { mutableStateOf(false) }
 
-    SwitchRow("showLyrics", "Lyrics on the big screen", "When off, the album cover sits in the middle", gs.showLyrics) { v -> controller.updateGlowSettings { it.copy(showLyrics = v) } }
+    SwitchRow("showLyrics", "Lyrics on the inner screen", "When off, the album cover sits in the middle", gs.showLyrics) { v -> controller.updateGlowSettings { it.copy(showLyrics = v) } }
     Line()
     SwitchRow("floating", "Lyrics over other apps", "A small bar with the current line. Drag it where you like.", gs.showFloatingLyricsBar) { v ->
         controller.updateGlowSettings { it.copy(showFloatingLyricsBar = v) }
@@ -107,11 +104,11 @@ internal fun LyricsPage(state: AuraUiState, controller: AuraController, onImport
 private fun count(n: Int, one: String) = if (n == 1) "1 $one" else "$n ${one}s"
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Touch & sound
+// Sounds and vibration
 // ---------------------------------------------------------------------------------------------------------------------
 
 @Composable
-internal fun TouchPage(state: AuraUiState, controller: AuraController) {
+internal fun SoundPage(state: AuraUiState, controller: AuraController) {
     val gs = state.glowSettings
     val haptics = controller.haptics
     val on = gs.hapticControls
@@ -142,11 +139,6 @@ internal fun TouchPage(state: AuraUiState, controller: AuraController) {
         Line()
         SwitchRow("pulse", "Feel the beat", "A soft tap on strong drum hits while music plays", gs.hapticBeatFeedback) { v -> controller.updateGlowSettings { it.copy(hapticBeatFeedback = v) } }
     }
-    Group("Gestures") {
-        SwitchRow("swipe", "Swipe the cover to change songs", "On the big screen, left or right", gs.swipeArtToSkip) { v -> controller.updateGlowSettings { it.copy(swipeArtToSkip = v) } }
-        Line()
-        SwitchRow("shake", "Shake for new colors", "A quick shake gives the edge lights surprise colors", gs.shakeToShuffleColors) { v -> controller.updateGlowSettings { it.copy(shakeToShuffleColors = v) } }
-    }
 }
 
 @Composable
@@ -170,63 +162,30 @@ private fun FeelTile(name: String, glyph: AuraGlyph, modifier: Modifier, play: s
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Fold & battery
+// Battery
 // ---------------------------------------------------------------------------------------------------------------------
 
 @Composable
-internal fun FoldPage(state: AuraUiState, controller: AuraController) {
+internal fun BatteryPage(state: AuraUiState, controller: AuraController) {
     val gs = state.glowSettings
     val battery = state.batteryStatus
-    val context = LocalContext.current
     // Without this the alert has no way to show
     var testNext by remember { mutableStateOf(false) }
-    val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed -> if (allowed && testNext) controller.testBatteryNotification() }
+    val askToNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        controller.refreshPermissions()
+        if (allowed && testNext) controller.testBatteryNotification()
+    }
     fun notifying(test: Boolean): Boolean {
-        val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (!allowed) { testNext = test; askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS) }
-        return allowed
+        if (!state.canNotify) { testNext = test; askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS) }
+        return state.canNotify
     }
 
-    Group("What you see first") {
-        Label("When I open the phone", Modifier.padding(horizontal = Edge).padding(bottom = 10.dp))
-        Box(Modifier.findable("openTo")) { Segments(OpenTo.entries.map { it to it.title }, gs.openTo) { v -> controller.updateGlowSettings { it.copy(openTo = v) } } }
-        Label("When I start Aura on the big screen", Modifier.padding(horizontal = Edge).padding(top = 18.dp, bottom = 10.dp))
-        Box(Modifier.findable("startWith")) { Segments(OpenTo.entries.map { it to it.title }, gs.startWith) { v -> controller.updateGlowSettings { it.copy(startWith = v) } } }
-        Note("Your covers are always one tap away, on the button next to the gear.", Modifier.padding(horizontal = Edge).padding(top = 12.dp, bottom = 14.dp))
-    }
-    Line()
-    SwitchRow("flex", "Half-folded mode", "Stand the phone like a laptop, or hold it like a book", gs.flexModeEnabled) { v -> controller.updateGlowSettings { it.copy(flexModeEnabled = v) } }
-    if (gs.flexModeEnabled) {
-        Note(
-            when {
-                !HingeReadout.hasSensor -> "This phone doesn't tell apps its hinge angle, so this only works if the system reports it."
-                else -> HingeReadout.angle?.let { "Hinge now: ${it.roundToInt()}°. It starts below 158°." } ?: "Fold the phone a little to see its angle here."
-            }, Modifier.padding(horizontal = Edge).padding(bottom = 12.dp)
-        )
-        Line()
-        Label("On the lower half", Modifier.padding(horizontal = Edge, vertical = 12.dp))
-        Box(Modifier.findable("flexPlayer")) {
-            Segments(LaptopPlayer.entries.map { it to if (it == LaptopPlayer.PLAIN) "Plain" else it.title }, gs.laptopPlayer) { v -> controller.updateGlowSettings { it.copy(laptopPlayer = v) } }
-        }
-        Box(Modifier.height(14.dp))
-        Line()
-        SwitchRow("nightClock", "Night clock by itself", "From 10 at night to 7, when the half-folded phone is left alone for three minutes. The moon button starts it any time.", gs.nightClockAlone) { v -> controller.updateGlowSettings { it.copy(nightClockAlone = v) } }
-    }
-    Line()
-    Column(Modifier.findable("nightLight").fillMaxWidth().padding(horizontal = Edge, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Label("Night light on the closed phone")
-        Note("Swipe along the bottom edge, past the tape player. Slide up or down for the light. On the iPod it is also under Extras.")
-    }
-    Line()
-    SwitchRow("stayOpen", "Stay open when I close the phone", "Aura goes straight to the cover screen, no swipe needed", gs.stayOpenWhenClosed) { v -> controller.updateGlowSettings { it.copy(stayOpenWhenClosed = v) } }
-    Line()
-    SwitchRow("awake", "Keep the screen on", "While Aura is open on the big screen", gs.keepScreenOnInStage) { v -> controller.updateGlowSettings { it.copy(keepScreenOnInStage = v) } }
-
-    Group("Opening animation", "The Aura logo when the app starts.") {
-        Box(Modifier.findable("opening")) {
-            Segments(listOf(OpeningAnimation.EVERY_TIME to "Every time", OpeningAnimation.FRESH_START to "Fresh start", OpeningAnimation.OFF to "Off"), gs.openingAnimation) { o -> controller.updateGlowSettings { it.copy(openingAnimation = o) } }
-        }
-        if (gs.openingAnimation == OpeningAnimation.FRESH_START) Note("Only after Aura was fully closed.", Modifier.padding(horizontal = Edge).padding(top = 10.dp))
+    Group(
+        "Always on",
+        if (gs.alwaysOn == AlwaysOn.OFF) "The screen goes dark when your phone's own screen timeout says so."
+        else "The screen stays on while music plays, charging or not, until you lock the phone. About a minute after you pause, it goes dark."
+    ) {
+        Box(Modifier.findable("awake")) { Segments(AlwaysOn.entries.map { it to it.title }, gs.alwaysOn) { v -> controller.updateGlowSettings { it.copy(alwaysOn = v) } } }
     }
 
     Group("Battery", "${battery.percentage}%, ${if (battery.isOnBattery) "not charging" else "plugged in"}") {
@@ -242,9 +201,64 @@ internal fun FoldPage(state: AuraUiState, controller: AuraController) {
             SwitchRow("sleepLights", "Turn lights off below ${gs.lowBatteryThreshold}%", "They come back when you charge", gs.autoSleepOnLowBattery) { v -> controller.updateGlowSettings { it.copy(autoSleepOnLowBattery = v) } }
         }
     }
+}
 
-    More(setOf("shift")) {
-        SwitchRow("shift", "Protect the screen", "Moves the clock a tiny bit now and then so it never leaves a mark", gs.oledBurnInShift) { v -> controller.updateGlowSettings { it.copy(oledBurnInShift = v) } }
+// ---------------------------------------------------------------------------------------------------------------------
+// Permissions
+// ---------------------------------------------------------------------------------------------------------------------
+
+@Composable
+internal fun PermissionsPage(
+    state: AuraUiState,
+    controller: AuraController,
+    onRequestOverlayPermission: () -> Unit,
+    onRequestNotificationListenerPermission: () -> Unit,
+    onRequestAudioPermission: () -> Unit
+) {
+    // Once refused for good, Android doesn't ask again; then its own page for Aura is the only way
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed -> controller.refreshPermissions(); if (!allowed) controller.openAppInfo() }
+    Column(Modifier.findable("permissions")) {
+        AccessRow("Notification access", "Shows the song that Spotify or another app is playing", state.isNotificationAccessEnabled, onRequestNotificationListenerPermission)
+        Line()
+        AccessRow("Microphone", "Lets the edge lights hear the music your phone plays. Nothing is recorded.", state.hasAudioPermission, onRequestAudioPermission)
+        Line()
+        AccessRow("Display over other apps", "For edge lights and lyrics outside Aura", state.canDrawOverlays, onRequestOverlayPermission)
+        Line()
+        AccessRow("Notifications", "For the low battery alert", state.canNotify) { ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
+    }
+    Group {
+        Line()
+        ActionRow("Open app info", "Android's own page for Aura", ending = AuraIcons.OpenOutside) { controller.openAppInfo() }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// About Aura
+// ---------------------------------------------------------------------------------------------------------------------
+
+@Composable
+internal fun AboutPage(state: AuraUiState, controller: AuraController) {
+    val gs = state.glowSettings
+    val context = LocalContext.current
+
+    Column(Modifier.findable("version").fillMaxWidth().padding(horizontal = Edge, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Label("Version")
+        Note(remember { versionOf(context) })
+    }
+    Line()
+    Group("Getting around") {
+        Column(Modifier.findable("gestures").padding(horizontal = Edge), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Tip("Settings", "On the outer screen, hold any quiet part of a player. On the iPod, hold the center button.")
+            Tip("Change players", "On the outer screen, slide along the bottom edge. Or swipe up from it and hold to see them all.")
+            Tip("Pick for later", "On the inner screen, leave a cover in front and close the phone. It starts to play.")
+        }
+    }
+
+    Group("Opening animation", "The Aura logo when the app starts.") {
+        Box(Modifier.findable("opening")) {
+            Segments(listOf(OpeningAnimation.EVERY_TIME to "Every time", OpeningAnimation.FRESH_START to "Fresh start", OpeningAnimation.OFF to "Off"), gs.openingAnimation) { o -> controller.updateGlowSettings { it.copy(openingAnimation = o) } }
+        }
+        if (gs.openingAnimation == OpeningAnimation.FRESH_START) Note("Only after Aura was fully closed.", Modifier.padding(horizontal = Edge).padding(top = 10.dp))
     }
 
     // Only there when something did go wrong
@@ -254,4 +268,10 @@ internal fun FoldPage(state: AuraUiState, controller: AuraController) {
             context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Aura report", trouble))
         }
     }
+}
+
+@Composable
+private fun Tip(title: String, words: String) = Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Label(title)
+    Note(words)
 }

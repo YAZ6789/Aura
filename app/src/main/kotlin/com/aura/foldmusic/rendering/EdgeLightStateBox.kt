@@ -25,10 +25,10 @@ class EdgeLightStateBox(val sound: Sound = Sound()) {
     @Volatile var direction: Float = 1.0f
     @Volatile var style: Int = 0
     @Volatile var edgeMask: Int = 0
-    @Volatile var audioReactive: Boolean = true
     /** The part of the music they follow: one of the numbers below. */
     @Volatile var follows: Int = BEAT
-    @Volatile var cornerRadiusDp: Float = 0.0f
+    /** Null follows the corners of the screen itself. */
+    @Volatile var cornerRadiusDp: Float? = null
     @Volatile var isPlaying: Boolean = false
         set(value) { if (field != value) { field = value; wake() } }
     @Volatile var ecoModeActive: Boolean = false
@@ -59,8 +59,6 @@ class EdgeLightStateBox(val sound: Sound = Sound()) {
         direction = if (gs.reverseDirection) -1f else 1f
         style = gs.motionStyle.shaderIndex
         edgeMask = gs.edgeMask.maskIndex
-        cornerRadiusDp = gs.unfoldedCornerRadius.toFloat()
-        audioReactive = gs.audioReactive
         follows = gs.beatReactivityMode.ordinal
     }
 
@@ -73,5 +71,6 @@ class EdgeLightStateBox(val sound: Sound = Sound()) {
         const val BEAT = 0
         const val BASS = 1
         const val VOICE = 2
+        const val NOTHING = 3
     }
 }

@@ -61,7 +61,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 
 /**
- * Lyrics on the open screen. The line being sung stays a third of the way down and its words light up in
+ * Lyrics on the inner screen. The line being sung stays a third of the way down and its words light up in
  * time; scroll away to read ahead and it comes back by itself. Songs without timing read as plain text.
  */
 @Composable

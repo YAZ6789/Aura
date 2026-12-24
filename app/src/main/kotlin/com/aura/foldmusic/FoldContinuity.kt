@@ -13,10 +13,10 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 
 /**
- * Keeps Aura open when the phone is closed, instead of asking for a swipe on the cover screen.
+ * Keeps Aura open when the phone is closed, instead of asking for a swipe on the outer screen.
  *
  * Android's "swipe up to continue" is skipped for an app that is keeping the screen on, so Aura does that for the
- * few seconds the phone takes to close. If the phone goes to sleep anyway, Aura wakes the cover screen once and may
+ * few seconds the phone takes to close. If the phone goes to sleep anyway, Aura wakes the outer screen once and may
  * show over the lock screen. Pressing the power button always locks the phone the normal way.
  */
 class FoldContinuity(private val activity: Activity, private val onShut: () -> Unit = {}) {
@@ -94,7 +94,7 @@ class FoldContinuity(private val activity: Activity, private val onShut: () -> U
             if (closing && angle > 25f) stand(false)
             return
         }
-        if (!enabled || !open || angle > 150f) return // only starting from the open screen is it really closing
+        if (!enabled || !open || angle > 150f) return // only starting from the inner screen is it really closing
         val now = SystemClock.elapsedRealtime()
         stand(true)
         closingAt = now

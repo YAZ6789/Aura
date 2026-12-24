@@ -193,7 +193,9 @@ object EdgeLightShaders {
             float offSide = (uMask > 0.5 && uMask < 1.5 || uMask > 2.5) ? far : 0.0;
             float offTop = uMask > 1.5 ? far : 0.0;
             float offBottom = (uMask > 1.5 && uMask < 2.5) ? (uFill > 0.999 ? far : smoothstep(0.0, 0.35, uFill) * r * 9.0) : 0.0;
-            float sink = smoothstep(0.30, 0.0, uFill) * r * uCut;
+            // Once the light has run down to the corners, what is left of the sides slides out and the bottom runs straight on
+            float late = max(1.0 - sqrt(uFill / 0.12), 0.0);
+            float sink = late * late * late * r * uCut;
             float2 e = float2(h.x - q.x + offSide + sink, p.y > 0.0 ? h.y - q.y + offBottom : h.y - q.y + offTop + sink);
             float near = min(e.x, e.y);
             if (near > r * uCut) return half4(0.0);
@@ -223,7 +225,7 @@ object EdgeLightShaders {
             float lit = 1.0;
             if (uFill < 0.999) {
                 float down = (1.0 - v) * 2.0 * quarter;
-                float w = quarter * 0.20;
+                float w = quarter * mix(0.02, 0.20, smoothstep(0.0, 0.40, uFill)); // a long soft end, shorter as it arrives
                 float front = mix(quarter * 2.0 - inner.x - arc - w, -w * 1.5, uFill);
                 float run = (down - front - w * 0.6) / w;
                 lit = smoothstep(front - w, front + w, down) * (1.0 + 2.4 * uFill * (1.0 - uFill) * exp(-run * run));

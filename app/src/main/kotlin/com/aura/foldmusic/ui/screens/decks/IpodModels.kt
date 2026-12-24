@@ -31,7 +31,7 @@ class IpodSkin(
 }
 
 /**
- * iPod generations. Widths are fractions of the body width. The Fold 8 cover screen (10:16) is almost
+ * iPod generations. Widths are fractions of the body width. The Fold 8 outer screen (10:16) is almost
  * exactly the shape of a full-size iPod (61.8 x 103.5 mm), so the whole screen is the front of the iPod.
  */
 enum class IpodEra(

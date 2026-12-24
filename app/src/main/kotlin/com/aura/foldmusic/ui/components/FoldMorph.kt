@@ -50,8 +50,8 @@ private const val LIT = 0.42f
 fun Modifier.artSpot(key: String, round: Boolean = false) = onGloballyPositioned { ArtSpots.spots[key] = ArtSpots.Spot(it, round) }
 
 /**
- * Opening or closing the phone carries the album cover across: closing, it fills the cover screen and shrinks onto
- * the record, iPod or tape; opening, it grows out from the crease into its place on the big screen.
+ * Opening or closing the phone carries the album cover across: closing, it fills the outer screen and shrinks onto
+ * the record, iPod or tape; opening, it grows out from the crease into its place on the inner screen.
  */
 @Composable
 fun FoldMorph(open: Boolean, target: String, art: ImageBitmap?, enabled: Boolean, onLand: () -> Unit) {

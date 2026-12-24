@@ -372,7 +372,7 @@ internal fun LibraryContent(
     val feel = remember(haptics, hapticsOn) { Feel(haptics, hapticsOn) }
     val focus = LocalFocusManager.current
 
-    /** Where we are: a source, and after it the album or artist opened from there. Empty means the source list (cover screen). */
+    /** Where we are: a source, and after it the album or artist opened from there. Empty means the source list (outer screen). */
     var savedPath by rememberSaveable { mutableStateOf(startPath.joinToString("\n")) }
     var layoutName by rememberSaveable { mutableStateOf(startLayout.name) }
     var browse by rememberSaveable { mutableStateOf(startBrowse) }
@@ -763,7 +763,7 @@ private fun LcdScrubber(now: LibraryNow, time: () -> Double, actions: LibraryAct
     }
 }
 
-/** Now playing along the bottom of the cover screen. */
+/** Now playing along the bottom of the outer screen. */
 @Composable
 private fun CompactPlayer(now: LibraryNow, time: () -> Double, actions: LibraryActions, feel: Feel) {
     Row(Modifier.fillMaxWidth().height(80.dp).padding(start = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -930,7 +930,7 @@ private fun LibraryPane(
 
     Column(modifier.background(Color.White)) {
         if (library.isLoggedIn || searching || queue.isNotEmpty()) PaneHeader(
-            // The cover screen already has the page's name in its metal bar
+            // The outer screen already has the page's name in its metal bar
             title = when { searching -> "Results for “${query.trim()}”"; opened -> album.orEmpty().ifBlank { "Unknown album" }; unfolded -> page.title; else -> totals.substringBefore(',') },
             subtitle = when { searching -> ""; opened -> filtered.firstOrNull()?.track?.mainArtist.orEmpty(); else -> page.subtitle },
             unfolded = unfolded,
@@ -978,7 +978,7 @@ private fun PaneHeader(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (back != null) MetalButton("Back", Glyph.BACK, onClick = back)
-            // The cover screen already has the title in its metal bar, except inside an album opened from the grid
+            // The outer screen already has the title in its metal bar, except inside an album opened from the grid
             if (unfolded || back != null || onPlay == null) Column(Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(title, color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Left)
                 if (subtitle.isNotBlank()) Text(subtitle, color = InkSoft, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Left)

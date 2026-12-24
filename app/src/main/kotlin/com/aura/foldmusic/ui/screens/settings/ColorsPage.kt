@@ -58,7 +58,7 @@ internal fun ColorsPage(state: AuraUiState, controller: AuraController, onEditMi
     remember(kit.found) {
         when (kit.found) {
             "mood" -> tab = GlowColorMode.ALBUM_ART
-            "everySong", "drift" -> tab = GlowColorMode.RANDOM
+            "everySong", "drift", "shake" -> tab = GlowColorMode.RANDOM
             "mixes", "presets" -> tab = GlowColorMode.CUSTOM
         }
     }
@@ -109,6 +109,8 @@ internal fun ColorsPage(state: AuraUiState, controller: AuraController, onEditMi
                 SwitchRow("everySong", "New colors with every song", on = gs.autoShuffleRandomOnTrackChange) { v -> controller.updateGlowSettings { it.copy(autoShuffleRandomOnTrackChange = v) } }
                 Line()
                 SwitchRow("drift", "Slowly drift between colors", on = gs.autoCycleRandomColors) { v -> controller.updateGlowSettings { it.copy(autoCycleRandomColors = v) } }
+                Line()
+                SwitchRow("shake", "Shake for new colors", "Whichever colors you use, a quick shake gives you surprise ones", gs.shakeToShuffleColors) { v -> controller.updateGlowSettings { it.copy(shakeToShuffleColors = v) } }
             }
         }
         GlowColorMode.CUSTOM -> {

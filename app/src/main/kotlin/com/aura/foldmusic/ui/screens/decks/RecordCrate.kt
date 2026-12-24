@@ -260,6 +260,7 @@ private fun Sleeves(
             val step = side.toPx() * 0.60f
             awaitEachGesture {
                 val first = awaitFirstDown(requireUnconsumed = false)
+                first.consume()
                 motion.stop()
                 val velocity = VelocityTracker()
                 val fromMiddle = first.position.x - size.width / 2f

@@ -157,7 +157,7 @@ internal fun NightClock(state: AuraUiState, controller: AuraController, upper: D
     }
 
     val slide = Modifier.semantics { contentDescription = "Lamp. Slide up or down" }.pointerInput(onCover) {
-        val edge = 52.dp.toPx() // along the bottom of the cover screen, a finger turns to the next player
+        val edge = 52.dp.toPx() // along the bottom of the outer screen, a finger turns to the next player
         awaitEachGesture {
             val down = awaitFirstDown()
             if (onCover && down.position.y > size.height - edge) return@awaitEachGesture

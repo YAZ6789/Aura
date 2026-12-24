@@ -63,8 +63,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -131,18 +132,8 @@ fun FullScreenStageView(
     onImportLocalAudio: () -> Unit
 ) {
     var isRightPanelVisible by remember { mutableStateOf(true) }
-    var clockTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(15_000)
-            clockTickMs = System.currentTimeMillis()
-        }
-    }
-
-    val accent by animateColorAsState(
-        ColorLab.onDark(state.activeGlowColors.firstOrNull() ?: RGBColor.defaultPalette.first()).composeColor, tween(900), label = "accent"
-    )
+    val clockTickMs by rememberClock()
+    val accent by stageAccent(state)
     val showingRightPanel = isRightPanelVisible && !(state.stageRightPanel == StageRightPanel.LYRICS && !state.glowSettings.showLyrics)
 
     val windowSize = LocalWindowInfo.current.containerSize
@@ -317,50 +308,10 @@ fun FullScreenStageView(
                     }
                 )
 
-                if (!state.isNotificationAccessEnabled || (!state.hasActiveTrack && !state.isSpotifyConnected)) {
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = "Connect Spotify",
-                        color = Color.Black,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0xFF1ED760))
-                            .clickable {
-                                controller.triggerControlHaptic()
-                                controller.connectSpotify()
-                            }
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                    )
-                }
-
+                Spacer(Modifier.width(10.dp))
+                ConnectKey(state, controller)
                 Spacer(Modifier.weight(1f))
-
-                if (state.glowSettings.stageClockStyle != StageClockStyle.HIDDEN) {
-                    val now = remember(clockTickMs) { Date(clockTickMs) }
-                    val timeStr = remember(clockTickMs) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(now) }
-                    val dateStr = remember(clockTickMs) { SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(now) }
-
-                    if (state.glowSettings.stageClockStyle == StageClockStyle.EDITORIAL) {
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(timeStr, color = Color.White.copy(alpha = 0.95f), fontSize = 28.sp, fontWeight = FontWeight.ExtraLight)
-                            Text(dateStr.uppercase(), color = Color.White.copy(alpha = 0.62f), fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    } else {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.34f))
-                                .border(0.7.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                                .padding(horizontal = 14.dp, vertical = 7.dp)
-                        ) {
-                            Text(timeStr, color = Color.White.copy(alpha = 0.95f), fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                            Text(dateStr, color = Color.White.copy(alpha = 0.72f), fontSize = 12.5.sp)
-                        }
-                    }
-                }
+                StageClock(state.glowSettings.stageClockStyle, clockTickMs)
             }
 
             // Layer 4: Bottom-Right Panel Switcher Dock (Click active Lyrics/Queue/Artist again -> Centered Cinema!)
@@ -402,8 +353,63 @@ fun FullScreenStageView(
     }
 }
 
+/** The time for the clock in the corner, looked at often enough for one that shows minutes. */
+@Composable
+internal fun rememberClock(): State<Long> = produceState(System.currentTimeMillis()) { while (true) { delay(15_000); value = System.currentTimeMillis() } }
+
+/** The song's color for the keys, bright enough to be seen on the dark. */
+@Composable
+internal fun stageAccent(state: AuraUiState): State<Color> = animateColorAsState(
+    ColorLab.onDark(state.activeGlowColors.firstOrNull() ?: RGBColor.defaultPalette.first()).composeColor, tween(900), label = "accent"
+)
+
+/** Only there while no music app is connected yet. */
+@Composable
+internal fun ConnectKey(state: AuraUiState, controller: AuraController) {
+    if (state.isNotificationAccessEnabled && (state.hasActiveTrack || state.isSpotifyConnected)) return
+    Text(
+        text = "Connect Spotify",
+        color = Color.Black,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(Color(0xFF1ED760))
+            .clickable {
+                controller.triggerControlHaptic()
+                controller.connectSpotify()
+            }
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    )
+}
+
+@Composable
+internal fun StageClock(style: StageClockStyle, at: Long) {
+    if (style == StageClockStyle.HIDDEN) return
+    val time = remember(at) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(at)) }
+    val date = remember(at) { SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(at)) }
+    if (style == StageClockStyle.EDITORIAL) {
+        Column(horizontalAlignment = Alignment.End) {
+            Text(time, color = Color.White.copy(alpha = 0.95f), fontSize = 28.sp, fontWeight = FontWeight.ExtraLight)
+            Text(date.uppercase(), color = Color.White.copy(alpha = 0.62f), fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
+        }
+    } else {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.34f))
+                .border(0.7.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                .padding(horizontal = 14.dp, vertical = 7.dp)
+        ) {
+            Text(time, color = Color.White.copy(alpha = 0.95f), fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+            Text(date, color = Color.White.copy(alpha = 0.72f), fontSize = 12.5.sp)
+        }
+    }
+}
+
 /** Swipe left or right for the next or the last song, where that is switched on. */
-private fun Modifier.swipeToSkip(on: Boolean, controller: AuraController) = pointerInput(on) {
+internal fun Modifier.swipeToSkip(on: Boolean, controller: AuraController) = pointerInput(on) {
     if (!on) return@pointerInput
     var swipe = 0f
     detectHorizontalDragGestures(
@@ -422,10 +428,10 @@ private fun Modifier.stagePage() = clip(RoundedCornerShape(28.dp)).background(Co
     .border(0.8.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(28.dp))
 
 @Composable
-private fun StageBackdropLayer(state: AuraUiState, accent: Color) {
+internal fun StageBackdropLayer(state: AuraUiState, accent: Color) {
     val gs = state.glowSettings
     val eco = gs.ecoModeOnBattery && state.batteryStatus.isOnBattery
-    val covered = state.showLibrary || state.showStats || state.tapeOnDesk != null
+    val covered = !LocalSeen.current
 
     Crossfade(gs.backgroundMode, animationSpec = tween(600), label = "backdrop") { mode ->
     when (mode) {
@@ -521,6 +527,40 @@ private fun WallpaperBackdrop(url: String?, state: AuraUiState, accent: Color) {
     }
 }
 
+/** The cover from edge to edge, melting into the background to the right or downwards. */
+@Composable
+internal fun FadingArt(state: AuraUiState, fadeDown: Boolean, modifier: Modifier, shade: @Composable () -> Unit = {}) {
+    Box(
+        modifier
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = if (fadeDown) Brush.verticalGradient(
+                        0.0f to Color.Black,
+                        0.78f to Color.Black,
+                        1.0f to Color.Transparent
+                    ) else Brush.horizontalGradient(
+                        0.0f to Color.Black,
+                        0.68f to Color.Black,
+                        1.0f to Color.Transparent
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+    ) {
+        MotionArtworkView(
+            bitmap = state.currentArtwork,
+            fallbackColors = state.activeGlowColors,
+            isPlaying = state.isPlaying,
+            enableMotion = true,
+            cornerRadius = 0.dp,
+            modifier = Modifier.fillMaxSize()
+        )
+        shade()
+    }
+}
+
 @Composable
 private fun LeftSplitPlayerStage(
     state: AuraUiState,
@@ -533,35 +573,7 @@ private fun LeftSplitPlayerStage(
 ) {
     Box(modifier = modifier.swipeToSkip(state.glowSettings.swipeArtToSkip, controller)) {
         if (state.glowSettings.backgroundMode == StageBackgroundMode.ALBUM_ART_MOTION && !asPage) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .artSpot(ArtSpots.STAGE)
-                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(
-                            brush = if (fadeDown) Brush.verticalGradient(
-                                0.0f to Color.Black,
-                                0.78f to Color.Black,
-                                1.0f to Color.Transparent
-                            ) else Brush.horizontalGradient(
-                                0.0f to Color.Black,
-                                0.68f to Color.Black,
-                                1.0f to Color.Transparent
-                            ),
-                            blendMode = BlendMode.DstIn
-                        )
-                    }
-            ) {
-                MotionArtworkView(
-                    bitmap = state.currentArtwork,
-                    fallbackColors = state.activeGlowColors,
-                    isPlaying = state.isPlaying,
-                    enableMotion = true,
-                    cornerRadius = 0.dp,
-                    modifier = Modifier.fillMaxSize()
-                )
+            FadingArt(state, fadeDown, Modifier.fillMaxSize().artSpot(ArtSpots.STAGE)) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -749,7 +761,7 @@ private fun FlexTabletopStage(
 }
 
 @Composable
-private fun RightContentStage(
+internal fun RightContentStage(
     state: AuraUiState,
     controller: AuraController,
     onImportLocalAudio: () -> Unit,
@@ -776,7 +788,7 @@ private fun RightContentStage(
 
 /** Whether there is a heart by the song: only for Spotify's, and once you are logged in. */
 @Composable
-private fun canLike(state: AuraUiState, controller: AuraController): Boolean {
+internal fun canLike(state: AuraUiState, controller: AuraController): Boolean {
     val library by controller.spotify.state.collectAsState()
     return library.isLoggedIn && controller.canLike(state)
 }
@@ -786,18 +798,19 @@ private val LikedRed = Color(0xFFFF4D67)
 private fun likeWords(state: AuraUiState) = if (state.isLiked == true) "Remove from Liked Songs" else "Add to Liked Songs"
 
 @Composable
-private fun HeartKey(state: AuraUiState, controller: AuraController) {
+internal fun HeartKey(state: AuraUiState, controller: AuraController) {
     val liked = state.isLiked == true
     StageKey((if (liked) AuraIcons.HeartFilled else AuraIcons.Heart).vector, likeWords(state), 27, tint = if (liked) LikedRed else Color.White.copy(alpha = 0.80f), onClick = controller::toggleLike)
 }
 
 @Composable
-private fun StageControlsBlock(
+internal fun StageControlsBlock(
     state: AuraUiState,
     controller: AuraController,
     accent: Color,
     centered: Boolean = false,
     showHeader: Boolean = true,
+    showVolume: Boolean = true,
     onArtistClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -872,7 +885,7 @@ private fun StageControlsBlock(
             } else Spacer(Modifier.size(52.dp))
         }
 
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        if (showVolume) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Icon(Symbols.VolumeDown, null, tint = Color.White.copy(alpha = 0.60f), modifier = Modifier.size(16.dp))
             LiquidScrubber(
                 progress = state.volume,
@@ -908,7 +921,7 @@ private fun StageKey(icon: ImageVector, name: String, size: Int, tint: Color = C
 }
 
 @Composable
-private fun BottomRightPanelDock(
+internal fun BottomRightPanelDock(
     showingRightPanel: Boolean,
     activePanel: StageRightPanel,
     onSelectPanel: (StageRightPanel) -> Unit,
@@ -937,7 +950,7 @@ private fun BottomRightPanelDock(
                     .clip(CircleShape)
                     .background(fill)
                     .clickable { onSelectPanel(panel) }
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 14.dp)
             ) {
                 Icon(icon.vector, panel.label, tint = ink, modifier = Modifier.size(20.dp))

@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.graphics.RuntimeShader
 import android.os.SystemClock
 import android.view.Choreographer
+import android.view.RoundedCorner
 import android.view.View
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -94,9 +95,16 @@ class EdgeLightOverlayView(
     /** Takes over from the light inside Aura: starts all around, and sinks to where it belongs from there. */
     fun startFull() { fill = 1f; level = 1f }
 
+    /** How round the corners are, in pixels: as told, or as those of the screen are. */
+    private var screenCorner = 0f
+    private fun corner() = state.cornerRadiusDp?.let { it * resources.displayMetrics.density } ?: screenCorner
+    private fun measureCorner() {
+        screenCorner = display?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.toFloat() ?: 0f
+    }
+
     private fun reach(w: Int, h: Int) = minOf(w, h) * (0.010f + state.thickness * 0.050f)
     private fun depth(w: Int, h: Int) =
-        ceil(reach(w, h) * EdgeLightShaders.shine(style) + state.cornerRadiusDp * resources.displayMetrics.density * 0.3f).toInt() + 8
+        ceil(reach(w, h) * EdgeLightShaders.shine(style) + corner() * 0.3f).toInt() + 8
 
     /** How tall the layer has to be on a screen this big, or null for all of it. */
     fun strip(w: Int, h: Int): Int? = if (overApps && atBottom && state.place == EdgeLightStateBox.BOTTOM) depth(w, h).coerceAtMost(h) else null
@@ -170,8 +178,14 @@ class EdgeLightOverlayView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        measureCorner()
         state.watchers.add(wake)
         ask()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        measureCorner() // the other screen has its own
     }
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
@@ -206,14 +220,13 @@ class EdgeLightOverlayView(
 
         step()
 
-        val density = resources.displayMetrics.density
         shader.setFloatUniform("uResolution", w, h)
         shader.setFloatUniform("uFlow", flow)
         shader.setFloatUniform("uDirection", if (state.direction < 0f) -1f else 1f)
         shader.setFloatUniform("uIntensity", currentIntensity * level)
         shader.setFloatUniform("uReach", reach(across, tall))
         shader.setFloatUniform("uSoftness", CRISP + (SOFT - CRISP) * state.feel.coerceIn(0f, 1f))
-        shader.setFloatUniform("uCorner", (state.cornerRadiusDp * density).coerceIn(0f, minOf(w, h) * 0.25f))
+        shader.setFloatUniform("uCorner", corner().coerceIn(0f, minOf(w, h) * 0.25f))
         shader.setFloatUniform("uMask", state.edgeMask.toFloat())
         shader.setFloatUniform("uFill", fill * fill * (3f - 2f * fill))
         shader.setFloatUniform("uBeat", beat)
@@ -221,7 +234,7 @@ class EdgeLightOverlayView(
         shader.setFloatUniform("uKick", kick)
         shader.setFloatUniform("uBass", bass)
         shader.setFloatUniform("uCut", EdgeLightShaders.depth(style))
-        shader.setFloatUniform("uFollow", state.follows.toFloat())
+        shader.setFloatUniform("uFollow", (if (state.follows == EdgeLightStateBox.NOTHING) EdgeLightStateBox.BEAT else state.follows).toFloat())
         shader.setFloatUniform("uVoice", voice)
         shader.setFloatUniform("uTune", tune)
         shader.setFloatUniform("uMid", mid)
@@ -275,7 +288,7 @@ class EdgeLightOverlayView(
         currentIntensity = ease(currentIntensity, if (state.isLit) state.intensity else 0f, 0.16f)
 
         val sound = state.sound
-        val hears = state.audioReactive && state.isPlaying
+        val hears = state.follows != EdgeLightStateBox.NOTHING && state.isPlaying
         val follows = state.follows
         val now = SystemClock.elapsedRealtime()
         val last = sound.lastBeat(now)
@@ -284,7 +297,7 @@ class EdgeLightOverlayView(
         beat = ease(beat, pulse, between(0.010f, 0.022f), between(0.075f, 0.17f))
         kick = ease(kick, pulse, between(0.007f, 0.012f), between(0.050f, 0.075f))
         when (follows) {
-            EdgeLightStateBox.BEAT -> {
+            EdgeLightStateBox.BEAT, EdgeLightStateBox.NOTHING -> {
                 bass = ease(bass, if (hears) sound.bass else 0.08f, 0.012f, 0.060f)
                 swell = ease(swell, if (hears) sound.bass else 0.10f, between(0.018f, 0.070f), between(0.070f, 0.30f))
             }

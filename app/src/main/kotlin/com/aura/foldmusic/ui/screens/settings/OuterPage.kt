@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.aura.foldmusic.models.CoverDeckStyle
+import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.AuraIcons
@@ -49,7 +50,7 @@ import com.aura.foldmusic.widget.WidgetKind
 import com.aura.foldmusic.widget.WidgetSync
 
 @Composable
-internal fun CoverPage(state: AuraUiState, controller: AuraController) {
+internal fun OuterPage(state: AuraUiState, controller: AuraController, onOpen: (SettingsCategory) -> Unit) {
     val gs = state.glowSettings
     val kit = LocalKit.current
     val deck = gs.coverDeckStyle
@@ -57,7 +58,7 @@ internal fun CoverPage(state: AuraUiState, controller: AuraController) {
     val skin = IpodSkin.byId(gs.ipodSkinId)
     val tape = CassetteDesign.byId(gs.cassetteDesignId)
 
-    // Which player's designs are on the page. Search can point at another one without changing what the cover screen shows.
+    // Which player's designs are on the page. Search can point at another one without changing what the outer screen shows.
     var shown by remember(deck) { mutableStateOf(deck) }
     remember(kit.found) {
         when (kit.found) {
@@ -77,16 +78,17 @@ internal fun CoverPage(state: AuraUiState, controller: AuraController) {
                 CoverDeckStyle.IPOD -> IpodDrawing(skin, gs.ipodOneColor, gs.ipodDarkScreen, state.currentArtwork, palette, Modifier.fillMaxSize())
                 CoverDeckStyle.VINYL -> TurntableDrawing(TurntableDesign.byId(gs.turntableDesignId), RecordStyle.byId(gs.recordStyleId), state.currentArtwork, palette, state.isPlaying, Modifier.fillMaxSize().padding(vertical = 8.dp))
                 CoverDeckStyle.CASSETTE -> TapeDrawing(tape, state.currentArtwork, palette, state.isPlaying, Modifier.fillMaxSize().padding(vertical = 8.dp))
+                CoverDeckStyle.MINI -> MiniDrawing(state.currentArtwork, palette, Modifier.fillMaxSize())
             }
         }
     }
 
     Column(Modifier.findable("deck"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Segments(listOf(CoverDeckStyle.IPOD to "iPod", CoverDeckStyle.VINYL to "Record player", CoverDeckStyle.CASSETTE to "Tape"), shown) { d ->
+        Segments(CoverDeckStyle.entries.map { it to it.short }, shown) { d ->
             shown = d
             controller.updateGlowSettings { it.copy(coverDeckStyle = d) }
         }
-        Note("On the cover screen, swipe along the bottom edge to switch.", Modifier.padding(horizontal = Edge))
+        Note("On the outer screen, slide along the bottom edge to change players. Or swipe up from it and hold to see them all.", Modifier.padding(horizontal = Edge))
     }
 
     when (shown) {
@@ -147,12 +149,26 @@ internal fun CoverPage(state: AuraUiState, controller: AuraController) {
                 }
             }
         }
+        CoverDeckStyle.MINI -> Group("Same as the inner screen", "The player of the inner screen, made small: your wallpaper, the cover, lyrics, queue and artist.") {
+            PageRow(SettingsCategory.WALLPAPERS, gs.wallpaperName(), onOpen)
+            Line()
+            PageRow(SettingsCategory.LYRICS, gs.lyricsWords(), onOpen)
+        }
         CoverDeckStyle.CASSETTE -> Group("Tape player") {
             Box(Modifier.findable("tape")) {
                 SwatchGrid(CassetteDesign.entries, tape, { it.title }, { it.swatches }) { t ->
                     controller.updateGlowSettings { it.copy(cassetteDesignId = t.id) }
                 }
             }
+        }
+    }
+
+    Group("Closing the phone") {
+        SwitchRow("stayOpen", "Stay open when I close the phone", "Aura goes straight to the outer screen, no swipe needed", gs.stayOpenWhenClosed) { v -> controller.updateGlowSettings { it.copy(stayOpenWhenClosed = v) } }
+        Line()
+        Column(Modifier.findable("nightLight").fillMaxWidth().padding(horizontal = Edge, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Label("Night light")
+            Note("It comes after the last player. Slide up or down for the light. On the iPod it is also under Extras.")
         }
     }
 

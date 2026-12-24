@@ -7,9 +7,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import com.aura.foldmusic.ui.components.readPicture
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.media.AudioManager
@@ -21,6 +23,7 @@ import android.service.notification.NotificationListenerService
 import android.view.KeyEvent
 import android.widget.Toast
 import com.aura.foldmusic.models.ArtistProfile
+import com.aura.foldmusic.models.BeatReactivityMode
 import com.aura.foldmusic.models.ColorMix
 import com.aura.foldmusic.models.CuratedWallpaper
 import com.aura.foldmusic.models.GlowColorMode
@@ -37,6 +40,7 @@ import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.models.StageBackgroundMode
 import com.aura.foldmusic.models.StageRightPanel
 import com.aura.foldmusic.models.Track
+import com.aura.foldmusic.models.upToDate
 import com.aura.foldmusic.overlay.AuraOverlayService
 import com.aura.foldmusic.overlay.OverlayHost
 import com.aura.foldmusic.TroubleLog
@@ -61,6 +65,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
 import java.io.File
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -110,6 +116,7 @@ data class AuraUiState(
     val canDrawOverlays: Boolean = false,
     val isNotificationAccessEnabled: Boolean = false,
     val hasAudioPermission: Boolean = false,
+    val canNotify: Boolean = false,
     /** The layer over other apps is up, so Aura doesn't draw a second light under it. */
     val lightsOverApps: Boolean = false,
     val vaultStats: VaultStats = VaultStats(),
@@ -332,8 +339,8 @@ class AuraController(private val context: Context) {
         val gs = s.glowSettings
         if (gs.hapticBeatFeedback) return true
         if (s.isScreenOff) return false
-        return if (front.value) (s.isCurrentlyUnfolded && !s.nightClock) || s.showSettingsSheet || gs.coverDeckStyle == CoverDeckStyle.CASSETTE
-        else lights.value.overApps && gs.audioReactive
+        return if (front.value) (s.isCurrentlyUnfolded && !s.nightClock) || s.showSettingsSheet || gs.coverDeckStyle == CoverDeckStyle.CASSETTE || (gs.coverDeckStyle == CoverDeckStyle.MINI && !gs.miniPanel) // its cover moves with the bass
+        else lights.value.overApps && gs.beatReactivityMode != BeatReactivityMode.NOTHING
     }
 
     /** Milliseconds until something on screen has to change: the next line or word, or the clock moving on a little. */
@@ -1011,13 +1018,20 @@ class AuraController(private val context: Context) {
         _uiState.update { it.copy(selectedSettingsCategory = category, showSettingsSheet = true) }
     }
 
+    /** A finger rested on a player: Settings, and from now on nobody has to be told how to get there. */
+    fun holdForSettings() {
+        haptics.settingsLongPress(_uiState.value.glowSettings.hapticControls)
+        updateGlowSettings { it.copy(hintShown = true) }
+        openSettings()
+    }
+
     /** The iTunes-style Spotify library. */
     fun openLibrary() = _uiState.update { it.copy(showLibrary = true, showSettingsSheet = false) }
     fun closeLibrary() = _uiState.update { it.copy(showLibrary = false) }
 
     // MARK: - The shelf: pick a cover, then close the phone or press play
 
-    /** The big screen comes on, with the covers or straight at the song. */
+    /** The inner screen comes on, with the covers or straight at the song. */
     fun arrive(at: OpenTo) {
         updateFoldUnfoldedState(true)
         if (at == OpenTo.COVERS) openShelf() else {
@@ -1055,7 +1069,7 @@ class AuraController(private val context: Context) {
         if (closing) when (s.glowSettings.coverDeckStyle) {
             CoverDeckStyle.VINYL -> haptics.needleDrop(s.glowSettings.hapticControls)
             CoverDeckStyle.CASSETTE -> haptics.heavyDeckKey(s.glowSettings.hapticControls)
-            CoverDeckStyle.IPOD -> haptics.mechanicalClick(s.glowSettings.hapticControls)
+            CoverDeckStyle.IPOD, CoverDeckStyle.MINI -> haptics.mechanicalClick(s.glowSettings.hapticControls)
         }
         start(
             Track(
@@ -1084,7 +1098,7 @@ class AuraController(private val context: Context) {
         _uiState.update { it.copy(tapeOnDesk = null) }
     }
 
-    /** Puts a mixtape in the player: the cover screen becomes the tape deck for as long as it plays. */
+    /** Puts a mixtape in the player: the outer screen becomes the tape deck for as long as it plays. */
     fun playTape(tape: Mixtape, from: LibraryTrack? = null) {
         val first = from ?: tape.songs.firstOrNull() ?: return
         spotify.lists[tape.uri] = tape.songs
@@ -1208,7 +1222,6 @@ class AuraController(private val context: Context) {
         _lights.value = plan
         val saving = gs.ecoModeOnBattery && s.batteryStatus.isOnBattery
         beatEngine.pace = if (saving || plan.dark != null) 33L else 16L
-        beatEngine.setSensitivity(gs.kickSensitivity.toFloat())
         val colors = s.activeGlowColors
         edgeLightState.run {
             targetColors = Array(4) { idx -> colors.getOrElse(idx) { RGBColor.defaultPalette[idx] }.floatArray }
@@ -1318,7 +1331,8 @@ class AuraController(private val context: Context) {
         _uiState.update {
             it.copy(
                 isNotificationAccessEnabled = notifEnabled,
-                hasAudioPermission = hasAudio
+                hasAudioPermission = hasAudio,
+                canNotify = context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
             )
         }
         if (notifEnabled && AuraMediaListenerService.instance == null) {
@@ -1444,7 +1458,7 @@ class AuraController(private val context: Context) {
 
     private fun loadSavedSettings(): GlowSettings {
         val raw = prefs.getString("glow_settings_v3", null) ?: return GlowSettings()
-        return runCatching { json.decodeFromString<GlowSettings>(raw) }.getOrElse { e ->
+        return runCatching { json.decodeFromJsonElement<GlowSettings>(json.parseToJsonElement(raw).jsonObject.upToDate()) }.getOrElse { e ->
             TroubleLog.note(e)
             prefs.edit().putString("glow_settings_unreadable", raw).apply() // kept: the next change writes over the other
             GlowSettings()

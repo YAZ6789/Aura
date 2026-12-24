@@ -28,6 +28,7 @@ import com.aura.foldmusic.models.BeatReactivityMode
 import com.aura.foldmusic.models.GlowColorMode
 import com.aura.foldmusic.models.GlowEdgeMask
 import com.aura.foldmusic.models.GlowMotionStyle
+import com.aura.foldmusic.models.OverApps
 import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
@@ -65,7 +66,10 @@ internal fun LightsPage(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxWidth().clickable { kit.tap(); onOpen(SettingsCategory.COLORS) }.heightIn(min = 60.dp).padding(horizontal = Edge)
     ) {
-        Label("Colors", Modifier.weight(1f))
+        Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Label("Colors")
+            Note(gs.colorsWords(), maxLines = 1)
+        }
         Dots(state.activeGlowColors.map { it.composeColor })
         AuraIcon(AuraIcons.Chevron, null, tint = Paper.Soft, size = 18.dp)
     }
@@ -79,57 +83,46 @@ internal fun LightsPage(
             Chips(GlowMotionStyle.entries.map { it to it.title }, gs.motionStyle) { s -> controller.updateGlowSettings { it.copy(motionStyle = s) } }
         }
     }
-    Group("Sides") {
-        Box(Modifier.findable("sides")) {
-            Segments(
-                listOf(GlowEdgeMask.ALL_FOUR to "All", GlowEdgeMask.TOP_BOTTOM to "Top, bottom", GlowEdgeMask.LEFT_RIGHT to "Left, right", GlowEdgeMask.BOTTOM_ONLY to "Bottom"),
-                gs.edgeMask
-            ) { m -> controller.updateGlowSettings { it.copy(edgeMask = m) } }
+    val follows = gs.beatReactivityMode
+    Group("Follows", follows.note) {
+        Box(Modifier.findable("follows")) { Segments(BeatReactivityMode.entries.map { it to it.title }, follows) { m -> controller.updateGlowSettings { it.copy(beatReactivityMode = m) } } }
+        if (follows != BeatReactivityMode.NOTHING) {
+            if (!state.hasAudioPermission) AccessRow("Let Aura hear the music", "Without it, the lights guess the beat", false, onRequestAudioPermission)
+            BeatLights(state)
         }
     }
     Group {
-        SliderRow("brightness", "Brightness", gs.intensity.toFloat(), 0.15f..1.25f, Usual.brightness) { v -> controller.updateGlowSettings { it.copy(intensity = v.toDouble()) } }
-        SliderRow("size", "Size", gs.thickness.toFloat(), 0.10f..1f, Usual.size) { v -> controller.updateGlowSettings { it.copy(thickness = v.toDouble()) } }
-        SliderRow("speed", "Speed", gs.speed.toFloat(), 0.05f..1.6f, Usual.speed) { v -> controller.updateGlowSettings { it.copy(speed = v.toDouble()) } }
         val feel = gs.feel.toFloat()
         SliderRow("feel", "Feel", feel, suggested = Usual.feel, shown = when (feel) { 0f -> "Snappy"; 0.5f -> "In between"; 1f -> "Smooth"; else -> "${(feel * 100).roundToInt()}% smooth" }) { v ->
             controller.updateGlowSettings { it.copy(feel = v.toDouble()) }
         }
         Ends("Jumps with the music, crisp", "Flows, soft")
+        SliderRow("brightness", "Brightness", gs.intensity.toFloat(), 0.15f..1.25f, Usual.brightness) { v -> controller.updateGlowSettings { it.copy(intensity = v.toDouble()) } }
+        SliderRow("size", "Size", gs.thickness.toFloat(), 0.10f..1f, Usual.size) { v -> controller.updateGlowSettings { it.copy(thickness = v.toDouble()) } }
     }
-
-    Group("Music") {
-        SwitchRow("beat", "Move with the beat", on = gs.audioReactive) { v -> controller.updateGlowSettings { it.copy(audioReactive = v) } }
-        if (gs.audioReactive) {
-            if (!state.hasAudioPermission) AccessRow("Let Aura hear the music", "Without it, the lights guess the beat", false, onRequestAudioPermission)
-            Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.findable("beatPart")) {
-                    Chips(BeatReactivityMode.entries.map { it to it.title }, gs.beatReactivityMode) { m -> controller.updateGlowSettings { it.copy(beatReactivityMode = m) } }
-                }
-                Note(gs.beatReactivityMode.note, Modifier.padding(horizontal = Edge))
-                SliderRow("sensitivity", "Sensitivity", gs.kickSensitivity.toFloat(), suggested = Usual.sensitivity) { v -> controller.updateGlowSettings { it.copy(kickSensitivity = v.toDouble()) } }
-                BeatLights(state)
+    Group("Over other apps", "Keeps the glow on when you leave Aura.") {
+        Box(Modifier.findable("everyApp")) {
+            Segments(OverApps.entries.map { it to it.title }, gs.overOtherApps) { v ->
+                controller.updateGlowSettings { it.copy(overOtherApps = v) }
+                if (v != OverApps.OFF && !state.canDrawOverlays) onRequestOverlayPermission()
             }
         }
+        if (gs.overOtherApps != OverApps.OFF && !state.canDrawOverlays) AccessRow("Allow Aura on top", "Your phone needs you to turn this on", false, onRequestOverlayPermission)
+    }
+    Group {
+        SwitchRow("whilePlaying", "Only while music plays", "When you pause, they go out. While the screen is off they always rest.", gs.onlyGlowWhilePlaying) { v -> controller.updateGlowSettings { it.copy(onlyGlowWhilePlaying = v) } }
     }
 
-    More(setOf("everyApp", "whilePlaying", "reverse", "corners", "screenOff")) {
-        SwitchRow("everyApp", "Show over other apps", "Keeps the glow on when you leave Aura", gs.showAcrossAllApps) { v ->
-            controller.updateGlowSettings { it.copy(showAcrossAllApps = v) }
-            if (v && !state.canDrawOverlays) onRequestOverlayPermission()
+    More(setOf("sides", "speed", "reverse"), "Advanced") {
+        Label("Sides", Modifier.padding(horizontal = Edge).padding(bottom = 10.dp))
+        Box(Modifier.findable("sides").padding(bottom = 14.dp)) {
+            Segments(
+                listOf(GlowEdgeMask.ALL_FOUR to "All", GlowEdgeMask.TOP_BOTTOM to "Top, bottom", GlowEdgeMask.LEFT_RIGHT to "Left, right", GlowEdgeMask.BOTTOM_ONLY to "Bottom"),
+                gs.edgeMask
+            ) { m -> controller.updateGlowSettings { it.copy(edgeMask = m) } }
         }
-        if (gs.showAcrossAllApps && !state.canDrawOverlays) AccessRow("Allow Aura on top", "Your phone needs you to turn this on", false, onRequestOverlayPermission)
-        if (gs.showAcrossAllApps) Box(Modifier.padding(top = 4.dp, bottom = 14.dp)) {
-            Segments(listOf(true to "Bottom edge only", false to "Same as in Aura"), gs.outsideBottomOnly) { v -> controller.updateGlowSettings { it.copy(outsideBottomOnly = v) } }
-        }
-        Line()
-        SwitchRow("whilePlaying", "Only while music plays", on = gs.onlyGlowWhilePlaying) { v -> controller.updateGlowSettings { it.copy(onlyGlowWhilePlaying = v) } }
-        Line()
+        SliderRow("speed", "Speed", gs.speed.toFloat(), 0.05f..1.6f, Usual.speed) { v -> controller.updateGlowSettings { it.copy(speed = v.toDouble()) } }
         SwitchRow("reverse", "Turn the other way", on = gs.reverseDirection) { v -> controller.updateGlowSettings { it.copy(reverseDirection = v) } }
-        Line()
-        SwitchRow("screenOff", "Rest when the screen is off", on = gs.pauseLightsWhenScreenOff) { v -> controller.updateGlowSettings { it.copy(pauseLightsWhenScreenOff = v) } }
-        Line()
-        SliderRow("corners", "Corner roundness", gs.unfoldedCornerRadius.toFloat(), 0f..48f, Usual.corners) { v -> controller.updateGlowSettings { it.copy(unfoldedCornerRadius = v.roundToInt().toDouble()) } }
     }
 }
 

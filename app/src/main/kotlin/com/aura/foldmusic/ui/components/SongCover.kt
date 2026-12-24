@@ -67,7 +67,7 @@ fun AuraController.queueing(song: Track): (() -> Unit)? = if (spotify.state.valu
 fun Modifier.songTouch(onHold: (() -> Unit)?, onClick: () -> Unit): Modifier =
     combinedClickable(onClickLabel = "Play", onLongClickLabel = "Add to queue", onLongClick = onHold, hapticFeedbackEnabled = false, onClick = onClick)
 
-/** One song in a list on the open screen: its cover, its name and who it is by. No boxes, the covers carry it. */
+/** One song in a list on the inner screen: its cover, its name and who it is by. No boxes, the covers carry it. */
 @Composable
 fun SongRow(
     title: String,

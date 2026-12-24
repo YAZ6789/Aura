@@ -242,8 +242,7 @@ fun CassetteTapeDeck(state: AuraUiState, controller: AuraController, onTable: Bo
                             }
                         },
                         tick = { haptics.vinylScratchTick(on) },
-                        onTap = { turnOver() },
-                        onHoldTitle = { haptics.settingsLongPress(on); controller.openSettings() }
+                        onTap = { turnOver() }
                     )
                     .graphicsLayer {
                         rotationY = flip.value
@@ -347,15 +346,13 @@ private fun Modifier.tapeGestures(
     onReel: (Float) -> Unit,
     onReelEnd: () -> Unit,
     tick: () -> Unit,
-    onTap: () -> Unit,
-    onHoldTitle: () -> Unit
+    onTap: () -> Unit
 ): Modifier {
     val flipped by rememberUpdatedState(mirrored)
     val reel by rememberUpdatedState(onReel)
     val reelEnd by rememberUpdatedState(onReelEnd)
     val tickNow by rememberUpdatedState(tick)
     val tap by rememberUpdatedState(onTap)
-    val hold by rememberUpdatedState(onHoldTitle)
     return pointerInput(Unit) {
         awaitEachGesture {
             val first = awaitFirstDown(requireUnconsumed = false)
@@ -363,28 +360,16 @@ private fun Modifier.tapeGestures(
             val start = first.position / w
             val hubs = listOf(Offset(TapeGeometry.LEFT_X, TapeGeometry.REEL_Y), Offset(TapeGeometry.RIGHT_X, TapeGeometry.REEL_Y))
             val hub = hubs.minBy { (it - start).getDistance() }.takeIf { (it - start).getDistance() < 0.17f }
-            val onTitle = start.y < 0.205f
+            if (hub != null) first.consume()
             fun angle(p: Offset) = hub!!.let { (atan2(p.y / w - it.y, p.x / w - it.x) * 180 / PI).toFloat() }
 
             var last = if (hub != null) angle(first.position) else 0f
             var moved = false
             var since = 0f
-            // Null means the finger stayed down and still long enough to count as a hold
-            val finished = if (onTitle) withTimeoutOrNull(520) {
-                while (true) {
-                    val c = awaitPointerEvent().changes.firstOrNull { it.id == first.id } ?: return@withTimeoutOrNull false
-                    if (!c.pressed) return@withTimeoutOrNull true
-                    if ((c.position - first.position).getDistance() > viewConfiguration.touchSlop) return@withTimeoutOrNull false
-                }
-                @Suppress("UNREACHABLE_CODE") false
-            } else false
-            if (finished == null) { hold(); return@awaitEachGesture }
-            if (finished) { tap(); return@awaitEachGesture }
-
             var lifted = false
             while (true) {
                 val c = awaitPointerEvent().changes.firstOrNull { it.id == first.id } ?: break
-                if (!c.pressed) { lifted = true; break }
+                if (!c.pressed) { lifted = !c.isConsumed; break } // taken: it was a hold that opened Settings
                 if (!moved && (c.position - first.position).getDistance() > viewConfiguration.touchSlop) moved = true
                 if (!moved || hub == null) continue
                 c.consume()
@@ -398,7 +383,7 @@ private fun Modifier.tapeGestures(
                 since += abs(d)
                 if (since > 10f) { since = 0f; tickNow() }
             }
-            if (moved) reelEnd() else if (lifted && !onTitle) tap()
+            if (moved) reelEnd() else if (lifted) tap()
         }
     }
 }

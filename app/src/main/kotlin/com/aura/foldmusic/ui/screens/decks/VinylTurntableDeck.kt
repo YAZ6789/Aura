@@ -15,7 +15,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -198,7 +197,7 @@ internal object ArmGeometry {
     }
 }
 
-/** The closed Fold 8 as a turntable that fills the whole cover screen, or the lower half of a phone standing [onTable] like a laptop. */
+/** The closed Fold 8 as a turntable that fills the whole outer screen, or the lower half of a phone standing [onTable] like a laptop. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: Boolean = false) {
@@ -328,11 +327,7 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, onTable: 
         Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth().combinedClickable(
-                    remember { MutableInteractionSource() }, null,
-                    onLongClick = { controller.haptics.settingsLongPress(haptics); controller.openSettings() },
-                    onClick = {}
-                )
+                modifier = Modifier.fillMaxWidth()
             ) {
                 PanelText(state.currentTrack?.title ?: "Drop the needle to start", design.ink, 21f, FontWeight.Bold)
                 PanelText(
@@ -485,6 +480,7 @@ private fun Modifier.turntableGestures(
             val onArmTube = loadedNow && distanceToSegment(start, ArmGeometry.pivot, tip) < 0.075f || (start - tip).getDistance() < 0.10f
             val onRecord = (start - ArmGeometry.spindle).getDistance() < ArmGeometry.PLATTER
             if (!onArmTube && !onRecord) return@awaitEachGesture
+            first.consume()
 
             fun angleAround(p: Offset, c: Offset) = (atan2(p.y - c.y, p.x - c.x) * 180 / PI).toFloat()
             val center = if (onArmTube) ArmGeometry.pivot else ArmGeometry.spindle

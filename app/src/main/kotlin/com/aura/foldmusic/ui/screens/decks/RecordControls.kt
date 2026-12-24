@@ -351,6 +351,7 @@ private fun Lever(design: TurntableDesign, playing: Boolean, onBack: () -> Unit,
             .fillMaxWidth()
             .height(56.dp)
             .drawBehind { slot(design, CornerRadius(size.height / 2)) }
+            .ownsFinger()
             .pointerInput(Unit) {
                 // Measured from the slot: the handle itself moves under the finger
                 val room = (size.width - 98.dp.toPx()) / 2

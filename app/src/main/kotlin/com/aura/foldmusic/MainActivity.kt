@@ -73,6 +73,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.aura.foldmusic.models.AlwaysOn
 import com.aura.foldmusic.models.OpenTo
 import com.aura.foldmusic.models.OpeningAnimation
 import com.aura.foldmusic.rendering.InAppEdgeLightOverlay
@@ -84,8 +85,10 @@ import com.aura.foldmusic.ui.screens.AuraSettingsHubView
 import com.aura.foldmusic.ui.screens.CoverScreenDecksView
 import com.aura.foldmusic.ui.screens.FoldPosture
 import com.aura.foldmusic.ui.screens.FullScreenStageView
+import com.aura.foldmusic.ui.screens.KeepScreenOn
 import com.aura.foldmusic.ui.screens.LibraryView
 import com.aura.foldmusic.ui.screens.ShelfView
+import com.aura.foldmusic.ui.screens.isNight
 import com.aura.foldmusic.ui.screens.rememberFoldDisplayInfo
 import com.aura.foldmusic.ui.screens.turned
 import kotlin.math.sqrt
@@ -153,6 +156,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onStart() {
         super.onStart()
+        touches.intValue++ // coming back counts as a touch: never to a screen that went black
         AuraApplication.instance.controller.restoreFromMinimized() // put to sleep from the notification
         // Not after the screen was off, and not after a quick trip to a permission page
         val away = SystemClock.elapsedRealtime() - leftAtMs
@@ -222,12 +226,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         controller.openMusicAccessSettings()
     }
 
-    fun updateKeepScreenOn(keepOn: Boolean) {
-        if (keepOn) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
+    /** Counts the touches, for whatever waits until nobody touches the phone any more. */
+    val touches = mutableIntStateOf(0)
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        touches.intValue++
     }
 }
 
@@ -259,7 +263,7 @@ private fun AuraFoldRoot(activity: MainActivity) {
     }
     LaunchedEffect(foldInfo.posture) { controller.setHalfFolded(foldInfo.isFlex, laptop = foldInfo.posture == FoldPosture.FLEX_TABLETOP) }
     val shelf = isUnfolded && !foldInfo.isFlex && (if (handledFold == true) state.showShelf else first == OpenTo.COVERS)
-    // The open screen keeps showing what it was showing while it leaves; nothing new is built just to be dropped
+    // The inner screen keeps showing what it was showing while it leaves; nothing new is built just to be dropped
     val wasShelf = remember { booleanArrayOf(shelf) }
     if (isUnfolded) wasShelf[0] = shelf
     // Back leads to where you came in, and from there out of Aura
@@ -269,7 +273,7 @@ private fun AuraFoldRoot(activity: MainActivity) {
         activity.continuity.update(isUnfolded, state.glowSettings.stayOpenWhenClosed)
     }
 
-    // Closed: hide the status and navigation bars so the iPod / turntable fills the whole cover screen
+    // Closed: hide the status and navigation bars so the iPod / turntable fills the whole outer screen
     // (swipe in from the edge to peek at them). Open: bring them back.
     LaunchedEffect(isUnfolded, foldInfo.turn) {
         val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -279,11 +283,6 @@ private fun AuraFoldRoot(activity: MainActivity) {
             bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             bars.hide(WindowInsetsCompat.Type.systemBars())
         }
-    }
-
-    // Keep screen awake in Unfolded Stage / Flex Nightstand Mode when enabled
-    LaunchedEffect(isUnfolded, state.glowSettings.keepScreenOnInStage) {
-        activity.updateKeepScreenOn(isUnfolded && state.glowSettings.keepScreenOnInStage)
     }
 
     // File Pickers & Permission Launchers
@@ -337,7 +336,7 @@ private fun AuraFoldRoot(activity: MainActivity) {
       Box(Modifier.fillMaxSize().graphicsLayer { val s = 0.90f + 0.10f * revealed; scaleX = s; scaleY = s }) {
         // Automatic Z Fold 8 Experience:
         // - Unfolded (Open) -> Straight into Full-Screen Stage!
-        // - Folded (Closed Cover Screen) -> Tactile Hardware Decks (Vinyl Record Player / Classic iPod / Cassette Tape)!
+        // - Folded (Outer Screen) -> Tactile Hardware Decks (Vinyl Record Player / Classic iPod / Cassette Tape)!
         AnimatedContent(
             targetState = isUnfolded,
             transitionSpec = {
@@ -366,7 +365,7 @@ private fun AuraFoldRoot(activity: MainActivity) {
                     }
                 }
             } else {
-                Live(controller) { CoverScreenDecksView(state = it, controller = controller) }
+                Live(controller) { CoverScreenDecksView(state = it, controller = controller, onImportLocalAudio = { localAudioPicker.launch(arrayOf("audio/*")) }) }
             }
         }
 
@@ -389,7 +388,7 @@ private fun AuraFoldRoot(activity: MainActivity) {
         LaunchedEffect(state.tapeOnDesk) { state.tapeOnDesk?.let { lastTape = it } }
         AnimatedVisibility(state.tapeOnDesk != null && isUnfolded, enter = rise, exit = sink) { (state.tapeOnDesk ?: lastTape)?.let { TapeDesk(it, state, controller) } }
 
-        // Settings: the whole cover screen, or a panel over the dimmed big screen
+        // Settings: the whole outer screen, or a panel over the dimmed inner one
         AnimatedVisibility(visible = state.showSettingsSheet && isUnfolded, enter = fadeIn(tween(260)), exit = fadeOut(tween(220))) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable(remember { MutableInteractionSource() }, null) { controller.closeSettings() })
         }
@@ -428,7 +427,7 @@ private fun AuraFoldRoot(activity: MainActivity) {
             }
         }
 
-        // True Full-Screen AGSL Edge Lighting — UNFOLDED ONLY (0% edge lighting on closed cover screen!)
+        // True Full-Screen AGSL Edge Lighting — UNFOLDED ONLY (0% edge lighting on closed outer screen!)
         // Standing like a laptop, they stay around the upper half; the lower one is something to touch.
         val laptop = foldInfo.posture == FoldPosture.FLEX_TABLETOP
         if (isUnfolded && state.glowSettings.isEnabled && (laptop || !state.lightsOverApps)) {
@@ -451,6 +450,14 @@ private fun AuraFoldRoot(activity: MainActivity) {
                 )
             }
         }
+
+        val gs = state.glowSettings
+        KeepScreenOn(
+            activity.window,
+            on = !state.nightClock && (gs.alwaysOn == AlwaysOn.BOTH || (isUnfolded && gs.alwaysOn == AlwaysOn.INNER)), // the night clock stays on by itself, until morning
+            playing = state.isPlaying,
+            patient = foldInfo.posture == FoldPosture.FLEX_TABLETOP && gs.nightClockAlone && remember(state.isPlaying, activity.touches.intValue) { isNight() }
+        ) { activity.touches.intValue }
     }
 }
 

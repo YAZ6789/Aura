@@ -18,9 +18,6 @@ class Beat(val at: Long, val strength: Float, val next: Long = 0L, val period: F
  * its count in step with what it hears. Without a steady beat it only follows the hits that really come.
  */
 class BeatClock {
-    /** 0 to 1: how small a hit still counts while there is no steady beat. */
-    @Volatile var sensitivity = 0.68f
-
     var beat: Beat = Beat.NONE
         private set
     /** Milliseconds between two beats, while they are steady. */
@@ -79,9 +76,10 @@ class BeatClock {
 
     private fun at(slot: Long) = (slot % SLOTS).toInt()
 
-    /** The hits as they come, never two in quick succession. */
+    /** The hits as they come, never two in quick succession. The longer none was clear enough, the smaller one may be. */
     private fun follow(hit: Float, loud: Float, at: Long) {
-        val enough = max(usual * (3.4f - 1.6f * sensitivity), peak * (0.62f - 0.34f * sensitivity))
+        val eager = 0.62f + 0.38f * ((at - beat.at - 900L) / 2_400f).coerceIn(0f, 1f)
+        val enough = max(usual * (3.4f - 1.6f * eager), peak * (0.62f - 0.34f * eager))
         if (hit > enough && hit >= last && hit > 0.02f && at - beat.at > 240L) beat = Beat(at, (0.35f + 0.65f * loud / max(strongest, 1e-4f)).coerceAtMost(1f))
     }
 

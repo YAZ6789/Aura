@@ -11,6 +11,10 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CoroutineExceptionHandler
 
+/** What this Aura calls itself, like "4.0". */
+internal fun versionOf(context: Context): String =
+    runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
+
 /**
  * Remembers why Aura closed by itself, so it can be found without a computer. Nothing leaves the phone unless the
  * report is copied by hand.
@@ -24,7 +28,7 @@ object TroubleLog {
 
     fun start(context: Context) {
         file = File(context.noBackupFilesDir, "trouble.txt")
-        version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
+        version = versionOf(context)
         val system = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
             write("CLOSED", e)
