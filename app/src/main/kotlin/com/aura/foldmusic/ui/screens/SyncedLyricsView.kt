@@ -97,7 +97,9 @@ fun SyncedLyricsView(
 
     val active = state.activeLyricIndex
     val list = rememberLazyListState((active ?: 0).coerceIn(lines.indices))
-    val time = rememberSmoothTime(state.effectiveLyricTime, state.isPlaying && state.areLyricsTimed && LocalSeen.current)
+    val seen = LocalSeen.current
+    LaunchedEffect(seen) { if (seen) controller.moveOn() }
+    val time = rememberSmoothTime(state.effectiveLyricTime, state.isPlaying && state.areLyricsTimed && seen)
     val dragged by list.interactionSource.collectIsDraggedAsState()
     var reading by remember { mutableStateOf(false) }
     val size = if (compactMode) 20 else 29

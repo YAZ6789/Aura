@@ -1,5 +1,6 @@
 package com.aura.foldmusic.ui.components
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -27,10 +28,19 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.aura.foldmusic.models.LyricLine
+import com.aura.foldmusic.services.AuraController
+import kotlin.math.max
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
- * The song position moves about five times a second; this fills in every frame between, so words sweep
+ * The screens hear of the song's position once a second; this fills in every frame between, so words sweep
  * instead of stepping. Reads happen while drawing, so nothing recomposes.
  */
 @Composable
@@ -48,7 +58,7 @@ fun rememberSmoothTime(time: Double, playing: Boolean): DoubleState {
             if (now - shownAt < 15_000_000L) return@withFrameNanos // 60 times a second is smooth enough
             shownAt = now
             if (latest != base || baseAt == 0L) { base = latest; baseAt = now }
-            val target = base + ((now - baseAt) / 1e9).coerceAtMost(0.30)
+            val target = base + ((now - baseAt) / 1e9).coerceAtMost(1.20)
             // Never step back for a tiny correction; do jump for a real seek
             shown.doubleValue = if (target < shown.doubleValue && shown.doubleValue - target < 0.12) shown.doubleValue else target
           }
@@ -57,6 +67,40 @@ fun rememberSmoothTime(time: Double, playing: Boolean): DoubleState {
     LaunchedEffect(playing, time) { if (!playing) shown.doubleValue = time }
     return shown
 }
+
+/**
+ * The song's position for what creeps along: a progress bar, a counter, the pointer of a dial. It moves five times a second,
+ * where everything else hears of each second only. Read it while drawing, or in something small. Out of sight it is [still],
+ * and while Aura is closed it waits.
+ */
+@Composable
+internal fun rememberPosition(controller: AuraController, still: Double): DoubleState {
+    val at = remember { mutableDoubleStateOf(still) }
+    val seen = LocalSeen.current
+    val life = LocalLifecycleOwner.current
+    LaunchedEffect(controller, seen, life) {
+        if (seen) life.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            controller.moveOn()
+            controller.uiState.map { it.currentTime to it.isPlaying }.distinctUntilChanged().collectLatest { (time, playing) ->
+                at.doubleValue = time
+                if (!playing) return@collectLatest
+                val from = SystemClock.elapsedRealtime()
+                // A little longer than a second, in case the news is late
+                repeat(6) {
+                    delay(200)
+                    Standstill.wait()
+                    if (controller.isScrubbing) return@collectLatest
+                    at.doubleValue = time + (SystemClock.elapsedRealtime() - from) / 1000.0
+                }
+            }
+        }
+    }
+    LaunchedEffect(still, seen) { if (!seen) at.doubleValue = still }
+    return at
+}
+
+/** How far through a song of [duration] seconds this is, from 0 to 1. */
+internal fun Double.partOf(duration: Double): Float = (this / max(1.0, duration)).toFloat().coerceIn(0f, 1f)
 
 /** One line of lyrics whose words light up from their reading side as they are sung. Works right-to-left too. */
 @Composable

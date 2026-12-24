@@ -94,6 +94,7 @@ import com.aura.foldmusic.services.LyricsService
 import com.aura.foldmusic.services.SpotifyLibraryState
 import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.ui.components.Spill
+import com.aura.foldmusic.ui.components.rememberPosition
 import com.aura.foldmusic.ui.screens.SyncedLyricsView
 import com.aura.foldmusic.ui.screens.canLike
 import com.aura.foldmusic.ui.screens.decks.DeckTexture
@@ -119,6 +120,7 @@ fun LibraryView(state: AuraUiState, controller: AuraController, isUnfolded: Bool
         (listOfNotNull(state.currentTrack) + state.upcomingTracks).distinctBy { it.id }
     }
     val live = controller.uiState.collectAsStateWithLifecycle()
+    val position = rememberPosition(controller, state.currentTime)
     var show by rememberSaveable { mutableStateOf(false) }
     var ipod by rememberSaveable { mutableStateOf(false) }
     val month by controller.stats.month.collectAsStateWithLifecycle()
@@ -163,7 +165,7 @@ fun LibraryView(state: AuraUiState, controller: AuraController, isUnfolded: Bool
     Spill(gs.libraryDark, { if (it) Color(0xFF141517) else Color.White }) { dark ->
         CompositionLocalProvider(LocalLook provides if (dark) DarkLook else ClassicLook) {
             LibraryContent(
-                library, queue, now, { live.value.currentTime }, actions, isUnfolded, controller.haptics, gs.hapticControls, smart = smart,
+                library, queue, now, { position.doubleValue }, actions, isUnfolded, controller.haptics, gs.hapticControls, smart = smart,
                 chosen = if (isUnfolded) gs.libraryLayout else null, art = gs.libraryArt, lyrics = gs.libraryLyrics, ipodIsUp = ipod
             ) { m ->
                 // Out of sight, the words wait where they are

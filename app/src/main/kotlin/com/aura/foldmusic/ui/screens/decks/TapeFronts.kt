@@ -334,10 +334,11 @@ internal fun DrawScope.innerShade(corner: Float, strength: Float = 0.45f) {
 
 /** Three number wheels. The last one creeps round with the tape and carries the others over. */
 @Composable
-internal fun TapeCounter(design: CassetteDesign, value: Float, modifier: Modifier, accent: Color = design.accent) {
+internal fun TapeCounter(design: CassetteDesign, value: () -> Float, modifier: Modifier, accent: Color = design.accent) {
     val measurer = rememberTextMeasurer()
-    val shown by animateFloatAsState(value, tween(130, easing = androidx.compose.animation.core.LinearEasing), label = "counter")
-    Box(modifier.semantics { contentDescription = "Tape counter ${value.toInt()}" }.drawWithCache {
+    val now = value()
+    val shown by animateFloatAsState(now, tween(130, easing = androidx.compose.animation.core.LinearEasing), label = "counter")
+    Box(modifier.semantics { contentDescription = "Tape counter ${now.toInt()}" }.drawWithCache {
         val h = size.height
         // White wheels with dark numbers on the white player, dark wheels everywhere else
         val pale = design == CassetteDesign.WHITE
@@ -573,9 +574,9 @@ private fun HoleMeter(design: CassetteDesign, motion: TapeMotion, modifier: Modi
 
 /** The black player shows everything on one glowing display: the counter, both levels, the words and the time. */
 @Composable
-internal fun GlowPanel(design: CassetteDesign, state: AuraUiState, notice: String?, sideB: Boolean, motion: TapeMotion, counter: Float, modifier: Modifier, onConnect: () -> Unit) {
+internal fun GlowPanel(design: CassetteDesign, state: AuraUiState, notice: String?, sideB: Boolean, motion: TapeMotion, counter: () -> Float, modifier: Modifier, onConnect: () -> Unit) {
     val glow = design.glassInk
-    BoxWithConstraints(modifier.semantics { contentDescription = "Tape counter ${counter.toInt()}" }.drawBehind {
+    BoxWithConstraints(modifier.semantics { contentDescription = "Tape counter ${counter().toInt()}" }.drawBehind {
         val corner = size.height * 0.055f
         inset(Brush.verticalGradient(listOf(design.glass, design.glass.lighter(0.05f))), corner, design.edge)
         // The glass itself glows a little where something is lit
@@ -591,7 +592,7 @@ internal fun GlowPanel(design: CassetteDesign, state: AuraUiState, notice: Strin
             Row(Modifier.fillMaxWidth().height(h * 0.27f), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.width(h * 0.42f)) {
                     Text("COUNTER", style = small.copy(fontSize = at(0.048f), lineHeight = at(0.058f), letterSpacing = 1.sp))
-                    Text("%03d".format(Locale.US, counter.toInt()), color = glow, style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = at(0.17f), lineHeight = at(0.19f), fontWeight = FontWeight.Bold, shadow = halo))
+                    Digits(counter, TextStyle(color = glow, fontFamily = FontFamily.Monospace, fontSize = at(0.17f), lineHeight = at(0.19f), fontWeight = FontWeight.Bold, shadow = halo))
                 }
                 Bars(design, motion, Modifier.weight(1f).fillMaxHeight())
             }
@@ -663,6 +664,10 @@ internal fun TapeDisplay(design: CassetteDesign, state: AuraUiState, notice: Str
     }
 }
 
+/** By itself, so that nothing around it is put together again as it counts. */
+@Composable
+private fun Digits(counter: () -> Float, style: TextStyle) = Text("%03d".format(Locale.US, counter().toInt()), style = style)
+
 /** The line that is sung, word by word, or the title. */
 @Composable
 private fun Words(state: AuraUiState, notice: String?, style: TextStyle, unsung: Float) {
@@ -709,7 +714,7 @@ internal fun NoMusic(state: AuraUiState, notice: String?, ink: Color, h: Dp, onC
 
 /** The counter, and beside it the meters that belong to this player. */
 @Composable
-internal fun TapeLevels(design: CassetteDesign, motion: TapeMotion, colors: List<Color>, counter: Float, gap: Dp, modifier: Modifier) = Row(modifier, Arrangement.spacedBy(gap)) {
+internal fun TapeLevels(design: CassetteDesign, motion: TapeMotion, colors: List<Color>, counter: () -> Float, gap: Dp, modifier: Modifier) = Row(modifier, Arrangement.spacedBy(gap)) {
     TapeCounter(design, counter, Modifier.fillMaxHeight().aspectRatio(1.567f), design.light(colors))
     TapeMeters(design, motion, colors, gap, Modifier.weight(1f).fillMaxHeight())
 }

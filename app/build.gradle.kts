@@ -25,6 +25,9 @@ android {
         val clientId = if (providers.gradleProperty("shared").isPresent) "" else own("spotify.clientId")
         require(clientId.isEmpty() || clientId.matches(Regex("[0-9a-fA-F]{32}"))) { "spotify.clientId in local.properties should be 32 letters and numbers" }
         resValue("string", "spotify_client_id", clientId)
+
+        // Every phone Aura is for has a processor of this kind
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     // The release key lives outside this folder. Without one, the debug key of this computer signs.
@@ -48,6 +51,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_21
     }
     lint { checkReleaseBuilds = false }
+    // Aura speaks English, so the libraries need no other language either
+    androidResources { localeFilters += "en" }
     buildFeatures {
         compose = true
         aidl = false
@@ -59,6 +64,8 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // Only for Kotlin's reflection and for debuggers, which Aura has no use for
+            excludes += listOf("**/*.kotlin_builtins", "DebugProbesKt.bin", "kotlin-tooling-metadata.json", "META-INF/*.version")
         }
     }
 }

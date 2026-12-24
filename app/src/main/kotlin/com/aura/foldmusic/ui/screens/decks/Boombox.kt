@@ -46,6 +46,8 @@ import com.aura.foldmusic.models.formatPlaybackTime
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.LocalSeen
+import com.aura.foldmusic.ui.components.partOf
+import com.aura.foldmusic.ui.components.rememberPosition
 import com.aura.foldmusic.ui.screens.SyncedLyricsView
 import kotlin.math.max
 import kotlin.math.min
@@ -71,7 +73,8 @@ private fun Boombox(state: AuraUiState, controller: AuraController, tape: TapeTr
     val colors = remember(state.albumPalette) { printed(state.albumPalette) }
     val (notice, changeLook) = rememberTapeLook(design, controller)
     val mixtape = mixtapeIn(state, controller)
-    val counter = TapeGeometry.counter((state.currentTime / max(1.0, state.duration)).toFloat().coerceIn(0f, 1f))
+    val position = rememberPosition(controller, state.currentTime)
+    val counter = { TapeGeometry.counter(position.doubleValue.partOf(state.duration)) }
     val ink = if (design == CassetteDesign.HIFI) design.ink else design.ink.copy(alpha = 0.88f)
     val metal = if (design == CassetteDesign.HIFI) Color(0xFF8A8D93) else Color(0xFFD4D7DB)
     val light = design.light(colors)

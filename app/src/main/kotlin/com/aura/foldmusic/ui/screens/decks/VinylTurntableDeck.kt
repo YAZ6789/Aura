@@ -105,6 +105,8 @@ import com.aura.foldmusic.ui.components.AuraImageCache
 import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.ui.components.artSpot
 import com.aura.foldmusic.ui.components.paced
+import com.aura.foldmusic.ui.components.partOf
+import com.aura.foldmusic.ui.components.rememberPosition
 import com.aura.foldmusic.ui.screens.CoversView
 import com.aura.foldmusic.ui.screens.HeartKey
 import com.aura.foldmusic.ui.screens.ShelfMotion
@@ -227,7 +229,8 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, at: DeckP
     val art = remember(face) { face?.takeIf { !it.isRecycled }?.asImageBitmap() }
     val onPlatter = swap.place == RecordPlace.PLATTER
 
-    val progress = (state.currentTime / max(1.0, state.duration)).toFloat().coerceIn(0f, 1f)
+    val progress = state.currentTime.partOf(state.duration)
+    val position = rememberPosition(controller, state.currentTime)
     val spin = remember { mutableFloatStateOf(0f) }
     var scratching by remember { mutableStateOf(false) }
     var draggedArm by remember { mutableStateOf<Float?>(null) }
@@ -387,7 +390,7 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, at: DeckP
                     Box(Modifier.weight(1f).height(4.dp).drawBehind {
                         val r = CornerRadius(size.height / 2)
                         drawRoundRect(design.ink.copy(alpha = 0.18f), cornerRadius = r)
-                        drawRoundRect(if (design == TurntableDesign.MIDNIGHT) glow else design.accent, size = Size(size.width * progress, size.height), cornerRadius = r)
+                        drawRoundRect(if (design == TurntableDesign.MIDNIGHT) glow else design.accent, size = Size(size.width * position.doubleValue.partOf(state.duration), size.height), cornerRadius = r)
                     })
                     PanelText("-" + formatPlaybackTime(max(0.0, state.duration - state.currentTime)), design.inkSoft, 12f, FontWeight.Medium)
                 }

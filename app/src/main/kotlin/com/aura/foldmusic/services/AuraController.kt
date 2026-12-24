@@ -69,7 +69,8 @@ class AuraController(private val context: Context) {
         const val MONTH = "aura:month"
         const val SMART = "aura:smart"
         /** The longest the shown time stands still while music plays. */
-        const val STEP_MS = 200L
+        const val STEP_MS = 1000L
+        const val AWAY_MS = 4000L
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + TroubleLog.catcher)
@@ -101,7 +102,8 @@ class AuraController(private val context: Context) {
     /** Counts what was asked to be played, so an answer that comes back late gives way to a later choice. */
     private var asked = 0
     private var lastExternalTrackKey = ""
-    private var isScrubbing = false
+    var isScrubbing = false
+        private set
     private val clock = SongClock()
 
     private var ignorePlayerUntilMs = 0L
@@ -214,16 +216,21 @@ class AuraController(private val context: Context) {
     /** The lights follow the words, or their dot in Settings does. */
     private fun wantsAccents(s: AuraUiState) = s.glowSettings.beatReactivityMode == BeatReactivityMode.ACCENTS || s.showSettingsSheet
 
-    /** Milliseconds until something on screen has to change: the next line or word, or the clock moving on a little. */
+    /**
+     * Milliseconds until something on screen has to change: the next second, or the next line; on the tape player, whose
+     * display lights up each word, also the next word. What creeps along in between looks after itself: `rememberPosition`.
+     */
     private fun untilNext(s: AuraUiState): Long {
-        if (!s.areLyricsTimed || s.currentLyrics.isEmpty()) return STEP_MS
+        val here = clock.now()
+        val second = (1000 - (here * 1000).toLong().mod(1000L) + 6).coerceIn(16L, STEP_MS)
+        if (!s.areLyricsTimed || s.currentLyrics.isEmpty()) return second
         val shift = s.lyricOffset + s.glowSettings.lyricDelay
-        val t = clock.now() + shift
+        val t = here + shift
         val next = s.currentLyrics.indexOfFirst { it.timestamp - 0.10 > t }
         val line = s.currentLyrics.getOrNull(if (next < 0) s.currentLyrics.lastIndex else next - 1)
-        val word = line?.words?.firstOrNull { it.startTime - 0.05 > t }?.let { it.startTime - 0.05 } ?: Double.MAX_VALUE
+        val word = line?.takeIf { halfFolded || s.deck == CoverDeckStyle.CASSETTE }?.words?.firstOrNull { it.startTime - 0.05 > t }?.let { it.startTime - 0.05 } ?: Double.MAX_VALUE
         val at = min(word, if (next < 0) Double.MAX_VALUE else s.currentLyrics[next].timestamp - 0.10)
-        return if (at == Double.MAX_VALUE) STEP_MS else (((at - t) * 1000).toLong() + 6).coerceIn(16L, STEP_MS)
+        return if (at == Double.MAX_VALUE) second else (((at - t) * 1000).toLong() + 6).coerceIn(16L, second)
     }
 
     private fun startLoops() {
@@ -231,23 +238,31 @@ class AuraController(private val context: Context) {
         // Sleeps altogether while nothing plays, and takes it slowly while nobody is watching.
         scope.launch {
             var last = SystemClock.elapsedRealtime()
+            var fading = false
             while (isActive) {
                 val before = _uiState.value
                 val pausing = !before.isPlaying || !before.hasActiveTrack
                 val standInBeat = wantsBeat(before) && !before.isScreenOff && (!beatEngine.isRunning || !beatEngine.hearsNow())
-                delay(
-                    when {
-                        pausing || standInBeat -> 100L
-                        !isWatched(before) -> 1000L
-                        else -> untilNext(before)
-                    }
-                )
+                val due = untilNext(before)
+                val watched = isWatched(before)
+                val wait = when {
+                    pausing -> 100L
+                    standInBeat || fading -> min(due, 100L)
+                    wantsBeat(before) -> if (watched) min(due, 200L) else STEP_MS // so that it is noticed soon when the music can't be heard anymore
+                    watched -> due
+                    else -> AWAY_MS
+                }
+                // Sooner when something changes: paused, moved to another spot, looked at again, or lights that want to hear the music
+                withTimeoutOrNull(wait) {
+                    _uiState.first { it.isPlaying != before.isPlaying || it.currentTime != before.currentTime || isWatched(it) != watched || wantsBeat(it) != wantsBeat(before) }
+                }
                 val s = _uiState.value
                 val now = SystemClock.elapsedRealtime()
                 val gone = (now - last) / 1000.0
                 last = now
-                val track = s.currentTrack
-                if (!s.isPlaying || track == null) {
+                // Whatever has changed since, until now it was this song. A long gap means the phone slept, and nothing is known about that time
+                if (!pausing && !isScrubbing) before.currentTrack?.let { stats.hear(it, gone.coerceAtMost(5.0), before.currentTime) }
+                if (!s.isPlaying || s.currentTrack == null) {
                     stats.save()
                     if (beatEngine.isRunning) beatEngine.stop()
                     if (LiveBeat.fade()) continue
@@ -255,20 +270,18 @@ class AuraController(private val context: Context) {
                     last = SystemClock.elapsedRealtime()
                     continue
                 }
-                // A long gap means the phone slept, and nothing is known about that time
-                if (!isScrubbing) stats.hear(track, gone.coerceAtMost(5.0), s.currentTime)
                 val own = s.activeSource == MusicSourceKind.LOCAL_FILES
-                if (!isScrubbing) {
+                if (!isScrubbing && wait >= due) { // the screens are only told when there is something new to show
                     if (own) clock.set(localPlayer.currentTimeSeconds())
-                    val at = clock.now()
-                    _uiState.update { it.copy(currentTime = if (own) at else at.coerceIn(0.0, it.duration)) }
+                    moveOn()
                 }
                 if (wantsBeat(s)) {
                     beatEngine.startIfNeeded(if (own) localPlayer.audioSessionId else 0) // nothing to do while it listens to the right one
                     if (!beatEngine.hearsNow()) keepTime(now)
+                    fading = false
                 } else {
                     if (beatEngine.isRunning) beatEngine.stop()
-                    LiveBeat.fade()
+                    fading = LiveBeat.fade()
                 }
             }
         }
@@ -456,6 +469,7 @@ class AuraController(private val context: Context) {
         if (s.activeSource == MusicSourceKind.LOCAL_FILES) {
             if (s.isPlaying) {
                 localPlayer.pause()
+                moveOn()
                 _uiState.update { it.copy(isPlaying = false) }
             } else {
                 localPlayerPlay()
@@ -470,7 +484,8 @@ class AuraController(private val context: Context) {
         } else {
             dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
         }
-        clock.set(s.currentTime, if (s.isPlaying) 0f else 1f)
+        moveOn()
+        clock.set(_uiState.value.currentTime, if (s.isPlaying) 0f else 1f)
         _uiState.update { it.copy(isPlaying = !it.isPlaying) }
     }
 
@@ -514,8 +529,14 @@ class AuraController(private val context: Context) {
     }
 
     fun beginScrubbing() {
+        moveOn()
         isScrubbing = true
     }
+
+    /** Tells the screens the exact spot, which they otherwise only know to the second. For whatever has just come into sight. */
+    fun moveOn() = _uiState.update { if (it.isPlaying && it.hasActiveTrack && !isScrubbing) it.copy(currentTime = exactly(it)) else it }
+
+    private fun exactly(s: AuraUiState) = if (s.activeSource == MusicSourceKind.LOCAL_FILES) localPlayer.currentTimeSeconds() else clock.now().coerceIn(0.0, s.duration)
 
     fun scrubPreview(ratio: Float) {
         val dur = _uiState.value.duration
@@ -525,6 +546,7 @@ class AuraController(private val context: Context) {
     /** Whatever was being dragged is gone, or the song changed under it: let the clock run again, without moving. */
     fun cancelScrubbing() {
         isScrubbing = false
+        moveOn()
     }
 
     fun endScrubbing(ratio: Float) {
@@ -990,7 +1012,7 @@ class AuraController(private val context: Context) {
         if (front) {
             AuraOverlayService.forgive()
             // Aura is being looked at, so the screen is on, whatever was heard about it last
-            _uiState.update { it.copy(isScreenOff = false, volume = readSystemVolume(), currentTime = if (it.isPlaying && it.activeSource != MusicSourceKind.LOCAL_FILES) clock.now().coerceIn(0.0, it.duration) else it.currentTime) }
+            _uiState.update { it.copy(isScreenOff = false, volume = readSystemVolume(), currentTime = if (it.isPlaying) exactly(it) else it.currentTime) }
         } else _uiState.update { it.copy(isCurrentlyUnfolded = overlays.isOpen()) }
         arrangeLights()
     }

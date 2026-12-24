@@ -24,7 +24,8 @@ import androidx.compose.ui.unit.min
 import com.aura.foldmusic.models.CoverDeckStyle
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
-import kotlin.math.max
+import com.aura.foldmusic.ui.components.partOf
+import com.aura.foldmusic.ui.components.rememberPosition
 
 /** The closed Fold 8 as a portable tape player: the cassette in its door on top, the keys below. */
 @Composable
@@ -35,14 +36,14 @@ fun CassetteTapeDeck(state: AuraUiState, controller: AuraController, onTable: Bo
     val mixtape = mixtapeIn(state, controller)
     val tape = rememberTape(state, controller)
     val motion = tape.motion
-    val progress = (state.currentTime / max(1.0, state.duration)).toFloat().coerceIn(0f, 1f)
+    val position = rememberPosition(controller, state.currentTime)
+    val counter = { TapeGeometry.counter(position.doubleValue.partOf(state.duration)) }
     val colors = remember(state.albumPalette) { printed(state.albumPalette) }
 
     val (notice, changeLook) = rememberTapeLook(design, controller)
 
     val controls: @Composable (Modifier, Dp) -> Unit = { modifier, unit ->
         val connect = { haptics.mechanicalClick(on); controller.connectSpotify() }
-        val counter = TapeGeometry.counter(progress)
         Column(modifier, verticalArrangement = Arrangement.SpaceBetween) {
             if (design.front == TapeFront.GLOW) GlowPanel(design, state, notice, tape.isSideB, motion, counter, Modifier.fillMaxWidth().height(unit * 0.385f), connect)
             else {

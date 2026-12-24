@@ -1,7 +1,5 @@
 package com.aura.foldmusic.ui.components
 
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -16,14 +14,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -70,7 +73,7 @@ fun GlassCircleButton(
  */
 @Composable
 fun LiquidScrubber(
-    progress: Float,
+    progress: () -> Float,
     accentColor: Color = Color.White,
     barHeight: Dp = 5.dp,
     onScrubBegan: () -> Unit = {},
@@ -82,11 +85,11 @@ fun LiquidScrubber(
 ) {
     var widthPx by remember { mutableFloatStateOf(1f) }
     var isDragging by remember { mutableStateOf(false) }
-    var dragRatio by remember { mutableFloatStateOf(progress) }
+    var dragRatio by remember { mutableFloatStateOf(0f) }
     val cancelled by rememberUpdatedState(onScrubCancelled)
     DisposableEffect(Unit) { onDispose { if (isDragging) cancelled() } }
 
-    val displayed = (if (isDragging) dragRatio else progress).coerceIn(0f, 1f)
+    val latest by rememberUpdatedState(progress)
     val animatedHeight by animateDpAsState(
         targetValue = if (isDragging) barHeight + 3.dp else barHeight,
         animationSpec = spring(stiffness = 380f),
@@ -133,25 +136,12 @@ fun LiquidScrubber(
                 )
             }
     ) {
-        // Track
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(animatedHeight)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.20f))
-        )
-        // Filled luminous bar
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(displayed.coerceAtLeast(0.02f))
-                .height(animatedHeight)
-                .clip(CircleShape)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(accentColor.copy(alpha = 0.88f), Color.White)
-                    )
-                )
-        )
+        // The track and the light that fills it, which only have to be drawn again as the song goes on
+        Box(Modifier.fillMaxWidth().height(animatedHeight).drawBehind {
+            val round = CornerRadius(size.height / 2)
+            drawRoundRect(Color.White.copy(alpha = 0.20f), cornerRadius = round)
+            val filled = size.width * (if (isDragging) dragRatio else latest()).coerceIn(0.02f, 1f)
+            drawRoundRect(Brush.horizontalGradient(listOf(accentColor.copy(alpha = 0.88f), Color.White), 0f, filled), size = Size(filled, size.height), cornerRadius = round)
+        })
     }
 }

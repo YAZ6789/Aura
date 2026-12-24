@@ -1,22 +1,5 @@
 package com.aura.foldmusic.ui.screens.decks
 
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.IntOffset
-import com.aura.foldmusic.ui.components.AuraIcon
-import com.aura.foldmusic.ui.components.AuraIcons
-import com.aura.foldmusic.ui.components.LocalSeen
-import androidx.compose.runtime.mutableFloatStateOf
-import kotlinx.coroutines.delay
-import kotlin.math.cos
-import kotlin.math.PI
-import com.aura.foldmusic.ui.components.paced
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -46,20 +29,29 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,21 +70,31 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aura.foldmusic.models.CoverDeckStyle
 import com.aura.foldmusic.models.formatPlaybackTime
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.services.BatteryStatus
+import com.aura.foldmusic.ui.components.AuraIcon
+import com.aura.foldmusic.ui.components.AuraIcons
+import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.ui.components.LyricSweep
 import com.aura.foldmusic.ui.components.artSpot
+import com.aura.foldmusic.ui.components.paced
 import com.aura.foldmusic.ui.components.rememberSmoothTime
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlinx.coroutines.delay
 
 // Everything in this file is laid out on the real iPod's own screen (320 x 240 pixels, or 240 x 320 on the
 // tall nano) and scaled up by the deck, so 1.dp here is one iPod pixel on any Fold.
@@ -399,7 +401,7 @@ internal fun LcdNowPlaying(
     art: ImageBitmap?,
     palette: List<Color>,
     scrubbing: Boolean,
-    ratio: Float,
+    ratio: () -> Float,
     volume: Float?,
     /** Null when the song can't be liked. */
     onLike: (() -> Unit)?
@@ -485,13 +487,15 @@ internal fun lcdStyle(size: Int, align: TextAlign = TextAlign.Start) =
     TextStyle(fontSize = size.sp, lineHeight = (size * 1.22f).sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.SansSerif, textAlign = align)
 
 @Composable
-private fun LcdBar(theme: LcdTheme, state: AuraUiState, scrubbing: Boolean, ratio: Float, volume: Float?) {
-    val left = if (volume != null) "Vol" else formatPlaybackTime(ratio * state.duration)
-    val right = if (volume != null) "${(volume * 100).toInt()}" else "-" + formatPlaybackTime((1f - ratio) * state.duration)
+private fun LcdBar(theme: LcdTheme, state: AuraUiState, scrubbing: Boolean, ratio: () -> Float, volume: Float?) {
+    val live by rememberUpdatedState(ratio)
+    val second by remember(state.duration) { derivedStateOf { floor(live() * state.duration + 0.001) } }
+    val left = if (volume != null) "Vol" else formatPlaybackTime(second)
+    val right = if (volume != null) "${(volume * 100).toInt()}" else "-" + formatPlaybackTime((state.duration - second - 0.001).coerceAtLeast(0.0))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         LcdText(left, theme.ink, 13)
         Canvas(Modifier.weight(1f).height(14.dp)) {
-            val v = (volume ?: ratio).coerceIn(0f, 1f)
+            val v = (volume ?: live()).coerceIn(0f, 1f)
             val inset = 2.dp.toPx()
             val bar = Size(size.width, size.height - inset * 2)
             val at = Offset(0f, inset)

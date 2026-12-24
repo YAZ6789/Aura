@@ -39,6 +39,7 @@ import com.aura.foldmusic.services.LiveBeat
 import com.aura.foldmusic.services.Mixtape
 import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.ui.components.paced
+import com.aura.foldmusic.ui.components.partOf
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -197,7 +198,7 @@ internal fun rememberTape(state: AuraUiState, controller: AuraController): TapeT
 /** The cassette in a machine: tap it to turn it over, turn a reel to move through the song. */
 @Composable
 internal fun CassetteInDoor(design: CassetteDesign, state: AuraUiState, tape: TapeTransport, mixtape: Mixtape?, width: Dp, spot: String) {
-    val progress = (state.currentTime / max(1.0, state.duration)).toFloat().coerceIn(0f, 1f)
+    val progress = state.currentTime.partOf(state.duration)
     Box(
         Modifier
             .size(width, width * TapeGeometry.HEIGHT)

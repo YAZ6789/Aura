@@ -127,6 +127,8 @@ import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.ui.components.MotionArtworkView
 import com.aura.foldmusic.ui.components.Symbols
 import com.aura.foldmusic.ui.components.artSpot
+import com.aura.foldmusic.ui.components.partOf
+import com.aura.foldmusic.ui.components.rememberPosition
 import com.aura.foldmusic.ui.screens.decks.CassetteTapeDeck
 import com.aura.foldmusic.ui.screens.decks.DeckPlace
 import com.aura.foldmusic.ui.screens.decks.VinylTurntableDeck
@@ -812,6 +814,7 @@ internal fun StageControlsBlock(
     onOpen: (MusicPlace) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val position = rememberPosition(controller, state.currentTime)
     Column(
         horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -843,7 +846,7 @@ internal fun StageControlsBlock(
 
         Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth()) {
             LiquidScrubber(
-                progress = if (state.duration > 0) (state.currentTime / state.duration).toFloat() else 0f,
+                progress = { position.doubleValue.partOf(state.duration) },
                 accentColor = accent,
                 barHeight = 6.dp,
                 onScrubBegan = { controller.beginScrubbing() },
@@ -878,7 +881,7 @@ internal fun StageControlsBlock(
         if (showVolume) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Icon(Symbols.VolumeDown, null, tint = Color.White.copy(alpha = 0.60f), modifier = Modifier.size(16.dp))
             LiquidScrubber(
-                progress = state.volume,
+                progress = { state.volume },
                 accentColor = Color.White,
                 barHeight = 4.5.dp,
                 onScrubChanged = { controller.updateVolume(it) },

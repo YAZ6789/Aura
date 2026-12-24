@@ -1,16 +1,6 @@
 package com.aura.foldmusic.ui.screens.decks
 
-import com.aura.foldmusic.versionOf
-import com.aura.foldmusic.models.Track
-import com.aura.foldmusic.ui.components.LocalSeen
 import android.os.SystemClock
-import androidx.compose.runtime.produceState
-import com.aura.foldmusic.services.HeardMonth
-import com.aura.foldmusic.ui.components.AuraImageCache
-import com.aura.foldmusic.services.LyricsService
-import com.aura.foldmusic.ui.screens.asTrack
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.Dispatchers
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -38,10 +28,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -49,6 +39,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -87,11 +78,20 @@ import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import com.aura.foldmusic.models.SettingsCategory
+import com.aura.foldmusic.models.Track
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraMediaListenerService
 import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.services.HeardMonth
 import com.aura.foldmusic.services.LibraryCollection
+import com.aura.foldmusic.services.LyricsService
 import com.aura.foldmusic.services.SpotifyLibrary
+import com.aura.foldmusic.ui.components.AuraImageCache
+import com.aura.foldmusic.ui.components.LocalSeen
+import com.aura.foldmusic.ui.components.partOf
+import com.aura.foldmusic.ui.components.rememberPosition
+import com.aura.foldmusic.ui.screens.asTrack
+import com.aura.foldmusic.versionOf
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -99,9 +99,11 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal enum class IpodScreen {
     MENU, MUSIC, PLAYLISTS, ALBUMS, ARTISTS, SONGS, COVER_FLOW, NOW_PLAYING, LYRICS, UP_NEXT,
@@ -165,13 +167,15 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
     val clicker = remember(settings.wheelClickSound) { if (settings.wheelClickSound) IpodClicker() else null }
     DisposableEffect(clicker) { onDispose { clicker?.release() } }
 
-    val liveRatio = (state.currentTime / max(1.0, state.duration)).toFloat().coerceIn(0f, 1f)
+    val position = rememberPosition(controller, state.currentTime)
+    fun liveRatio() = position.doubleValue.partOf(state.duration)
     val upcoming = state.upcomingTracks
 
     LaunchedEffect(state.volume, volumeShown) { if (!volumeShown) volume = state.volume }
     LaunchedEffect(volumeTick) { if (volumeTick > 0) { volumeShown = true; delay(1800); volumeShown = false } }
     LaunchedEffect(browseTick) { if (browseTick > 0) { browsing = true; delay(4500); browsing = false } }
     LaunchedEffect(letterTick) { if (letterTick > 0) { letterShown = true; delay(550); letterShown = false } }
+    LaunchedEffect(page) { controller.moveOn() }
     LaunchedEffect(state.activeLyricIndex, browsing, page) {
         if (page.screen == IpodScreen.LYRICS && !browsing) state.activeLyricIndex?.let { page.index = it }
     }
@@ -356,7 +360,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
                 page.index = moved(page.index, step, state.currentLyrics.lastIndex)
             }
             IpodScreen.NOW_PLAYING -> if (scrubbing) {
-                if (!scrubActive) { scrubActive = true; scrubRatio = liveRatio; controller.beginScrubbing() }
+                if (!scrubActive) { scrubActive = true; scrubRatio = liveRatio(); controller.beginScrubbing() }
                 scrubRatio = (scrubRatio + step * (0.006f + speed * 0.02f)).coerceIn(0f, 1f)
                 controller.scrubPreview(scrubRatio)
             } else {
@@ -432,7 +436,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
             Key.NEXT, Key.PREVIOUS -> {
                 if (!state.hasActiveTrack) return false
                 controller.beginScrubbing()
-                scrubRatio = liveRatio
+                scrubRatio = liveRatio()
                 scrubActive = true
                 wind = scope.launch {
                     var step = 0
@@ -472,7 +476,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
                     when (shown.screen) {
                         IpodScreen.NOW_PLAYING -> if (state.hasActiveTrack) {
                             LcdNowPlaying(
-                                theme, state, art, palette, scrubbing || scrubActive, if (scrubActive) scrubRatio else liveRatio, volume.takeIf { volumeShown && !scrubbing },
+                                theme, state, art, palette, scrubbing || scrubActive, { if (scrubActive) scrubRatio else liveRatio() }, volume.takeIf { volumeShown && !scrubbing },
                                 onLike = if (library.isLoggedIn && controller.canLike(state)) controller::toggleLike else null
                             )
                         } else {

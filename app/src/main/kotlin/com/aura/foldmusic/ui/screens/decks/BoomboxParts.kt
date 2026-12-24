@@ -34,7 +34,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +68,8 @@ import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.services.HeardMonth
 import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
+import com.aura.foldmusic.ui.components.partOf
+import com.aura.foldmusic.ui.components.rememberPosition
 import com.aura.foldmusic.ui.screens.canLike
 import com.aura.foldmusic.ui.screens.library.translate
 import com.aura.foldmusic.ui.screens.likeWords
@@ -155,12 +156,12 @@ internal fun TapeRack(state: AuraUiState, controller: AuraController, open: Bool
 internal fun SongDial(state: AuraUiState, controller: AuraController, ink: Color, pointer: Color, modifier: Modifier) {
     val on = state.glowSettings.hapticControls
     val measurer = rememberTextMeasurer()
-    val at by rememberUpdatedState((state.currentTime / max(1.0, state.duration)).toFloat().coerceIn(0f, 1f))
+    val position = rememberPosition(controller, state.currentTime)
     val minutes = (state.duration / 60).toInt()
     val every = if (minutes > 20) 10 else if (minutes > 8) 2 else 1
     Box(modifier.semantics {
         contentDescription = "Song position"
-        progressBarRangeInfo = ProgressBarRangeInfo(at, 0f..1f)
+        progressBarRangeInfo = ProgressBarRangeInfo(state.currentTime.partOf(state.duration), 0f..1f)
         setProgress { controller.seekTo(it.coerceIn(0f, 1f) * state.duration); true }
     }.pointerInput(controller) {
         awaitEachGesture {
@@ -201,7 +202,7 @@ internal fun SongDial(state: AuraUiState, controller: AuraController, ink: Color
                 drawLine(ink.copy(alpha = if (i % 4 == 0) 0.90f else 0.45f), Offset(p, h * 0.30f), Offset(p, h * if (i % 4 == 0) 0.12f else 0.20f), h * 0.026f)
             }
             for ((t, p) in marks) drawText(t, topLeft = Offset((p - t.size.width / 2).coerceAtLeast(0f), h * 0.44f))
-            val p = w * at
+            val p = w * position.doubleValue.partOf(state.duration)
             translate(Offset(p - h * 0.35f, 0f)) { drawRect(glow, size = Size(h * 0.7f, h * 0.52f)) }
             drawRoundRect(pointer, Offset(p - h * 0.028f, 0f), Size(h * 0.056f, h * 0.52f), CornerRadius(h * 0.03f))
         }
