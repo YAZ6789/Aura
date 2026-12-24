@@ -428,7 +428,7 @@ private fun Modifier.stagePage() = clip(RoundedCornerShape(28.dp)).background(Co
     .border(0.8.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(28.dp))
 
 @Composable
-internal fun StageBackdropLayer(state: AuraUiState, accent: Color) {
+internal fun StageBackdropLayer(state: AuraUiState, accent: Color, moves: Boolean = true) {
     val gs = state.glowSettings
     val eco = gs.ecoModeOnBattery && state.batteryStatus.isOnBattery
     val covered = !LocalSeen.current
@@ -442,7 +442,8 @@ internal fun StageBackdropLayer(state: AuraUiState, accent: Color) {
                     preset = 4,
                     ecoMode = eco,
                     isPlaying = state.isPlaying,
-                    resting = covered
+                    resting = covered,
+                    still = !moves
                 )
                 Crossfade(state.currentArtwork, animationSpec = tween(900), label = "backdrop_art") { bmp ->
                 if (bmp != null && !bmp.isRecycled) {
@@ -461,7 +462,7 @@ internal fun StageBackdropLayer(state: AuraUiState, accent: Color) {
 
         StageBackgroundMode.CURATED_WALLPAPER -> {
             val wp = WallpaperCatalog.wallpaper(gs.selectedCuratedWallpaperId) ?: WallpaperCatalog.all.first()
-            WallpaperBackdrop(url = wp.imageUrl, state = state, accent = accent)
+            WallpaperBackdrop(url = wp.imageUrl, state = state, accent = accent, moves = moves)
         }
 
         StageBackgroundMode.MOTION_WALLPAPER -> {
@@ -474,28 +475,29 @@ internal fun StageBackdropLayer(state: AuraUiState, accent: Color) {
                     pieces = gs.wallpaperPieces.amount,
                     strength = gs.wallpaperStrength.toFloat(),
                     isPlaying = state.isPlaying,
-                    resting = covered
+                    resting = covered,
+                    still = !moves
                 )
                 Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.18f)))
             }
         }
 
         StageBackgroundMode.CUSTOM_IMAGE -> {
-            WallpaperBackdrop(url = gs.customWallpaperUri, state = state, accent = accent)
+            WallpaperBackdrop(url = gs.customWallpaperUri, state = state, accent = accent, moves = moves)
         }
     }
     }
 }
 
 @Composable
-private fun WallpaperBackdrop(url: String?, state: AuraUiState, accent: Color) {
+private fun WallpaperBackdrop(url: String?, state: AuraUiState, accent: Color, moves: Boolean) {
     Box(modifier = Modifier.fillMaxSize()) {
         if (!url.isNullOrBlank()) {
             MotionArtworkView(
                 bitmap = null,
                 imageUrl = url,
                 fallbackColors = state.activeGlowColors,
-                isPlaying = state.isPlaying,
+                isPlaying = state.isPlaying && moves,
                 enableMotion = true,
                 cornerRadius = 0.dp,
                 modifier = Modifier.fillMaxSize()
@@ -504,7 +506,8 @@ private fun WallpaperBackdrop(url: String?, state: AuraUiState, accent: Color) {
             AgslMotionBackdrop(
                 colors = state.activeGlowColors,
                 preset = 0,
-                isPlaying = state.isPlaying
+                isPlaying = state.isPlaying,
+                still = !moves
             )
         }
         if (state.glowSettings.wallpaperTintWithGlowColors) {
@@ -529,7 +532,7 @@ private fun WallpaperBackdrop(url: String?, state: AuraUiState, accent: Color) {
 
 /** The cover from edge to edge, melting into the background to the right or downwards. */
 @Composable
-internal fun FadingArt(state: AuraUiState, fadeDown: Boolean, modifier: Modifier, shade: @Composable () -> Unit = {}) {
+internal fun FadingArt(state: AuraUiState, fadeDown: Boolean, modifier: Modifier, moves: Boolean = true, shade: @Composable () -> Unit = {}) {
     Box(
         modifier
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
@@ -553,7 +556,7 @@ internal fun FadingArt(state: AuraUiState, fadeDown: Boolean, modifier: Modifier
             bitmap = state.currentArtwork,
             fallbackColors = state.activeGlowColors,
             isPlaying = state.isPlaying,
-            enableMotion = true,
+            enableMotion = moves,
             cornerRadius = 0.dp,
             modifier = Modifier.fillMaxSize()
         )

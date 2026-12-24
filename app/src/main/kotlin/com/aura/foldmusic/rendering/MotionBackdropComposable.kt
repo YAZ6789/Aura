@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.aura.foldmusic.models.RGBColor
+import kotlin.math.abs
 import kotlin.math.exp
 
 /**
@@ -38,6 +39,11 @@ class MotionBackdropView(context: Context) : View(context) {
     var resting = false
         set(value) { field = value; if (!value) wake() }
     var isPlaying = true
+    /** Chosen to stand still: only another color or look still eases in, and then nothing is drawn any more. */
+    var still = false
+        set(value) { field = value; if (shownStrength < 0f) pace = if (value) 0f else 1f }
+    private var pace = 1f
+    private var settled = false
 
     var targetColors: Array<FloatArray> = RGBColor.defaultPalette.map { it.floatArray }.toTypedArray()
     var preset: Int = MotionWallpaperShaders.SOFT_COLOR
@@ -59,7 +65,7 @@ class MotionBackdropView(context: Context) : View(context) {
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
-            looping = isAttachedToWindow && seen && !resting
+            looping = isAttachedToWindow && seen && !resting && !(still && settled)
             if (!looping) { drawnAt = 0L; return }
             // The soft ones move so slowly that half the frames look the same
             val slow = ecoMode || !isPlaying || !hasWindowFocus() || MotionWallpaperShaders.shrink(preset) >= 3f
@@ -71,7 +77,9 @@ class MotionBackdropView(context: Context) : View(context) {
         }
     }
 
-    private fun wake() {
+    /** Something about it may have changed. */
+    fun wake() {
+        settled = false
         if (looping || !isAttachedToWindow || !seen || resting) return
         looping = true
         Choreographer.getInstance().postFrameCallback(frameCallback)
@@ -103,23 +111,27 @@ class MotionBackdropView(context: Context) : View(context) {
         val now = SystemClock.elapsedRealtime()
         val dt = if (drawnAt == 0L) 0f else (now - drawnAt).coerceIn(0L, 100L) / 1000f
         drawnAt = now
-        time += dt
         fun part(seconds: Float) = 1f - exp(-dt / seconds)
+        pace += ((if (still) 0f else 1f) - pace) * part(0.5f)
+        time += dt * pace
         val turning = part(0.45f)
+        var left = 0f
         for (i in 0 until 4) {
             val t = if (i < targetColors.size) targetColors[i] else floatArrayOf(0.2f, 0.4f, 0.8f)
-            currentColors[i][0] += (t[0] - currentColors[i][0]) * turning
-            currentColors[i][1] += (t[1] - currentColors[i][1]) * turning
-            currentColors[i][2] += (t[2] - currentColors[i][2]) * turning
+            for (c in 0 until 3) {
+                left = maxOf(left, abs(t[c] - currentColors[i][c]))
+                currentColors[i][c] += (t[c] - currentColors[i][c]) * turning
+            }
         }
-        smoothedEnergy += (LiveBeat.energy - smoothedEnergy) * part(0.125f)
-        smoothedBass += (LiveBeat.bass - smoothedBass) * part(0.092f)
+        smoothedEnergy += (LiveBeat.energy * pace - smoothedEnergy) * part(0.125f)
+        smoothedBass += (LiveBeat.bass * pace - smoothedBass) * part(0.092f)
 
         shader.setFloatUniform("uResolution", w, h)
         shader.setFloatUniform("uTime", time)
         // New choices ease in, so you see what they do
         shownPieces = if (shownPieces < 0f) pieces else shownPieces + (pieces - shownPieces) * part(0.19f)
         shownStrength = if (shownStrength < 0f) strength else shownStrength + (strength - shownStrength) * part(0.15f)
+        settled = maxOf(left, abs(pieces - shownPieces), abs(strength - shownStrength)) < 0.004f && pace < 0.01f && smoothedEnergy < 0.01f && smoothedBass < 0.01f
         shader.setFloatUniform("uPieces", shownPieces)
         shader.setFloatUniform("uStrength", shownStrength)
         shader.setFloatUniform("uAudioEnergy", smoothedEnergy)
@@ -147,7 +159,8 @@ fun AgslMotionBackdrop(
     pieces: Float = 0.4f,
     strength: Float = 1f,
     isPlaying: Boolean = true,
-    resting: Boolean = false
+    resting: Boolean = false,
+    still: Boolean = false
 ) {
     AndroidView(
         factory = { ctx -> MotionBackdropView(ctx) },
@@ -161,7 +174,9 @@ fun AgslMotionBackdrop(
             view.pieces = pieces
             view.strength = strength
             view.isPlaying = isPlaying
+            view.still = still
             view.resting = resting
+            view.wake()
         },
         modifier = modifier.fillMaxSize()
     )

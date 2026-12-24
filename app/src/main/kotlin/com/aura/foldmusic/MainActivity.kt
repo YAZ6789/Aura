@@ -178,7 +178,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        controller.setFocused(hasFocus)
+        controller.setFocused(hasFocus || isInMultiWindowMode) // beside another app, Aura keeps its light to itself
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        controller.setLeaving(!isTopResumedActivity && !isInMultiWindowMode)
     }
 
     override fun onResume() {

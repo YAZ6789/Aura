@@ -40,9 +40,8 @@ class EdgeLightStateBox(val sound: Sound = Sound()) {
     @Volatile var place: Int = FULL
         set(value) { if (field != value) { field = value; wake() } }
 
-    /** Standing like a laptop, Aura draws the lights around the upper half itself and the full-screen layer rests. */
-    @Volatile var isLaptop: Boolean = false
-        set(value) { if (field != value) { field = value; wake() } }
+    /** How far it has moved: one for everybody who draws it. */
+    val motion = LightMotion(this)
 
     /** Views that rest while nothing is lit, and need to hear when the light moves again. */
     val watchers = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()

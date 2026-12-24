@@ -249,7 +249,7 @@ internal fun AboutPage(state: AuraUiState, controller: AuraController) {
     Group("Getting around") {
         Column(Modifier.findable("gestures").padding(horizontal = Edge), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Tip("Settings", "On the outer screen, hold any quiet part of a player. On the iPod, hold the center button.")
-            Tip("Change players", "On the outer screen, slide along the bottom edge. Or swipe up from it and hold to see them all.")
+            Tip("Change players", "On the outer screen, swipe up from the bottom edge and rest there. Then swipe through the players and tap the one you want.")
             Tip("Pick for later", "On the inner screen, leave a cover in front and close the phone. It starts to play.")
         }
     }

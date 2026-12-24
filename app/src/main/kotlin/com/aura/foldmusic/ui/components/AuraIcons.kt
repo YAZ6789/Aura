@@ -86,6 +86,8 @@ object AuraIcons {
         "Connect",
         "M10.2 13.8a4 4 0 0 0 5.65 0l3-3a4 4 0 0 0-5.65-5.65l-.9.9M13.8 10.2a4 4 0 0 0-5.65 0l-3 3a4 4 0 0 0 5.65 5.65l.9-.9"
     )
+    /** The light and the background of a player. */
+    val Lamp = AuraGlyph("Lamp", "M12 3.2a6.100 6.100 0 0 0-3.700 10.950c.6.500.900 1.100.900 1.800v1.050h5.600v-1.050c0-.700.300-1.300.900-1.800A6.100 6.100 0 0 0 12 3.200ZM10 20.300h4", dot(12.0, 9.3, 2.0))
     val Playlist = AuraGlyph("Playlist", "M4 6h16M4 11h9M4 16h6M18 17.3V10.5l2.5 1", dot(15.9, 17.4, 2.2))
 
     val Person = AuraGlyph("Person", dot(12.0, 8.0, 4.1) + "M4.4 20.3c.5-4.2 3.6-6.6 7.6-6.6s7.100 2.400 7.6 6.6")

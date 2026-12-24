@@ -66,9 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.aura.foldmusic.models.ColorLab
 import com.aura.foldmusic.models.ColorMix
-import com.aura.foldmusic.models.RGBColor
 import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
@@ -81,7 +79,6 @@ import com.aura.foldmusic.ui.screens.settings.BatteryPage
 import com.aura.foldmusic.ui.screens.settings.Edge
 import com.aura.foldmusic.ui.screens.settings.Findable
 import com.aura.foldmusic.ui.screens.settings.InnerPage
-import com.aura.foldmusic.ui.screens.settings.Kit
 import com.aura.foldmusic.ui.screens.settings.Label
 import com.aura.foldmusic.ui.screens.settings.LightsHeader
 import com.aura.foldmusic.ui.screens.settings.LightsPage
@@ -102,6 +99,7 @@ import com.aura.foldmusic.ui.screens.settings.Title
 import com.aura.foldmusic.ui.screens.settings.SoundPage
 import com.aura.foldmusic.ui.screens.settings.WallpapersPage
 import com.aura.foldmusic.ui.screens.settings.glyph
+import com.aura.foldmusic.ui.screens.settings.rememberKit
 import com.aura.foldmusic.ui.screens.settings.status
 import kotlinx.coroutines.launch
 
@@ -127,15 +125,11 @@ fun AuraSettingsHubView(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val glow = state.activeGlowColors.firstOrNull() ?: RGBColor.defaultPalette.first()
     var found by remember { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var editorOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<ColorMix?>(null) }
-    val kit = remember(glow, state.glowSettings.hapticControls, found) {
-        val accent = ColorLab.onDark(glow)
-        Kit(controller, accent.composeColor, ColorLab.inkOn(accent).composeColor, state.glowSettings.hapticControls, found)
-    }
+    val kit = rememberKit(state, controller, found)
 
     val category = state.selectedSettingsCategory
     // The category a page was opened from, which can be another than the one it lies in

@@ -1,5 +1,6 @@
 package com.aura.foldmusic.services
 
+import com.aura.foldmusic.models.CoverDeckStyle
 import com.aura.foldmusic.models.OverApps
 import com.aura.foldmusic.rendering.EdgeLightStateBox
 
@@ -29,22 +30,31 @@ data class LightPlan(
     /** The layer over other apps is up. Inside Aura it is put away and Aura draws its own light. */
     val overApps: Boolean = false,
     /** Nothing but opening the phone or playing music is missing for that layer, so the service behind it stays ready. */
-    val ready: Boolean = false
+    val ready: Boolean = false,
+    /** They shine on the mini player of the outer screen, with the looks chosen for it. */
+    val onMini: Boolean = false
 ) {
     /** False makes a light fade out where it is. Over the covers it leaves its place instead. */
     val isLit get() = dark == null || dark == Dark.COVERS || dark == Dark.NIGHT_CLOCK
 
     companion object {
-        fun of(s: AuraUiState, inFront: Boolean, halfFolded: Boolean): LightPlan {
+        /**
+         * [watched] is false as soon as something comes over Aura while it is still in front: the notifications, or the
+         * home screen on its way in. From then on the layer over all apps draws the light, or it would shrink away
+         * together with Aura and only then start over around the whole screen.
+         */
+        fun of(s: AuraUiState, inFront: Boolean, halfFolded: Boolean, watched: Boolean = true): LightPlan {
             val gs = s.glowSettings
             val outside = gs.overOtherApps != OverApps.OFF && s.canDrawOverlays
             val covers = s.showShelf && !halfFolded
             val inside = inFront || !outside
+            // The mini player has a light of its own, whatever is chosen for the inner screen
+            val onMini = inFront && !s.isCurrentlyUnfolded && gs.coverDeckStyle == CoverDeckStyle.MINI && gs.miniLights
             val dark = when {
-                !gs.isEnabled -> Dark.SWITCHED_OFF
+                !gs.isEnabled && !onMini -> Dark.SWITCHED_OFF
                 s.isAppMinimized -> Dark.ASLEEP
                 s.lightsRestingForBattery -> Dark.LOW_BATTERY
-                !s.isCurrentlyUnfolded -> Dark.CLOSED // never on the outer screen
+                !s.isCurrentlyUnfolded && !onMini -> Dark.CLOSED // nowhere else on the outer screen
                 s.isScreenOff -> Dark.SCREEN_OFF
                 gs.onlyGlowWhilePlaying && !s.isPlaying -> Dark.PAUSED
                 inside && s.nightClock -> Dark.NIGHT_CLOCK
@@ -58,8 +68,9 @@ data class LightPlan(
                     else -> EdgeLightStateBox.FULL
                 },
                 dark = dark,
-                overApps = outside && !inFront && dark == null,
-                ready = outside && gs.isEnabled && !s.isAppMinimized && !s.lightsRestingForBattery
+                overApps = outside && dark == null && !onMini && (!inFront || (!watched && !halfFolded)),
+                ready = outside && gs.isEnabled && !s.isAppMinimized && !s.lightsRestingForBattery,
+                onMini = onMini
             )
         }
     }

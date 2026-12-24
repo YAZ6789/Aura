@@ -215,10 +215,7 @@ private fun WallpaperTile(w: Paperlike, selected: Boolean, liked: Boolean, modif
                 .semantics { contentDescription = w.title }
         ) {
             when (w) {
-                is Paperlike.Moving -> {
-                    val c = w.preset.previewColors.map { it.composeColor }
-                    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(c[3], c[2], c[0], c[1]))).background(Brush.verticalGradient(listOf(Color.Transparent, c[3].copy(alpha = 0.7f)))))
-                }
+                is Paperlike.Moving -> MovingDrawing(w.preset)
                 is Paperlike.Photo -> AuraAsyncImage(w.photo.thumbnailUrl, null, modifier = Modifier.fillMaxSize())
             }
             if (selected) Box(Modifier.fillMaxSize().border(3.dp, kit.accent, RoundedCornerShape(18.dp)))
@@ -226,6 +223,13 @@ private fun WallpaperTile(w: Paperlike, selected: Boolean, liked: Boolean, modif
         }
         Text(w.title, color = if (selected) Paper.Ink else Paper.Soft, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
     }
+}
+
+/** The colors of a moving wallpaper, standing still. */
+@Composable
+internal fun MovingDrawing(preset: MotionWallpaperPreset, modifier: Modifier = Modifier) {
+    val c = preset.previewColors.map { it.composeColor }
+    Box(modifier.fillMaxSize().background(Brush.linearGradient(listOf(c[3], c[2], c[0], c[1]))).background(Brush.verticalGradient(listOf(Color.Transparent, c[3].copy(alpha = 0.7f)))))
 }
 
 /** Pops when you like something. */

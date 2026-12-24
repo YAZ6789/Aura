@@ -38,6 +38,7 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
     private var edgeLightView: EdgeLightOverlayView? = null
     private var floatingLyricsBarView: ComposeView? = null
     private var refusedAt = 0L
+    private val main = Handler(Looper.getMainLooper())
 
     init {
         context.registerComponentCallbacks(object : ComponentCallbacks {
@@ -50,7 +51,7 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
             override fun onDisplayChanged(id: Int) { if (id == Display.DEFAULT_DISPLAY && screen() != knownScreen) screenChanged() }
             override fun onDisplayAdded(id: Int) = Unit
             override fun onDisplayRemoved(id: Int) = Unit
-        }, Handler(Looper.getMainLooper()))
+        }, main)
     }
 
     private val displays get() = context.getSystemService(DisplayManager::class.java)
@@ -108,17 +109,14 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
                     EdgeLightOverlayView(context, controller.edgeLightState, overApps = true).apply {
                         onRoom = ::fit
                         screenHeight = screen().y
-                        if (controller.justLeftLit) startFull()
+                        onShown = { if (edgeLightView === this) { shown = true; controller.setLightsOverApps(true) } }
                     }
                 }
             } else {
                 fit()
                 edgeLightView?.wakeUpIfNeeded()
             }
-        } else {
-            removeViewSafely(edgeLightView)
-            edgeLightView = null
-        }
+        } else takeDown()
 
         // Optional System-Wide Floating Native Synced Lyrics Bar
         val showLyricsBar = gs.showFloatingLyricsBar && !state.isAppMinimized
@@ -160,8 +158,19 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
             floatingLyricsBarView = null
         }
 
-        // Whenever this layer isn't really there, Aura draws the lights itself
-        controller.setLightsOverApps(edgeLightView != null)
+        // As long as this layer can't really be seen, Aura draws the lights itself
+        controller.setLightsOverApps(edgeLightView != null && shown)
+    }
+
+    /** The light has been drawn on this layer. */
+    private var shown = false
+
+    /** The layer goes away. Where Aura takes the light back, it stays a few frames longer, so nobody sees them change over. */
+    private fun takeDown() {
+        val old = edgeLightView ?: return
+        edgeLightView = null
+        shown = false
+        if (controller.lights.value.isLit) main.postDelayed({ removeViewSafely(old) }, 70L) else removeViewSafely(old)
     }
 
     /**
@@ -205,7 +214,7 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
     }
 
     private fun removeAllOverlays() {
-        removeViewSafely(edgeLightView); edgeLightView = null
+        removeViewSafely(edgeLightView); edgeLightView = null; shown = false
         removeViewSafely(floatingLyricsBarView); floatingLyricsBarView = null
     }
 

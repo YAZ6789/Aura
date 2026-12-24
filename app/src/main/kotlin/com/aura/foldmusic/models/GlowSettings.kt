@@ -306,9 +306,15 @@ data class GlowSettings(
     val lowBatteryThreshold: Int = 20,
     val autoSleepOnLowBattery: Boolean = false,
 
-    // Outer Screen Players & Haptics (Zero edge lighting on the outer screen!)
+    // Outer Screen Players & Haptics (edge lighting only on the mini player, and only when chosen)
     val coverDeckStyle: CoverDeckStyle = CoverDeckStyle.VINYL,
     val miniPanel: Boolean = false,            // The mini player shows its lyrics, queue or artist instead of the large cover
+    val miniLights: Boolean = false,
+    val miniBackground: StageBackgroundMode? = null, // Null follows the inner screen
+    val miniWallpaper: MotionWallpaperPreset = MotionWallpaperPreset.MIDNIGHT_AURORA,
+    val miniMoves: Boolean = true,             // Its background and cover move with the music
+    val miniLightStyle: GlowMotionStyle? = null, // Null is the one of the inner screen
+    val miniLightStrength: Double = 0.85,
     val hintShown: Boolean = false,            // How to open Settings and change players, told once
     val ipodSkinId: String = "classic_silver",
     val ipodDarkScreen: Boolean = false,       // White on black
@@ -354,6 +360,15 @@ data class GlowSettings(
     val shakeToShuffleColors: Boolean = false
 ) {
     val shelf: ShelfTab get() = shelfTab ?: if (shelfShowsPlaylists) ShelfTab.PLAYLISTS else ShelfTab.ALBUMS
+
+    /** With the background and the edge lights of the mini player in place of those of the inner screen. */
+    fun onMini() = copy(
+        isEnabled = miniLights,
+        motionStyle = miniLightStyle ?: motionStyle,
+        intensity = miniLightStrength,
+        backgroundMode = miniBackground ?: backgroundMode,
+        motionWallpaper = if (miniBackground == StageBackgroundMode.MOTION_WALLPAPER) miniWallpaper else motionWallpaper
+    )
 
     companion object {
         fun generateHarmoniousRandomPalette(): List<RGBColor> = ColorLab.harmony(Random.nextFloat() * 360f)

@@ -339,7 +339,7 @@ class AuraController(private val context: Context) {
         val gs = s.glowSettings
         if (gs.hapticBeatFeedback) return true
         if (s.isScreenOff) return false
-        return if (front.value) (s.isCurrentlyUnfolded && !s.nightClock) || s.showSettingsSheet || gs.coverDeckStyle == CoverDeckStyle.CASSETTE || (gs.coverDeckStyle == CoverDeckStyle.MINI && !gs.miniPanel) // its cover moves with the bass
+        return if (front.value) (s.isCurrentlyUnfolded && !s.nightClock) || s.showSettingsSheet || gs.coverDeckStyle == CoverDeckStyle.CASSETTE || (gs.coverDeckStyle == CoverDeckStyle.MINI && (gs.miniLights || (gs.miniMoves && !gs.miniPanel))) // its cover moves with the bass
         else lights.value.overApps && gs.beatReactivityMode != BeatReactivityMode.NOTHING
     }
 
@@ -1176,11 +1176,9 @@ class AuraController(private val context: Context) {
     // MARK: - The edge lights
 
     private var halfFolded = false
-    private var laptop = false
-    private var leftLitAt = -10_000L
-
-    /** Aura was left a moment ago, with the lights all around. */
-    val justLeftLit get() = SystemClock.elapsedRealtime() - leftLitAt < 1_000L
+    /** Something came over Aura while it is in front, or another app is about to take its place. */
+    private var focused = true
+    private var leaving = false
 
     /** Aura's player is being looked at, so nothing that was heard earlier may keep the lights out. */
     private fun lightUp() {
@@ -1189,10 +1187,9 @@ class AuraController(private val context: Context) {
     }
 
     fun setInFront(front: Boolean) {
-        if (!front && this.front.value && lights.value.run { dark == null && place == EdgeLightStateBox.FULL }) leftLitAt = SystemClock.elapsedRealtime()
         this.front.value = front
+        leaving = false
         spotify.stayConnected(front)
-        edgeLightState.calm = !front
         if (front) {
             AuraOverlayService.forgive()
             // Aura is being looked at, so the screen is on, whatever was heard about it last
@@ -1201,13 +1198,22 @@ class AuraController(private val context: Context) {
         arrangeLights()
     }
 
-    /** The notifications were pulled over Aura, or put away again. */
-    fun setFocused(focused: Boolean) { edgeLightState.calm = !focused || !front.value }
+    /** The notifications or a swipe home came over Aura, or went away again. */
+    fun setFocused(focused: Boolean) {
+        this.focused = focused
+        arrangeLights()
+    }
+
+    /** Another app takes the place of Aura, which the phone says long before Aura is really put away: while it still shrinks. */
+    fun setLeaving(leaving: Boolean) {
+        if (!front.value || this.leaving == leaving) return
+        this.leaving = leaving
+        arrangeLights()
+    }
 
     fun setHalfFolded(half: Boolean, laptop: Boolean) {
         halfFolded = half
         if (!laptop) setNightClock(false)
-        this.laptop = laptop
         arrangeLights()
     }
 
@@ -1218,17 +1224,17 @@ class AuraController(private val context: Context) {
     private fun arrangeLights() {
         val s = _uiState.updateAndGet { it.copy(canDrawOverlays = Settings.canDrawOverlays(context)) }
         val gs = s.glowSettings
-        val plan = LightPlan.of(s, front.value, halfFolded)
+        val plan = LightPlan.of(s, front.value && !leaving, halfFolded, watched = focused)
         _lights.value = plan
         val saving = gs.ecoModeOnBattery && s.batteryStatus.isOnBattery
         beatEngine.pace = if (saving || plan.dark != null) 33L else 16L
         val colors = s.activeGlowColors
         edgeLightState.run {
             targetColors = Array(4) { idx -> colors.getOrElse(idx) { RGBColor.defaultPalette[idx] }.floatArray }
-            dress(gs)
+            dress(if (plan.onMini) gs.onMini() else gs)
             ecoModeActive = saving
             isPlaying = s.isPlaying
-            isLaptop = laptop && front.value // over other apps it is a screen like any other
+            calm = !focused || !front.value
             place = plan.place
             isLit = plan.isLit
         }

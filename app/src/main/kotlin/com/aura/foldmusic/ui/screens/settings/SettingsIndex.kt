@@ -143,6 +143,9 @@ internal object SettingsIndex {
             Triple("record", "Record", "vinyl black splatter picture disc album color"),
             Triple("recordButtons", "Record player buttons", "vinyl controls keys hi-fi switch volume knob lever glass"),
             Triple("tape", "Tape player design", "cassette deck theme"),
+            Triple("miniBackground", "Mini player background", "outer screen wallpaper moving album cover"),
+            Triple("miniMoves", "Moving background on the mini player", "outer screen still stop motion wallpaper"),
+            Triple("miniLights", "Edge lights on the outer screen", "mini player glow lighting style brightness closed"),
             Triple("stayOpen", "Stay open when I close the phone", "fold close cover continue swipe lock"),
             Triple("nightLight", "Night light", "outer screen closed lamp dim bright bedside sleep torch"),
             Triple("widgets", "Widgets", "home screen widget nano tape recorder record add color")

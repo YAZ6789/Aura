@@ -65,6 +65,7 @@ internal fun OuterPage(state: AuraUiState, controller: AuraController, onOpen: (
             "ipodModel", "ipodFinish", "ipodScreen", "ipodDark", "backlight" -> shown = CoverDeckStyle.IPOD
             "turntable", "record", "recordButtons" -> shown = CoverDeckStyle.VINYL
             "tape" -> shown = CoverDeckStyle.CASSETTE
+            "miniBackground", "miniMoves", "miniLights" -> shown = CoverDeckStyle.MINI
         }
     }
 
@@ -88,7 +89,7 @@ internal fun OuterPage(state: AuraUiState, controller: AuraController, onOpen: (
             shown = d
             controller.updateGlowSettings { it.copy(coverDeckStyle = d) }
         }
-        Note("On the outer screen, slide along the bottom edge to change players. Or swipe up from it and hold to see them all.", Modifier.padding(horizontal = Edge))
+        Note("On the outer screen, swipe up from the bottom edge and rest there to change players.", Modifier.padding(horizontal = Edge))
     }
 
     when (shown) {
@@ -149,10 +150,12 @@ internal fun OuterPage(state: AuraUiState, controller: AuraController, onOpen: (
                 }
             }
         }
-        CoverDeckStyle.MINI -> Group("Same as the inner screen", "The player of the inner screen, made small: your wallpaper, the cover, lyrics, queue and artist.") {
-            PageRow(SettingsCategory.WALLPAPERS, gs.wallpaperName(), onOpen)
-            Line()
-            PageRow(SettingsCategory.LYRICS, gs.lyricsWords(), onOpen)
+        CoverDeckStyle.MINI -> {
+            MiniLooks(state, controller)
+            Group("From the inner screen") {
+                if (gs.miniBackground == null) { PageRow(SettingsCategory.WALLPAPERS, gs.wallpaperName(), onOpen); Line() }
+                PageRow(SettingsCategory.LYRICS, gs.lyricsWords(), onOpen)
+            }
         }
         CoverDeckStyle.CASSETTE -> Group("Tape player") {
             Box(Modifier.findable("tape")) {

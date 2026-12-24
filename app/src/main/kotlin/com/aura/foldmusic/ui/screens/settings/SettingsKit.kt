@@ -84,7 +84,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aura.foldmusic.models.ColorLab
+import com.aura.foldmusic.models.RGBColor
 import com.aura.foldmusic.services.AuraController
+import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.AuraGlyph
 import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
@@ -121,6 +124,15 @@ internal class Kit(
 }
 
 internal val LocalKit = compositionLocalOf<Kit> { error("Settings controls need a Kit") }
+
+@Composable
+internal fun rememberKit(state: AuraUiState, controller: AuraController, found: String? = null): Kit {
+    val glow = state.activeGlowColors.firstOrNull() ?: RGBColor.defaultPalette.first()
+    return remember(glow, state.glowSettings.hapticControls, found) {
+        val accent = ColorLab.onDark(glow)
+        Kit(controller, accent.composeColor, ColorLab.inkOn(accent).composeColor, state.glowSettings.hapticControls, found)
+    }
+}
 
 internal val Edge = 24.dp
 

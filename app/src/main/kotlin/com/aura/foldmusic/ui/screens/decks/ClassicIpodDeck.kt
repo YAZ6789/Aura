@@ -582,7 +582,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
         val w = maxWidth
         val h = maxHeight
         val top = max(h.value * 0.055f, if (cutout > 0.dp) cutout.value + 8f else 0f).dp
-        val bottom = (h * 0.075f).coerceAtLeast(54.dp) // clear of the deck-switching swipe strip
+        val bottom = (h * 0.075f).coerceAtLeast(54.dp) // clear of the strip where a swipe up begins
 
         if (w > h * 1.05f) {
             // Phone held sideways: screen beside the wheel
