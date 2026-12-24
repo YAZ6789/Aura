@@ -125,6 +125,7 @@ enum class BeatReactivityMode(val title: String, val note: String) {
     @SerialName("DRUM_KICKS") BEAT("Beat", "Listens to the drums. The whole edge flashes on every beat."),
     @SerialName("SMOOTH_BASS") BASS("Bass", "Listens to the deep notes. The light swells slowly up from the bottom."),
     @SerialName("VOICE") VOICE("Voice", "Listens to the singing and the tune. The light climbs with high notes and sinks with low ones."),
+    @SerialName("ACCENTS") ACCENTS("Accents", "Listens for words and notes that stand out. Each one lights the edge and moves the color on."),
     @SerialName("NOTHING") NOTHING("Nothing", "Keeps its own calm pace, whatever is playing.")
 }
 

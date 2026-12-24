@@ -1,19 +1,20 @@
 package com.aura.foldmusic.ui.screens.settings
 
-import com.aura.foldmusic.services.LiveBeat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -33,6 +34,7 @@ import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.services.Dark
+import com.aura.foldmusic.services.LiveBeat
 import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
 import kotlin.math.roundToInt
@@ -126,12 +128,13 @@ internal fun LightsPage(
     }
 }
 
-/** Three dots that jump with what Aura hears, one for each thing the lights can follow. */
+/** Dots that jump with what Aura hears, one for each thing the lights can follow. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BeatLights(state: AuraUiState) {
     val kit = LocalKit.current
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp), modifier = Modifier.padding(horizontal = Edge, vertical = 6.dp)) {
-        listOf("Beat" to LiveBeat.pulse, "Bass" to LiveBeat.bass, "Voice" to LiveBeat.voice).forEach { (name, level) ->
+    FlowRow(Modifier.padding(horizontal = Edge, vertical = 6.dp), Arrangement.spacedBy(28.dp), Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        listOf("Beat" to LiveBeat.pulse, "Bass" to LiveBeat.bass, "Voice" to LiveBeat.voice, "Accents" to LiveBeat.accent).forEach { (name, level) ->
             val v by animateFloatAsState(level.coerceIn(0f, 1f), spring(0.6f, 1200f), label = name)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(16.dp).scale(0.6f + v * 0.7f).clip(CircleShape).background(androidx.compose.ui.graphics.lerp(Paper.Track, kit.accent, v)))

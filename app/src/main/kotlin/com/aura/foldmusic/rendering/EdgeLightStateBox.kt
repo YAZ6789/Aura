@@ -70,6 +70,7 @@ class EdgeLightStateBox(val sound: Sound = Sound()) {
         const val BEAT = 0
         const val BASS = 1
         const val VOICE = 2
-        const val NOTHING = 3
+        const val ACCENTS = 3
+        const val NOTHING = 4
     }
 }

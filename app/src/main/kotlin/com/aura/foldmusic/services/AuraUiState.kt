@@ -50,6 +50,8 @@ data class AuraUiState(
     val albumPalette: List<RGBColor> = RGBColor.defaultPalette,
     /** False when only the words are known; then no line is highlighted. */
     val areLyricsTimed: Boolean = true,
+    /** Whether the lyrics say when each word is sung. If not, Aura made up the times of the words. */
+    val areWordsTimed: Boolean = false,
     val isFetchingLyrics: Boolean = false,
     val lyricOffset: Double = 0.0,
     val batteryStatus: BatteryStatus = BatteryStatus.pluggedIn,

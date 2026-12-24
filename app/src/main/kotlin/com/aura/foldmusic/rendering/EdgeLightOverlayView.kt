@@ -193,7 +193,7 @@ class EdgeLightOverlayView(
         shader.setFloatUniform("uKick", motion.kick)
         shader.setFloatUniform("uBass", motion.bass)
         shader.setFloatUniform("uCut", EdgeLightShaders.depth(style))
-        shader.setFloatUniform("uFollow", (if (state.follows == EdgeLightStateBox.NOTHING) EdgeLightStateBox.BEAT else state.follows).toFloat())
+        shader.setFloatUniform("uFollow", (if (state.follows > EdgeLightStateBox.VOICE) EdgeLightStateBox.BEAT else state.follows).toFloat())
         shader.setFloatUniform("uVoice", motion.voice)
         shader.setFloatUniform("uTune", motion.tune)
         shader.setFloatUniform("uMid", motion.mid)

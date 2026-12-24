@@ -154,7 +154,7 @@ internal object SettingsIndex {
             SettingsCategory.EDGE_LIGHTING,
             Triple("lights", "Edge lights", "glow turn on off border rgb led"),
             Triple("lightStyle", "Light style", "orbiting aurora halo liquid ribbons comets ripple beat pulse heartbeat sound wave equalizer sparkle pattern animation"),
-            Triple("follows", "What the lights follow", "move with the beat drums kick bass voice vocals singing melody tune music react audio nothing"),
+            Triple("follows", "What the lights follow", "move with the beat drums kick bass voice vocals singing melody tune music react audio accents words notes lyrics guitar piano clap nothing"),
             Triple("feel", "Feel", "snappy smooth fast slow softness soft crisp blur sharp"),
             Triple("brightness", "Brightness", "intensity glow dim"),
             Triple("size", "Size", "thickness width"),

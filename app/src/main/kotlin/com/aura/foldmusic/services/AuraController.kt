@@ -182,6 +182,17 @@ class AuraController(private val context: Context) {
         refreshPermissions()
         // Whatever changes, the lights are decided anew from all that is known. Nobody has to remember to do it.
         scope.launch { calmState.collect { arrangeLights() } }
+        beatEngine.accents.where = Accents.Where(clock::at)
+        // The words of the song, where somebody wrote down when they are sung
+        scope.launch {
+            class Sung(val id: String, val lines: List<LyricLine>, val shift: Double)
+            calmState.map { s ->
+                Sung(s.currentTrack?.id.orEmpty(), if (s.areLyricsTimed && s.areWordsTimed && wantsAccents(s)) s.currentLyrics else emptyList(), s.lyricOffset + s.glowSettings.lyricDelay)
+            }.distinctUntilChanged { a, b -> a.id == b.id && a.lines === b.lines && a.shift == b.shift }.collectLatest {
+                beatEngine.accents.song = Accents.Song(it.id, null, it.shift) // the old words go at once
+                if (it.lines.isNotEmpty()) beatEngine.accents.song = Accents.Song(it.id, withContext(Dispatchers.Default) { SungWords.of(it.lines) }, it.shift)
+            }
+        }
         startLoops()
     }
 
@@ -196,6 +207,9 @@ class AuraController(private val context: Context) {
         return if (front.value) (s.isCurrentlyUnfolded && !s.nightClock) || s.showSettingsSheet || gs.coverDeckStyle == CoverDeckStyle.CASSETTE || (gs.coverDeckStyle == CoverDeckStyle.MINI && (gs.miniLights || (gs.miniMoves && !gs.miniPanel))) // its cover moves with the bass
         else lights.value.overApps && gs.beatReactivityMode != BeatReactivityMode.NOTHING
     }
+
+    /** The lights follow the words, or their dot in Settings does. */
+    private fun wantsAccents(s: AuraUiState) = s.glowSettings.beatReactivityMode == BeatReactivityMode.ACCENTS || s.showSettingsSheet
 
     /** Milliseconds until something on screen has to change: the next line or word, or the clock moving on a little. */
     private fun untilNext(s: AuraUiState): Long {
@@ -242,7 +256,8 @@ class AuraController(private val context: Context) {
                 if (!isScrubbing) stats.hear(track, gone.coerceAtMost(5.0), s.currentTime)
                 val own = s.activeSource == MusicSourceKind.LOCAL_FILES
                 if (!isScrubbing) {
-                    val at = if (own) localPlayer.currentTimeSeconds() else clock.now()
+                    if (own) clock.set(localPlayer.currentTimeSeconds())
+                    val at = clock.now()
                     _uiState.update { it.copy(currentTime = if (own) at else at.coerceIn(0.0, it.duration)) }
                 }
                 if (wantsBeat(s)) {
@@ -315,7 +330,7 @@ class AuraController(private val context: Context) {
 
     /** Without the permission to listen, or when the phone keeps the sound to itself, Aura keeps time on its own. */
     private fun keepTime(now: Long) {
-        LiveBeat.sound.guess(now)
+        LiveBeat.sound.guess(now, beatEngine.accents.byWords(now))
         LiveBeat.show(now, heard = false)
     }
 
@@ -978,6 +993,7 @@ class AuraController(private val context: Context) {
         _lights.value = plan
         val saving = gs.ecoModeOnBattery && s.batteryStatus.isOnBattery
         beatEngine.pace = if (saving || plan.dark != null) 33L else 16L
+        beatEngine.accents.isWanted = wantsAccents(s)
         val colors = s.activeGlowColors
         edgeLightState.run {
             targetColors = Array(4) { idx -> colors.getOrElse(idx) { RGBColor.defaultPalette[idx] }.floatArray }

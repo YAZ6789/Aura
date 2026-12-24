@@ -115,6 +115,7 @@ class SongDetails internal constructor(
                     isFetchingLyrics = saved == null,
                     currentLyrics = saved?.lyrics?.lines ?: it.currentLyrics,
                     areLyricsTimed = saved?.lyrics?.timed ?: it.areLyricsTimed,
+                    areWordsTimed = saved?.lyrics?.wordTimed ?: it.areWordsTimed,
                     lyricOffset = lyricOffsets.getFloat(offsetKey(track), 0f).toDouble(),
                     currentArtistProfile = cachedProfile ?: it.currentArtistProfile
                 )
@@ -126,7 +127,7 @@ class SongDetails internal constructor(
                 val better = found != null && !found.isEmpty && (saved == null || found.timed || !saved.lyrics.timed)
                 if (better) vault.saveLyrics(track.title, track.artist, found)
                 if (stillPlaying()) state.update {
-                    if (better) it.copy(isFetchingLyrics = false, currentLyrics = found.lines, areLyricsTimed = found.timed)
+                    if (better) it.copy(isFetchingLyrics = false, currentLyrics = found.lines, areLyricsTimed = found.timed, areWordsTimed = found.wordTimed)
                     else it.copy(isFetchingLyrics = false)
                 }
             }
@@ -155,6 +156,7 @@ class SongDetails internal constructor(
                     it.copy(
                         currentLyrics = parsed.lines,
                         areLyricsTimed = true,
+                        areWordsTimed = parsed.wordTimed,
                         isFetchingLyrics = false
                     )
                 }

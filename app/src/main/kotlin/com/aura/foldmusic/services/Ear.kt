@@ -13,6 +13,8 @@ import kotlin.math.sqrt
 /** What the music does right now. Written by whoever listens, read by the lights on every frame. All from 0 to 1. */
 class Sound {
     @Volatile var beat = Beat.NONE
+    /** The last word or note that stood out. Only kept while somebody follows it: see [Accents.isWanted]. */
+    @Volatile var accent = Accent.NONE
     @Volatile var energy = 0f
     @Volatile var bass = 0f
     @Volatile var mid = 0f
@@ -27,6 +29,8 @@ class Sound {
     /** The next beat is counted on, so it is there in time even if the news about it comes late. */
     fun lastBeat(now: Long): Long = beat.let { if (it.next in 1..now) it.next else it.at }
 
+    fun lastAccent(now: Long): Accent = accent.let { a -> a.then?.takeIf { it.at <= now } ?: a }
+
     /** A silent moment in a song. */
     fun hush() {
         if (energy == 0f) return
@@ -35,14 +39,15 @@ class Sound {
         bands = FloatArray(BANDS) { 0.05f }
     }
 
-    /** When Aura can't hear the music, it keeps a steady time by itself. */
-    fun guess(now: Long) {
+    /** When Aura can't hear the music, it keeps a steady time by itself, and takes the words from the lyrics if they have times. */
+    fun guess(now: Long, words: Accent?) {
         val on = now - now % GUESS
         val since = (now - on) / GUESS.toFloat()
         val t = now / 1000.0
         val kick = exp(-since * 7.5f)
         fun wave(speed: Double, from: Double = 0.0) = (0.5 + 0.5 * sin(t * speed + from)).toFloat()
         beat = Beat(on, 0.85f, on + GUESS, GUESS.toFloat())
+        accent = words ?: Accent(on, 0.85f, then = Accent(on + GUESS, 0.85f))
         energy = min(1f, 0.28f + kick * 0.55f)
         bass = 0.15f + 0.75f * wave(1.6)
         mid = 0.35f + kick * 0.35f
@@ -65,6 +70,7 @@ class Sound {
  */
 class Ear(private val sound: Sound) {
     val clock = BeatClock()
+    val accents = Accents(sound)
     /** Whether the last piece held any sound at all. */
     var hears = false
         private set
@@ -103,6 +109,7 @@ class Ear(private val sound: Sound) {
 
     fun forget() {
         clock.forget()
+        accents.forget()
         lastAt = 0L
         listOf(was, before, earlier, loud, held).forEach { it.fill(0f) }
         listOf(lowHits, midHits, highHits, bassLevel, midLevel, highLevel, voiceLevel, height).forEach { it.forget() }
@@ -118,7 +125,11 @@ class Ear(private val sound: Sound) {
             im[i] = 0f
         }
         hears = strongest > 2
-        if (!hears) { sound.hush(); return }
+        if (!hears) {
+            sound.hush()
+            if (accents.isWanted) { mags.fill(0f); accents.hear(mags, rate / SIZE, at) }
+            return
+        }
         val dt = if (lastAt == 0L) 0.016f else ((at - lastAt) / 1000f).coerceIn(0.001f, 0.2f)
         lastAt = at
         transform()
@@ -133,6 +144,10 @@ class Ear(private val sound: Sound) {
         }
         val bin = rate / SIZE
         fun place(hz: Float) = (hz / bin).toInt().coerceIn(1, HALF - 1)
+        if (accents.isWanted) {
+            if (sound.accent.then != null) sound.accent = Accent.NONE // Aura kept time itself until now
+            accents.hear(mags, bin, at)
+        }
         val low = place(150f)
         val middle = place(2_000f)
         val high = place(9_000f)

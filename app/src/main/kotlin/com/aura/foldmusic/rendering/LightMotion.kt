@@ -1,6 +1,7 @@
 package com.aura.foldmusic.rendering
 
 import android.os.SystemClock
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sin
 
@@ -31,6 +32,12 @@ class LightMotion(private val state: EdgeLightStateBox) {
         private set
     var tune = 0.5f
         private set
+    // Following the words: what is left between two of them, the drums underneath, and how many there were
+    private var glow = 0f
+    private var word = 0f
+    private var drum = 0f
+    private var turn = 0
+    private var turnedAt = 0L
     val bands = FloatArray(24) { 0.05f }
 
     // The last three beats, each travelling its own way: how far (0 to 1) and how strong
@@ -110,25 +117,44 @@ class LightMotion(private val state: EdgeLightStateBox) {
         fun between(snappy: Float, smooth: Float) = snappy + (smooth - snappy) * feel
         fun ease(v: Float, to: Float, up: Float, down: Float = up) = v + (to - v) * (1f - exp(-dt / (if (to > v) up else down)))
 
-        for (i in 0 until 4) for (c in 0 until 3) {
-            val t = state.targetColors.getOrNull(i)?.getOrNull(c) ?: 0.7f
-            colors[i][c] = ease(colors[i][c], t, 0.28f)
-        }
         intensity = ease(intensity, if (state.isLit) state.intensity else 0f, 0.16f)
 
         val sound = state.sound
         val hears = state.follows != EdgeLightStateBox.NOTHING && state.isPlaying
         val follows = state.follows
         val now = SystemClock.elapsedRealtime()
-        val last = sound.lastBeat(now)
-        val fresh = hears && follows == EdgeLightStateBox.BEAT && now - last < HOLD
-        val pulse = if (fresh) sound.beat.strength else 0f
-        beat = ease(beat, pulse, between(0.010f, 0.022f), between(0.075f, 0.17f))
-        kick = ease(kick, pulse, between(0.007f, 0.012f), between(0.050f, 0.075f))
+        val byWords = follows == EdgeLightStateBox.ACCENTS
+        val accent = sound.lastAccent(now)
+        val last = if (byWords) accent.at else sound.lastBeat(now)
+        val fresh = hears && now - last < (if (byWords) WORD else HOLD) && if (byWords) accent.flashes else follows == EdgeLightStateBox.BEAT
+        val pulse = if (!fresh) 0f else if (byWords) accent.strength else sound.beat.strength
+        if (byWords) {
+            // Up at once and softly down again. While words follow each other some light stays, so it flows from one to the next
+            val since = now - accent.at
+            word = ease(word, pulse, between(0.018f, 0.045f), between(0.13f, 0.30f))
+            glow = ease(glow, if (hears && since < 700L) (if (accent.flashes) 0.55f else 0.75f) * accent.strength else 0f, between(0.09f, 0.16f), between(0.55f, 0.90f))
+            drum = ease(drum, if (hears && now - sound.lastBeat(now) < HOLD) sound.beat.strength else 0f, between(0.010f, 0.022f), between(0.075f, 0.17f))
+            kick = 1f - (1f - word) * (1f - 0.42f * glow) * (1f - 0.16f * drum)
+            beat = kick
+            if (fresh && abs(accent.at - turnedAt) > 200L) { turnedAt = accent.at; turn++ }
+        } else {
+            beat = ease(beat, pulse, between(0.010f, 0.022f), between(0.075f, 0.17f))
+            kick = ease(kick, pulse, between(0.007f, 0.012f), between(0.050f, 0.075f))
+            word = 0f; glow = 0f; drum = 0f; turn = 0
+        }
+        // Each word moves the colors on by one, and the one that leads tints all the others
+        for (i in 0 until 4) for (c in 0 until 3) {
+            fun color(of: Int) = state.targetColors.getOrNull(of % 4)?.getOrNull(c) ?: 0.7f
+            colors[i][c] = if (byWords) ease(colors[i][c], color(i + turn) * 0.45f + color(turn) * 0.55f, between(0.11f, 0.24f)) else ease(colors[i][c], color(i), 0.28f)
+        }
         when (follows) {
             EdgeLightStateBox.BEAT, EdgeLightStateBox.NOTHING -> {
                 bass = ease(bass, if (hears) sound.bass else 0.08f, 0.012f, 0.060f)
                 swell = ease(swell, if (hears) sound.bass else 0.10f, between(0.018f, 0.070f), between(0.070f, 0.30f))
+            }
+            EdgeLightStateBox.ACCENTS -> {
+                bass = ease(bass, 0.12f + 0.35f * glow + if (hears) 0.12f * sound.bass else 0f, 0.05f, 0.12f)
+                swell = ease(swell, 0.10f + 0.50f * glow, 0.05f, 0.20f)
             }
             // Deep and slow, like breathing
             EdgeLightStateBox.BASS -> {
@@ -173,5 +199,7 @@ class LightMotion(private val state: EdgeLightStateBox) {
         const val FAINT = 0.004f
         /** How long a beat pushes, in milliseconds, before the light may fade again. */
         const val HOLD = 55L
+        /** A word pushes a little longer, and may still grow meanwhile. */
+        const val WORD = 110L
     }
 }

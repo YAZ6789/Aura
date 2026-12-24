@@ -22,6 +22,7 @@ class SystemAudioBeatEngine(
     private val onHeard: (Beat) -> Unit
 ) {
     private val ear = Ear(sound)
+    val accents get() = ear.accents
     private val piece = ByteArray(Ear.SIZE)
     private var visualizer: Visualizer? = null
     private var handler: Handler? = null
