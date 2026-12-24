@@ -7,6 +7,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
@@ -23,30 +25,38 @@ data class ImportedLocalTrack(
 
 class LocalAudioPlayer(
     private val context: Context,
+    /** Another app or a call wants to be heard (true), or is done (false). */
+    private val onHeld: (Boolean) -> Unit,
     private val onTrackFinished: () -> Unit
 ) {
     private var mediaPlayer: MediaPlayer? = null
+    private val manager = context.getSystemService(AudioManager::class.java)
+    private val sound = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
+    private var goesOnLater = false
+    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(sound).setOnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> onHeld(true)
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (mediaPlayer?.isPlaying == true) { onHeld(true); goesOnLater = true }
+            AudioManager.AUDIOFOCUS_GAIN -> if (goesOnLater) onHeld(false)
+        }
+    }.build()
 
     val audioSessionId: Int
         get() = mediaPlayer?.audioSessionId ?: 0
 
-    fun loadAndPlay(uri: Uri, autoplay: Boolean = true): Double? {
+    fun loadAndPlay(uri: Uri): Double? {
         stop()
         var made: MediaPlayer? = null
         return runCatching {
             val mp = MediaPlayer().apply {
                 made = this
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
+                setAudioAttributes(sound)
                 setDataSource(context, uri)
                 prepare()
                 setOnCompletionListener { onTrackFinished() }
                 setOnErrorListener { _, what, extra -> TroubleLog.note(IllegalStateException("Player error $what/$extra")); true }
-                if (autoplay) start()
+                manager.requestAudioFocus(focus)
+                start()
             }
             mediaPlayer = mp
             (mp.duration / 1000.0).coerceAtLeast(1.0)
@@ -54,10 +64,12 @@ class LocalAudioPlayer(
     }
 
     fun play() {
-        runCatching { mediaPlayer?.takeIf { !it.isPlaying }?.start() }
+        goesOnLater = false
+        runCatching { mediaPlayer?.takeIf { !it.isPlaying }?.let { manager.requestAudioFocus(focus); it.start() } }
     }
 
     fun pause() {
+        goesOnLater = false
         runCatching { mediaPlayer?.takeIf { it.isPlaying }?.pause() }
     }
 
@@ -74,7 +86,9 @@ class LocalAudioPlayer(
             mediaPlayer?.stop()
             mediaPlayer?.release()
         }
+        if (mediaPlayer != null) manager.abandonAudioFocusRequest(focus)
         mediaPlayer = null
+        goesOnLater = false
     }
 
     fun extractMetadata(uri: Uri): ImportedLocalTrack {

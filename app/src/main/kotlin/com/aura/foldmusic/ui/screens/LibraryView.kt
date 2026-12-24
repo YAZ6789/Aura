@@ -274,7 +274,7 @@ internal fun libraryPage(key: String, library: SpotifyLibraryState, queue: List<
             collections = library.artistAlbums[key].orEmpty(), loading = loading, note = note
         )
         else -> {
-            val c = (library.playlists.asSequence() + library.albums + library.artistAlbums.values.asSequence().flatten()).firstOrNull { it.uri == key }
+            val c = library.find(key)
             LibraryPage(key, c?.title ?: "Playlist", c?.subtitle.orEmpty(), songs = library.tracks[key]?.let { lines(it, key) }, loading = loading, note = note)
         }
     }

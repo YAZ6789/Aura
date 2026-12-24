@@ -10,9 +10,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
-import android.provider.MediaStore
 import android.provider.Settings
-import com.aura.foldmusic.MainActivity
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -79,7 +77,9 @@ data class LibraryTrack(
     val addedAt: String = "",
     val explicit: Boolean = false,
     /** The first artist only, for grouping songs whose [artist] also names guests. */
-    val mainArtist: String = artist
+    val mainArtist: String = artist,
+    /** Where Spotify has it in its playlist or album, counting from 0; -1 when that isn't known. */
+    val place: Int = -1
 )
 
 data class SpotifyLibraryState(
@@ -100,8 +100,13 @@ data class SpotifyLibraryState(
     /** Why a collection could not be read, in words for the user. */
     val notes: Map<String, String> = emptyMap(),
     /** How the last pick was started, or why it wasn't; shown in settings. */
-    val lastStart: String? = null
-)
+    val lastStart: String? = null,
+    /** What keeps Aura from liking and queueing songs, as far as is known. */
+    val remoteProblem: RemoteProblem? = null
+) {
+    /** A playlist, album or artist Aura has seen, by its address. */
+    fun find(uri: String): LibraryCollection? = (playlists.asSequence() + albums + artists + artistAlbums.values.asSequence().flatten()).firstOrNull { it.uri == uri }
+}
 
 /** The Spotify app on this phone, as far as Android lets another app hear and steer it. */
 interface SpotifyOnPhone {
@@ -124,8 +129,9 @@ internal fun hasSwitched(before: SpotifyOnPhone.Heard?, now: SpotifyOnPhone.Hear
 
 /** Login helpers without any Android or network code, so they can be tested on their own. */
 internal object SpotifyAuth {
+    const val REMOTE = "app-remote-control"
     const val SCOPES = "playlist-read-private playlist-read-collaborative user-library-read user-follow-read " +
-        "user-read-private user-read-playback-state user-modify-playback-state"
+        "user-read-private user-read-playback-state user-modify-playback-state $REMOTE"
 
     sealed interface Redirect {
         data class Code(val code: String) : Redirect
@@ -185,7 +191,7 @@ internal object SpotifyJson {
 
     private fun names(o: JsonElement?) = o.arr("artists").mapNotNull { it.str("name")?.takeIf(String::isNotBlank) }.joinToString(", ")
 
-    fun track(o: JsonElement?, addedAt: String = "", album: LibraryCollection? = null): LibraryTrack? {
+    fun track(o: JsonElement?, addedAt: String = "", album: LibraryCollection? = null, place: Int = -1): LibraryTrack? {
         val uri = o.str("uri") ?: return null
         val title = o.str("name")?.takeIf { it.isNotBlank() } ?: return null
         val isEpisode = o.str("type") == "episode"
@@ -199,14 +205,15 @@ internal object SpotifyJson {
             artworkUrl = picture(o.obj("album")) ?: picture(o) ?: picture(o.obj("show")) ?: album?.artworkUrl,
             addedAt = addedAt.take(10),
             explicit = o.bool("explicit"),
-            mainArtist = if (isEpisode) o.obj("show").str("name").orEmpty() else o.arr("artists").firstNotNullOfOrNull { it.str("name") }.orEmpty()
+            mainArtist = if (isEpisode) o.obj("show").str("name").orEmpty() else o.arr("artists").firstNotNullOfOrNull { it.str("name") }.orEmpty(),
+            place = place
         )
     }
 
     /** Playlist entries hold the song in `item` (new name) or `track` (old name and Liked Songs). */
-    fun savedTracks(page: JsonObject) = page(page) { e -> track(e.obj("item") ?: e.obj("track"), e.str("added_at").orEmpty()) }
+    fun savedTracks(page: JsonObject, from: Int = 0) = page(page) { e, i -> track(e.obj("item") ?: e.obj("track"), e.str("added_at").orEmpty(), place = from + i) }
 
-    fun albumTracks(page: JsonObject, album: LibraryCollection?) = page(page) { track(it, album = album) }
+    fun albumTracks(page: JsonObject, album: LibraryCollection?, from: Int = 0) = page(page) { e, i -> track(e, album = album, place = from + i) }
 
     fun playlist(o: JsonElement?): LibraryCollection? {
         val uri = o.str("uri") ?: return null
@@ -220,7 +227,7 @@ internal object SpotifyJson {
         )
     }
 
-    fun playlists(page: JsonObject) = page(page) { playlist(it) }
+    fun playlists(page: JsonObject) = page(page) { e, _ -> playlist(e) }
     fun snapshots(page: JsonObject): Map<String, String> =
         page.arr("items").mapNotNull { p -> p.str("uri")?.let { u -> p.str("snapshot_id")?.let { u to it } } }.toMap()
 
@@ -233,8 +240,8 @@ internal object SpotifyJson {
         trackCount = o.int("total_tracks")
     )
 
-    fun savedAlbums(page: JsonObject) = page(page) { album(it.obj("album")) }
-    fun artistAlbums(page: JsonObject) = page(page) { album(it) }
+    fun savedAlbums(page: JsonObject) = page(page) { e, _ -> album(e.obj("album")) }
+    fun artistAlbums(page: JsonObject) = page(page) { e, _ -> album(e) }
 
     fun artists(reply: JsonObject): Page<LibraryCollection> {
         val a = reply.obj("artists") ?: return Page(emptyList(), 0, 0, false)
@@ -245,9 +252,9 @@ internal object SpotifyJson {
         return Page(items, a.arr("items").size, a.int("total"), after != null && a.str("next") != null, after)
     }
 
-    private fun <T : Any> page(o: JsonObject, read: (JsonElement) -> T?): Page<T> {
+    private fun <T : Any> page(o: JsonObject, read: (JsonElement, Int) -> T?): Page<T> {
         val raw = o.arr("items")
-        return Page(raw.mapNotNull(read), raw.size, o.int("total"), o.str("next") != null && raw.isNotEmpty())
+        return Page(raw.mapIndexedNotNull { i, e -> read(e, i) }, raw.size, o.int("total"), o.str("next") != null && raw.isNotEmpty())
     }
 
     /**
@@ -362,7 +369,11 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
     }
 
     @Serializable
-    internal data class Session(val clientId: String, val access: String, val refresh: String, val expiresAt: Long)
+    internal data class Session(val clientId: String, val access: String, val refresh: String, val expiresAt: Long, val scopes: String = "") {
+        /** Logins from before 4.0 didn't ask for this. */
+        val mayControl get() = SpotifyAuth.REMOTE in scopes
+        val missing get() = if (mayControl) null else RemoteProblem.LOG_IN_AGAIN
+    }
 
     @Serializable
     internal data class Pending(val clientId: String, val state: String, val verifier: String)
@@ -415,7 +426,7 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
             prefs.edit().putBoolean("logged_in", saved != null).apply()
             _state.update {
                 if (saved == null) it.copy(isLoggedIn = false)
-                else it.copy(isLoggedIn = true, userName = shelf.userName, playlists = shelf.playlists, albums = shelf.albums, artists = shelf.artists)
+                else it.copy(isLoggedIn = true, remoteProblem = saved.missing, userName = shelf.userName, playlists = shelf.playlists, albums = shelf.albums, artists = shelf.artists)
             }
         }
     }
@@ -468,11 +479,12 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
                         "redirect_uri" to REDIRECT_URI, "client_id" to pending.clientId, "code_verifier" to pending.verifier
                     )
                 )
-                val next = readTokens(reply, pending.clientId, null)
+                val next = readTokens(reply, pending.clientId, null, SpotifyAuth.SCOPES)
                     ?: throw SpotifyProblem("Spotify didn't accept the login. Check the Client ID and the redirect address, then try again.")
                 forget()
+                remote.tryAgain()
                 saveSession(next)
-                _state.update { SpotifyLibraryState(clientId = pending.clientId, isLoggedIn = true) }
+                _state.update { SpotifyLibraryState(clientId = pending.clientId, isLoggedIn = true, remoteProblem = next.missing) }
                 refresh()
             } catch (e: CancellationException) {
                 throw e
@@ -518,12 +530,12 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
         if (session == null) secrets.delete(SESSION) // logged out while saving
     }
 
-    private fun readTokens(reply: SpotifyReply, clientId: String, oldRefresh: String?): Session? = with(SpotifyJson) {
+    private fun readTokens(reply: SpotifyReply, clientId: String, oldRefresh: String?, oldScopes: String): Session? = with(SpotifyJson) {
         if (reply.status != 200) return null
         val o = parse(reply.body)
         val access = o.str("access_token") ?: return null
         val refresh = o.str("refresh_token") ?: oldRefresh ?: return null
-        Session(clientId, access, refresh, System.currentTimeMillis() + o.int("expires_in").coerceAtLeast(60) * 1000L)
+        Session(clientId, access, refresh, System.currentTimeMillis() + o.int("expires_in").coerceAtLeast(60) * 1000L, o.str("scope") ?: oldScopes)
     }
 
     /** A token that still works. [rejected] is one Spotify just refused. Callers queue here, so only one asks for a new token. */
@@ -539,7 +551,7 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
                 SpotifyAuth.form("grant_type" to "refresh_token", "refresh_token" to s.refresh, "client_id" to s.clientId)
             )
             if (at != epoch) throw CancellationException("Logged out")
-            val next = readTokens(reply, s.clientId, s.refresh)
+            val next = readTokens(reply, s.clientId, s.refresh, s.scopes)
             if (next == null) {
                 if (reply.status in 400..401) {
                     val message = "Your Spotify login ran out. Log in again to see your library."
@@ -744,9 +756,9 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
         var more: Boolean
         do {
             val page = when {
-                uri == LIKED -> api("/me/tracks?limit=50&offset=$offset")?.let(SpotifyJson::savedTracks)
-                isAlbum -> api("/albums/$id/tracks?limit=50&offset=$offset")?.let { SpotifyJson.albumTracks(it, album) }
-                else -> api("/playlists/$id/items?limit=100&offset=$offset&additional_types=track,episode")?.let(SpotifyJson::savedTracks)
+                uri == LIKED -> api("/me/tracks?limit=50&offset=$offset")?.let { SpotifyJson.savedTracks(it, offset) }
+                isAlbum -> api("/albums/$id/tracks?limit=50&offset=$offset")?.let { SpotifyJson.albumTracks(it, album, offset) }
+                else -> api("/playlists/$id/items?limit=100&offset=$offset&additional_types=track,episode")?.let { SpotifyJson.savedTracks(it, offset) }
             } ?: throw SpotifyProblem("Spotify sent an empty answer. Try again.")
             all += page.items
             offset += page.received
@@ -853,7 +865,7 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
 
     private suspend fun start(collection: String, track: String?, shuffle: Boolean): String? {
         refusal = null
-        val before = phone()?.heard()
+        var before = phone()?.heard()
         phone()?.hushOthers()
         // Without music access there's nothing to listen with, so a yes from Spotify has to do
         suspend fun switched(ms: Long, unheard: Boolean = false): Boolean {
@@ -866,30 +878,104 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
             }
             return false
         }
+        // Spotify sometimes starts such a list at another song than the one that was asked for
+        suspend fun rightSong(song: LibraryTrack): Boolean {
+            repeat(12) {
+                val p = phone() ?: return true
+                val title = p.heard()?.song?.substringBefore('|').orEmpty()
+                if (LyricsService.normalizeTitle(title).equals(LyricsService.normalizeTitle(song.title), true)) return true
+                delay(150)
+            }
+            before = phone()?.heard()
+            return false
+        }
+        suspend fun byRemote(): Boolean {
+            val order = remoteOrder(collection, track, songsOf(collection), _state.value.find(collection)?.trackCount ?: 0) ?: return false
+            if (!mayControl() || !remote.play(order.uri, order.index, shuffle).also { hearRemote() } || !switched(4_000, unheard = true)) return false
+            return order.index == null || rightSong(songsOf(collection).first { it.uri == track })
+        }
         suspend fun account() = session != null && playHere(collection, track, shuffle) && switched(5_000, unheard = true)
 
         opening.join()
+        if (byRemote()) return "Started by Spotify's remote control."
         if (account()) return "Started through your Spotify account."
         // Spotify isn't awake on this phone yet, or said no: ask the app itself
         val uri = track ?: if (collection == LIKED) "spotify:user:$userId:collection" else lists[collection]?.firstOrNull()?.uri ?: collection
         suspend fun app() = listOf(false, true).any { asItem -> phone()?.ask(uri, asItem) == true && switched(1_200) }
         if (app()) return "Started by the Spotify app."
-        // Wake Spotify quietly and give it a few seconds before showing its window
+        // Wake Spotify quietly and give it some seconds. Its window never opens by itself.
         if (wake()) repeat(if (before == null) 5 else 2) {
             delay(900)
             if (account()) return "Started through your Spotify account, after waking Spotify."
         }
         if (before == null && app()) return "Started by the Spotify app, after waking it."
-        for (intent in listOf(Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH, Uri.parse(uri)), Intent(Intent.ACTION_VIEW, Uri.parse("$uri:play")))) {
-            if (!open(intent)) continue
-            if (phone() == null) return "Opened in Spotify."
-            if (switched(4_500)) {
-                open(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), null)
-                return "Started by opening Spotify for a moment."
-            }
-        }
         return null
     }
+
+    private fun songsOf(collection: String) = lists[collection] ?: _state.value.tracks[collection].orEmpty()
+
+    // ---- Remote control --------------------------------------------------------------------------------------------
+
+    /** Replaced in tests. */
+    internal var remote: SpotifyRemote = AppRemote(context) { _state.value.clientId }
+
+    private suspend fun mayControl(): Boolean { opening.join(); return session?.mayControl == true }
+
+    /** Passes on what the remote control has just found out, for the settings page. */
+    private fun hearRemote() { val now = remote.problem; if (_state.value.remoteProblem != now) _state.update { it.copy(remoteProblem = now) } }
+
+    private fun whyNot() = when {
+        session == null -> "Log in under Settings, Music & Spotify, to like and queue songs from Aura."
+        else -> (_state.value.remoteProblem ?: RemoteProblem.SILENT).words
+    }
+
+    /** Aura is on the screen: the remote control may stay connected. */
+    fun stayConnected(on: Boolean) = remote.stay(on)
+
+    /** Looks again whether Spotify lets Aura control it. */
+    fun checkRemote() {
+        scope.launch {
+            if (!mayControl()) return@launch
+            remote.tryAgain()
+            remote.reach()
+            hearRemote()
+        }
+    }
+
+    /** Puts a song next in Spotify's queue. Gives null when it's there, else why not. */
+    suspend fun addToQueue(uri: String): String? {
+        if (mayControl()) {
+            val added = remote.queue(uri)
+            hearRemote()
+            if (added) return null
+            if (remote.problem == null) return RemoteProblem.SILENT.words // it may still have arrived: asking twice could add it twice
+        }
+        if (session == null) return whyNot()
+        // The account can do this too, as long as Spotify is playing somewhere
+        return try {
+            request("/me/player/queue?uri=" + URLEncoder.encode(uri, "UTF-8"), "POST", null)
+            null
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { if ((e as? SpotifyProblem)?.status == 404) "Start a song in Spotify first." else words(e) }
+    }
+
+    /** Whether a song is among your Liked Songs; null when that can't be told. */
+    suspend fun isLiked(uri: String): Boolean? {
+        val told = if (mayControl()) remote.isLiked(uri).also { hearRemote() } else null
+        return told ?: if (_state.value.tracks[LIKED]?.any { it.uri == uri } == true) true else null
+    }
+
+    /** Likes a song, or takes that back. Gives null when it's done, else why not. */
+    suspend fun like(uri: String, on: Boolean): String? {
+        if (!mayControl()) return whyNot()
+        val done = remote.like(uri, on)
+        hearRemote()
+        if (!done) return whyNot()
+        fresh -= LIKED // the list on the phone is out of date now
+        return null
+    }
+
+    /** Asks Spotify to go on with what it played last, without showing itself. */
+    suspend fun resume(): Boolean = mayControl() && remote.resume().also { hearRemote() }
 
     private var browser: MediaBrowser? = null
 
@@ -920,7 +1006,7 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
         if (device == null) false else {
             val on = "device_id=" + URLEncoder.encode(device, "UTF-8")
             if (shuffle) runCatching { request("/me/player/shuffle?state=true&$on", "PUT", null) }.onFailure { if (it is CancellationException) throw it }
-            request("/me/player/play?$on", "PUT", playBody(collection, track, shuffle, lists[collection] ?: _state.value.tracks[LIKED].orEmpty()))
+            request("/me/player/play?$on", "PUT", playBody(collection, track, shuffle, songsOf(collection)))
             true
         }
     } catch (e: CancellationException) {
@@ -931,12 +1017,23 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
     }
 
     /** Opens a playlist, album, artist or song in the Spotify app. */
-    fun openInSpotify(uri: String): Boolean = open(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
-
-    private fun open(intent: Intent, app: String? = AuraMediaListenerService.SPOTIFY_PACKAGE): Boolean = runCatching {
-        if (app != null) intent.setPackage(app)
-        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    fun openInSpotify(uri: String): Boolean = runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(AuraMediaListenerService.SPOTIFY_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }.isSuccess
+}
+
+internal class RemoteOrder(val uri: String, val index: Int?)
+
+/**
+ * What to ask the remote control for, or null when it can't do this: it only knows Spotify's own lists, and needs the
+ * place of the song in them. [count] is how many songs Spotify says the list has.
+ */
+internal fun remoteOrder(collection: String, track: String?, songs: List<LibraryTrack>, count: Int): RemoteOrder? {
+    if (collection == SpotifyLibrary.LIKED || collection.startsWith("aura:")) return songs.singleOrNull()?.takeIf { collection != SpotifyLibrary.LIKED }?.let { RemoteOrder(it.uri, null) }
+    if (track == null) return RemoteOrder(collection, null)
+    val at = songs.indexOfFirst { it.uri == track }
+    val place = songs.getOrNull(at)?.place?.takeIf { it >= 0 } ?: at.takeIf { songs.size == count } ?: return null
+    return if (place < 0) null else RemoteOrder(collection, place)
 }
 
 /** Liked Songs and mixtapes can't be played as a collection through the API, so their [songs] are sent as a list instead. */

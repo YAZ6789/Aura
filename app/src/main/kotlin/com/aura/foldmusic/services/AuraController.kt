@@ -1,7 +1,11 @@
 package com.aura.foldmusic.services
 
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.aura.foldmusic.ui.components.readPicture
 import android.content.ComponentName
 import android.content.Context
@@ -9,6 +13,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.media.AudioManager
+import android.media.session.MediaSession
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
@@ -81,6 +86,8 @@ data class AuraUiState(
     val currentArtwork: Bitmap? = null,
     val currentLyrics: List<LyricLine> = emptyList(),
     val currentArtistProfile: ArtistProfile? = null,
+    /** Whether the song is one of your Liked Songs; null when that isn't known (yet). */
+    val isLiked: Boolean? = null,
     val albumPalette: List<RGBColor> = RGBColor.defaultPalette,
     /** False when only the words are known; then no line is highlighted. */
     val areLyricsTimed: Boolean = true,
@@ -169,6 +176,7 @@ data class AuraUiState(
 class AuraController(private val context: Context) {
     private companion object {
         const val PICK_ID = "pick:"
+        const val NOT_FOUND = "Spotify doesn't know this song."
         const val SINGLE = "aura:song"
         const val MONTH = "aura:month"
         /** The longest the shown time stands still while music plays. */
@@ -234,7 +242,21 @@ class AuraController(private val context: Context) {
     /** Aura is on the screen. */
     private val front = MutableStateFlow(false)
 
-    private val localPlayer = LocalAudioPlayer(context) {
+    /** What the lock screen and headset buttons do with a song of your own. */
+    internal val ownSession = OwnSession(context, object : MediaSession.Callback() {
+        override fun onPlay() = hold(false)
+        override fun onPause() = hold(true)
+        override fun onSkipToNext() = nextTrack()
+        override fun onSkipToPrevious() = previousTrack()
+        override fun onSeekTo(pos: Long) = seekTo(pos / 1000.0)
+    })
+
+    private fun hold(held: Boolean) {
+        val s = _uiState.value
+        if (s.activeSource == MusicSourceKind.LOCAL_FILES && s.isPlaying == held) togglePlayPause()
+    }
+
+    private val localPlayer = LocalAudioPlayer(context, onHeld = ::hold) {
         scope.launch {
             val s = _uiState.value
             if (s.activeSource == MusicSourceKind.LOCAL_FILES) {
@@ -389,6 +411,20 @@ class AuraController(private val context: Context) {
             }
         }
 
+        scope.launch {
+            _uiState.map { s -> s.currentTrack?.takeIf { s.activeSource == MusicSourceKind.LOCAL_FILES }?.let { OwnSong(it, s.currentArtwork, s.isPlaying, s.duration) } }
+                .distinctUntilChanged().collect { ownSession.show(it, localPlayer.currentTimeSeconds()) }
+        }
+
+        // Whether the song that is on is liked, asked only while Aura is looked at
+        scope.launch {
+            combine(_uiState, front, spotify.state) { s, inFront, library -> s.currentTrack?.takeIf { inFront && library.isLoggedIn && canLike(s) } }
+                .distinctUntilChanged().collectLatest { t ->
+                    val liked = t?.let { addressOf(it) }?.let { spotify.isLiked(it) }
+                    _uiState.update { if (t == null || it.currentTrack?.id == t.id) it.copy(isLiked = liked) else it }
+                }
+        }
+
         // The volume and the player are looked at now and then while Aura is open; otherwise the player reports by itself
         scope.launch {
             while (isActive) {
@@ -491,7 +527,8 @@ class AuraController(private val context: Context) {
 
     fun applyExternalNowPlaying(info: ExternalNowPlaying) {
         scope.launch {
-            if (_uiState.value.activeSource == MusicSourceKind.LOCAL_FILES && info.isPlaying) {
+            if (_uiState.value.activeSource == MusicSourceKind.LOCAL_FILES) {
+                if (!info.isPlaying) return@launch // another player that is only resting doesn't take over
                 localPlayer.stop()
             }
             val key = "${info.source.name}|${info.title}|${info.artist}|${info.album}"
@@ -514,7 +551,8 @@ class AuraController(private val context: Context) {
                     duration = max(1.0, info.duration),
                     source = info.source,
                     remoteArtworkUrl = info.artworkUri,
-                    fallbackColors = GlowSettings.generateHarmoniousRandomPalette()
+                    fallbackColors = GlowSettings.generateHarmoniousRandomPalette(),
+                    uri = info.uri
                 )
                 val updatedTracks = buildList {
                     add(newTrack)
@@ -540,6 +578,7 @@ class AuraController(private val context: Context) {
                         currentLyrics = emptyList(),
                         lyricOffset = 0.0,
                         currentArtistProfile = null,
+                        isLiked = null,
                         glowSettings = nextSettings
                     )
                 }
@@ -796,6 +835,7 @@ class AuraController(private val context: Context) {
         _uiState.update { it.copy(currentTime = clamped) }
         if (s.activeSource == MusicSourceKind.LOCAL_FILES) {
             localPlayer.seekTo(clamped)
+            ownSession.moved(clamped)
             if (!s.isPlaying) {
                 localPlayerPlay()
                 syncEdgeLightState()
@@ -887,11 +927,50 @@ class AuraController(private val context: Context) {
         }
     }
 
+    /** The list and address of a song, when it is in your library. */
+    private fun inLibrary(title: String, artist: String): Pair<String, String>? = spotify.state.value.tracks.entries.firstNotNullOfOrNull { (from, songs) ->
+        songs.firstOrNull { it.title.equals(title, true) && it.mainArtist.isNotBlank() && artist.contains(it.mainArtist, true) }?.let { from to it.uri }
+    }
+
+    // MARK: - Liking and queueing
+
+    private val likes = Mutex()
+
+    /** Only Spotify's songs can be liked, and only once Spotify really plays them. */
+    fun canLike(s: AuraUiState): Boolean = s.activeSource == MusicSourceKind.SPOTIFY && s.currentTrack?.id?.startsWith(PICK_ID) == false
+
+    /** Spotify's address of a song: told by the player, or found by its name. */
+    private suspend fun addressOf(t: Track): String? = t.uri.ifEmpty { null } ?: inLibrary(t.title, t.artist)?.second ?: spotify.findSong(t.title, t.artist)?.uri
+
+    /** Adds the song that is on to your Liked Songs, or takes it out again. */
+    fun toggleLike() {
+        val s = _uiState.value
+        val song = s.currentTrack?.takeIf { canLike(s) } ?: return
+        val on = s.isLiked != true
+        haptics.toggle(on, s.glowSettings.hapticControls)
+        fun show(liked: Boolean?) = _uiState.update { if (it.currentTrack?.id == song.id) it.copy(isLiked = liked) else it }
+        show(on)
+        scope.launch {
+            val uri = addressOf(song)
+            val no = if (uri == null) NOT_FOUND else likes.withLock { spotify.like(uri, on) }
+            if (no != null) { show(s.isLiked); say(no) }
+        }
+    }
+
+    /** Lets a song play after the one that is on. */
+    fun addToQueue(song: Track) {
+        haptics.success(_uiState.value.glowSettings.hapticControls)
+        scope.launch {
+            val uri = addressOf(song)
+            say((if (uri == null) NOT_FOUND else spotify.addToQueue(uri)) ?: "Added to queue: ${song.title}")
+        }
+    }
+
+    private fun say(words: String) = Toast.makeText(context, words, Toast.LENGTH_LONG).show()
+
     /** Plays a song known only by name: from your library, else from Spotify's catalogue, else by asking the player to search. */
     fun playByName(title: String, artist: String) {
-        val known = spotify.state.value.tracks.entries.firstNotNullOfOrNull { (from, songs) ->
-            songs.firstOrNull { it.title.equals(title, true) && it.mainArtist.isNotBlank() && artist.contains(it.mainArtist, true) }?.let { from to it.uri }
-        }
+        val known = inLibrary(title, artist)
         if (known != null) return playFromLibrary(known.first, known.second)
         val mine = ++asked
         scope.launch {
@@ -939,8 +1018,9 @@ class AuraController(private val context: Context) {
 
     private fun selectLocalTrack(index: Int) {
         val track = _uiState.value.tracks.getOrNull(index) ?: return
-        val dur = track.localUri?.let { localPlayer.loadAndPlay(it, autoplay = true) } ?: track.duration
+        val dur = track.localUri?.let { localPlayer.loadAndPlay(it) } ?: track.duration
         val cachedArt = track.artworkCacheKey?.let { artworkCache.get(it) }
+        lastExternalTrackKey = "" // whatever another app plays next is news again
 
         _uiState.update {
             it.copy(
@@ -1110,7 +1190,7 @@ class AuraController(private val context: Context) {
     fun playFromLibrary(collection: String, track: String? = null, shuffle: Boolean = false) {
         val library = spotify.state.value
         val song = track?.let { t -> library.tracks[collection]?.firstOrNull { it.uri == t } }
-        val from = (library.playlists.asSequence() + library.albums + library.artists + library.artistAlbums.values.asSequence().flatten()).firstOrNull { it.uri == collection }
+        val from = library.find(collection)
         start(
             Track(
                 id = PICK_ID + (track ?: collection), title = song?.title ?: from?.title ?: "Liked Songs", artist = song?.artist ?: from?.subtitle.orEmpty(),
@@ -1149,7 +1229,7 @@ class AuraController(private val context: Context) {
             // Either way the wait is over: the new song shows, or the old one comes back with a word about why
             waitingPast = null
             if (!started) _uiState.update { it.copy(isFetchingLyrics = false) }
-            if (!started) Toast.makeText(context, spotify.state.value.error ?: "Spotify didn't start the music.", Toast.LENGTH_LONG).show()
+            if (!started) say(spotify.state.value.error ?: "Spotify didn't start the music. Open Spotify once, then pick it again.")
             AuraMediaListenerService.instance?.refreshSessions()
         }
         placeLights()
@@ -1180,6 +1260,7 @@ class AuraController(private val context: Context) {
     fun setInFront(front: Boolean) {
         if (!front && this.front.value && edgeLightState.shouldGlow() && edgeLightState.place == EdgeLightStateBox.FULL) leftLitAt = SystemClock.elapsedRealtime()
         this.front.value = front
+        spotify.stayConnected(front)
         edgeLightState.calm = !front
         edgeLightState.isLaptop = laptop && front // over other apps it is a screen like any other
         if (front) {
@@ -1365,7 +1446,7 @@ class AuraController(private val context: Context) {
 
     private var resumeSpotifyWhenAllowed = false
 
-    /** One button that does whatever is still missing: install, allow access, or start Spotify. */
+    /** One button that does whatever is still missing: install, allow access, or play. */
     fun connectSpotify() {
         val pkg = AuraMediaListenerService.SPOTIFY_PACKAGE
         when {
@@ -1403,9 +1484,9 @@ class AuraController(private val context: Context) {
     private fun startSpotifyPlayback() {
         val pkg = AuraMediaListenerService.SPOTIFY_PACKAGE
         scope.launch {
-            // Ask Spotify to resume in the background so you stay in Aura; open the app only if it doesn't answer.
+            // Spotify is asked to go on in the background, so you stay in Aura
             val button = Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(pkg)
-            context.packageManager.queryBroadcastReceivers(button, 0).firstOrNull()?.activityInfo?.let { info ->
+            if (!spotify.resume()) context.packageManager.queryBroadcastReceivers(button, 0).firstOrNull()?.activityInfo?.let { info ->
                 for (action in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
                     runCatching {
                         context.sendBroadcast(
@@ -1424,7 +1505,7 @@ class AuraController(private val context: Context) {
                     return@launch
                 }
             }
-            launchMusicApp(pkg)
+            say("Spotify isn't answering. Open it once and play a song there.")
         }
     }
 

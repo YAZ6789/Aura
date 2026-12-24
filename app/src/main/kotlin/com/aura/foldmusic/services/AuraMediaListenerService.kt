@@ -29,7 +29,9 @@ data class ExternalNowPlaying(
     val artworkBitmap: Bitmap?,
     val artworkUri: String?,
     /** How fast the position is moving: 0 while buffering or paused. */
-    val speed: Float = 1f
+    val speed: Float = 1f,
+    /** Spotify's address of the song, when the player tells it. */
+    val uri: String = ""
 )
 
 /**
@@ -136,7 +138,7 @@ class AuraMediaListenerService : NotificationListenerService(), SpotifyOnPhone {
 
     private fun isAllowedMusicController(controller: MediaController): Boolean {
         val pkg = controller.packageName.orEmpty().lowercase()
-        if (pkg.isBlank()) return false
+        if (pkg.isBlank() || pkg == packageName) return false // Aura needs no telling what it plays itself
         if (blockedVideoPackages.contains(pkg)) return false
         if (pkg.contains("video") || pkg.contains("movie") || pkg.contains("browser") || pkg.contains("chrome")) {
             return false
@@ -242,6 +244,7 @@ class AuraMediaListenerService : NotificationListenerService(), SpotifyOnPhone {
                 isPlaying = playing,
                 artworkBitmap = artBmp,
                 artworkUri = artUri,
+                uri = meta.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)?.takeIf { it.startsWith("spotify:track:") || it.startsWith("spotify:episode:") }.orEmpty(),
                 speed = if (pb?.state == PlaybackState.STATE_PLAYING) pb.playbackSpeed.takeIf { it > 0f } ?: 1f else 0f
             )
         )
@@ -308,7 +311,7 @@ class AuraMediaListenerService : NotificationListenerService(), SpotifyOnPhone {
 
     /** Silences whatever other app is playing, so the music that was picked has the phone to itself. */
     override fun hushOthers() {
-        sessions().filter { it.packageName != SPOTIFY_PACKAGE && isPlayingState(it.playbackState) }.forEach { runCatching { it.transportControls.pause() } }
+        sessions().filter { it.packageName != SPOTIFY_PACKAGE && it.packageName != packageName && isPlayingState(it.playbackState) }.forEach { runCatching { it.transportControls.pause() } }
     }
 
     private fun classifyPackage(pkg: String): Pair<MusicSourceKind, String> = when {

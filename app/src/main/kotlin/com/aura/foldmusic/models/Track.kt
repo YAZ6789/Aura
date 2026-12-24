@@ -105,6 +105,8 @@ data class Track(
     val artworkCacheKey: String? = null,
     val fallbackColors: List<RGBColor> = RGBColor.defaultPalette,
     val lyrics: List<LyricLine> = emptyList(),
+    /** Spotify's address of the song, when it is known. */
+    val uri: String = "",
 )
 
 @Serializable
