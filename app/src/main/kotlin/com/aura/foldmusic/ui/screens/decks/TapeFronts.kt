@@ -415,7 +415,7 @@ internal fun NeedleMeter(name: String, level: () -> Float, modifier: Modifier) {
 }
 
 @Composable
-private fun LightMeter(design: CassetteDesign, motion: TapeMotion, modifier: Modifier) {
+private fun LightMeter(motion: TapeMotion, modifier: Modifier) {
     val measurer = rememberTextMeasurer()
     Box(modifier.drawWithCache {
         val h = size.height
@@ -721,7 +721,7 @@ internal fun TapeMeters(design: CassetteDesign, motion: TapeMotion, colors: List
             NeedleMeter("L", motion.levelLeft::floatValue, Modifier.weight(1f).fillMaxHeight())
             NeedleMeter("R", motion.levelRight::floatValue, Modifier.weight(1f).fillMaxHeight())
         }
-        TapeFront.LAMPS -> LightMeter(design, motion, wide)
+        TapeFront.LAMPS -> LightMeter(motion, wide)
         TapeFront.POINTERS -> PointerMeter(motion, wide)
         TapeFront.GLASS -> FrostMeter(colors, motion, wide)
         TapeFront.HOLES -> HoleMeter(design, motion, wide)

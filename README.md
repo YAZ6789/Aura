@@ -1,6 +1,6 @@
 # Aura
 
-A music player for the Galaxy Z Fold 8 that turns the phone into the players you grew up with. Close it, and it is an iPod, a record player or a tape deck. Open it, and it is a wall of covers, a big player with lyrics, and light that runs around the edge of the screen in time with the music.
+A music player for the Galaxy Z Fold 8 that turns the phone into the players you grew up with. Close it, and it is an iPod, a record player or a tape deck. Open it, and each of them has a big version: a record player with lyrics, the old iTunes, a boombox. And light runs around the edge of the screen in time with the music.
 
 Aura plays through the Spotify app on your phone. It also shows and controls what Apple Music, YouTube Music, Samsung Music and other players are playing, and it plays your own music files.
 
@@ -15,6 +15,10 @@ Aura plays through the Spotify app on your phone. It also shows and controls wha
   <img src="docs/covers.webp" width="49%" alt="The covers, one in front">
 </p>
 <p align="center">
+  <img src="docs/itunes.webp" width="49%" alt="iTunes as it used to look, with lyrics">
+  <img src="docs/boombox.webp" width="49%" alt="A boombox with the tape in its door">
+</p>
+<p align="center">
   <img src="docs/mixtape.webp" width="49%" alt="Making a mixtape and writing on its label">
   <img src="docs/half.webp" width="31%" alt="Half folded, with a record player on the lower half">
 </p>
@@ -24,17 +28,18 @@ Aura plays through the Spotify app on your phone. It also shows and controls wha
 **Phone closed**
 - **iPod:** six models, from the first one of 2001 to the nano, with a wheel that really turns, plus games, a song quiz and your listening stats.
 - **Record player:** lift the arm, change the record, pick a pressing in the album's colors.
-- **Tape player:** real reels, and mixtapes with labels you write by hand.
-- **Mini player:** the big player made small, with its own background and edge lights.
-- Swipe up from the bottom edge and rest there to change players. Hold a quiet part of a player for Settings.
+- **Tape player:** six designs with real reels, and mixtapes with labels you write by hand.
+- **Mini player:** the big player made small, with its own background and edge lights. Tap the artist or the album to go there, or look through your playlists and search.
+- Swipe up from the bottom edge and rest there to change players. The colors and designs of each one lie under its card. Hold a quiet part of a player for Settings.
 
 **Phone open**
+- Every player has an inner screen of its own: the iPod opens to iTunes, silver or dark, the record player to a big one with lyrics, the tape player to a boombox or a studio machine, and the mini player to the big player. The same swipe up changes them, and Settings can keep one of them as the default.
 - Leaf through your covers, leave one in front and close the phone: it starts to play.
 - Lyrics that follow the song, Up Next, a page about the artist, and your month of listening as a record sleeve.
 - Half folded, it stands on the table as a record player, a tape player or a night clock.
 
 **Edge lights**
-- Twelve patterns that follow the beat, the bass or the voice, also over other apps if you like.
+- Twelve patterns that follow the beat, the bass, the voice or the words and notes that stand out, also over other apps if you like.
 
 ## What you need
 
