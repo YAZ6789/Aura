@@ -163,7 +163,7 @@ internal fun PlayerRow(
         )
         val laid by remember { derivedStateOf { switcher.showsMore } }
         if (laid && front < night) key(front) {
-            CardLooks(remember(state.glowSettings) { looks(front) }, controller, Modifier.align(Alignment.BottomCenter).padding(bottom = 62.dp).graphicsLayer { alpha = switcher.label(front) })
+            CardLooks(remember(state.glowSettings) { looks(front) }, controller, Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = switcher.label(front) })
         }
 
         Hint(hint, onHinted, visible = hint != null && free && !switcher.isOpen && !covered && chosen != night, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
