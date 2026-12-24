@@ -29,7 +29,10 @@ class EdgeLightOverlayView(
 ) : View(context) {
 
     private var style = state.style
-    private var shader = RuntimeShader(EdgeLightShaders.source(style))
+    /** Those used so far: making one takes longer than a frame. */
+    private val shaders = HashMap<Int, RuntimeShader>()
+    private fun shaderFor(style: Int) = shaders.getOrPut(style) { RuntimeShader(EdgeLightShaders.source(style)) }
+    private var shader = shaderFor(style)
     private val paint = Paint().apply { this.shader = this@EdgeLightOverlayView.shader }
 
     private var lastFrameNanos = 0L
@@ -173,7 +176,7 @@ class EdgeLightOverlayView(
 
         if (state.style != style) {
             style = state.style
-            shader = RuntimeShader(EdgeLightShaders.source(style))
+            shader = shaderFor(style)
             paint.shader = shader
             motion.newPattern()
         }

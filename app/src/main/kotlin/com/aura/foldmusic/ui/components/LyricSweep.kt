@@ -42,13 +42,16 @@ fun rememberSmoothTime(time: Double, playing: Boolean): DoubleState {
         var base = latest
         var baseAt = 0L
         var shownAt = 0L
-        while (true) withFrameNanos { now ->
+        while (true) {
+          Standstill.wait()
+          withFrameNanos { now ->
             if (now - shownAt < 15_000_000L) return@withFrameNanos // 60 times a second is smooth enough
             shownAt = now
             if (latest != base || baseAt == 0L) { base = latest; baseAt = now }
             val target = base + ((now - baseAt) / 1e9).coerceAtMost(0.30)
             // Never step back for a tiny correction; do jump for a real seek
             shown.doubleValue = if (target < shown.doubleValue && shown.doubleValue - target < 0.12) shown.doubleValue else target
+          }
         }
     }
     LaunchedEffect(playing, time) { if (!playing) shown.doubleValue = time }

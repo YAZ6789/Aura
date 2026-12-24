@@ -72,7 +72,7 @@ import com.aura.foldmusic.ui.screens.settings.RoundButton
 import com.aura.foldmusic.ui.screens.settings.rememberKit
 
 /** The buttons stand right above the strip for changing players. */
-private val DockBottom = PlayerSwitcher.EDGE + 4.dp
+private val DockBottom = Reach.OUTER.edge + 4.dp
 private val AboveDock = DockBottom + 66.dp
 
 /**

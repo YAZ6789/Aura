@@ -32,7 +32,7 @@ internal fun InnerScreensView(state: AuraUiState, inner: InnerScreen, controller
             onHinted = { controller.updateGlowSettings { it.copy(innerHintShown = true) } },
             onChoose = { controller.show(screens[it]) }, free = !foldInfo.isFlex,
             holds = { screens[it] == InnerScreen.RECORD || screens[it] == InnerScreen.TAPE }, // the others have a button for Settings
-            looks = { state.glowSettings.looksOf(screens[it]) }, onCards = controller::setChoosing
+            looks = { state.glowSettings.looksOf(screens[it]) }, onCards = controller::setChoosing, reach = Reach.INNER
         ) { page, shown ->
             when (screens[page]) {
                 InnerScreen.RECORD -> VinylTurntableDeck(shown, controller, DeckPlace.INNER)

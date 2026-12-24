@@ -1010,10 +1010,12 @@ class AuraController(private val context: Context) {
         val saving = gs.ecoModeOnBattery && s.batteryStatus.isOnBattery
         beatEngine.pace = if (saving || plan.dark != null) 33L else 16L
         beatEngine.accents.isWanted = wantsAccents(s)
-        val colors = plan.own?.let { gs.eraColors(it, s.activeGlowColors) } ?: s.activeGlowColors
+        // Where its own light is off, the normal one waits, so it is there at once when the players are lifted
+        val own = plan.own?.takeIf { plan.dark == null }
+        val colors = own?.let { gs.eraColors(it, s.activeGlowColors) } ?: s.activeGlowColors
         edgeLightState.run {
             targetColors = Array(4) { idx -> colors.getOrElse(idx) { RGBColor.defaultPalette[idx] }.floatArray }
-            dress(if (plan.onMini) gs.onMini() else plan.own?.let { gs.eraLight(it) } ?: gs)
+            dress(if (plan.onMini) gs.onMini() else own?.let { gs.eraLight(it) } ?: gs)
             ecoModeActive = saving
             isPlaying = s.isPlaying
             calm = !focused || !front.value

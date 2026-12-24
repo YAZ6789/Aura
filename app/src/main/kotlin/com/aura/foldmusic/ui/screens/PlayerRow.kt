@@ -1,7 +1,9 @@
 package com.aura.foldmusic.ui.screens
 
+import android.view.WindowInsets
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -38,6 +40,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -49,6 +52,7 @@ import androidx.compose.ui.zIndex
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.LocalSeen
+import com.aura.foldmusic.ui.components.Standstill
 import com.aura.foldmusic.ui.screens.decks.holdForSettings
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -69,18 +73,19 @@ internal val CardInk = Color(0xFFFFF3E0)
 @Composable
 internal fun PlayerRow(
     names: List<String>, chosen: Int, state: AuraUiState, controller: AuraController, covered: Boolean, hint: String?, onHinted: () -> Unit,
-    onChoose: (Int) -> Unit, free: Boolean = true, holds: (Int) -> Boolean = { true }, looks: (Int) -> List<CardLook> = { emptyList() }, onCards: ((Boolean) -> Unit)? = null, page: @Composable (Int, AuraUiState) -> Unit
+    onChoose: (Int) -> Unit, free: Boolean = true, holds: (Int) -> Boolean = { true }, looks: (Int) -> List<CardLook> = { emptyList() }, onCards: ((Boolean) -> Unit)? = null, reach: Reach = Reach.OUTER, page: @Composable (Int, AuraUiState) -> Unit
 ) {
     val night = names.size // one turn past the last player: the night light
     val target by rememberUpdatedState(chosen)
     val pager = rememberPagerState(initialPage = chosen, pageCount = { names.size + 1 })
     val scope = rememberCoroutineScope()
-    val switcher = remember(pager) { PlayerSwitcher(pager, scope, controller) }
+    val switcher = remember(pager) { PlayerSwitcher(pager, scope, controller, reach) }
     val choose by rememberUpdatedState(onChoose)
 
     // Follows a choice made elsewhere
     LaunchedEffect(chosen) { if (!switcher.isOpen) switcher.glide(chosen) }
     LaunchedEffect(switcher) { switcher.feel() }
+    LaunchedEffect(switcher) { switcher.live() }
 
     // The choice is kept once it has come to rest, and not while the cards still lie there
     LaunchedEffect(switcher) {
@@ -103,8 +108,12 @@ internal fun PlayerRow(
     LaunchedEffect(covered) { if (covered) delay(450); hidden = covered }
     // Every player gets ready while nobody waits for it, one at a time, so none has to be put together while the cards slide
     var ready by remember { mutableIntStateOf(1) }
-    LaunchedEffect(Unit) { while (ready < night) { delay(1_300); if (switcher.isDecided) ready++ } }
+    LaunchedEffect(Unit) { delay(1_300); while (ready < night) { if (switcher.isDecided) ready++; delay(600) } }
     val calm by controller.calmState.collectAsState()
+    val view = LocalView.current
+    // The page as it was when the row began to move. Not a state: whoever shows it is redrawn anyway when it matters
+    val last = remember { arrayOf(state) }
+    if (!switcher.holdsStill) last[0] = state
     val glow = state.activeGlowColors.firstOrNull()?.composeColor ?: Color.Transparent
 
     Box(
@@ -116,7 +125,9 @@ internal fun PlayerRow(
                 val shine = Brush.radialGradient(listOf(glow.copy(alpha = 0.34f), Color.Transparent), radius = size.height * 0.62f)
                 onDrawBehind { if (switcher.showsMore) drawRect(shine, alpha = switcher.shrunk.coerceIn(0f, 1f)) }
             }
-            .then(if (free) remember(switcher) { switcher.edge() } else Modifier)
+            .then(if (free) remember(switcher) {
+                switcher.edge { view.rootWindowInsets?.getInsetsIgnoringVisibility(WindowInsets.Type.mandatorySystemGestures() or WindowInsets.Type.navigationBars())?.bottom ?: 0 }
+            } else Modifier)
     ) {
         HorizontalPager(
             state = pager,
@@ -124,14 +135,14 @@ internal fun PlayerRow(
             beyondViewportPageCount = ready,
             modifier = Modifier.fillMaxSize()
         ) { page ->
-            // Only the player in front moves and follows the clock. The others know what is playing and hold still, so the
-            // cards slide as finished pictures; once they lie there, each catches up with the time.
-            val moves by remember { derivedStateOf { abs(switcher.away(page)) < if (switcher.isOpen) 0.5f else 0.999f } }
+            // Only the player in front moves and follows the clock. The others know what is playing and hold still; once the
+            // cards lie there, each catches up with the time.
+            val alive by remember { derivedStateOf { switcher.front == page } }
             val inFront by remember { derivedStateOf { switcher.at.roundToInt() == page } }
             var caughtUp by remember { mutableIntStateOf(0) }
-            LaunchedEffect(switcher.isOpen) { if (switcher.isOpen) { delay(420L + 90L * page); caughtUp++ } }
-            val still = remember(calm, moves, caughtUp) { calm.copy(currentTime = state.currentTime) }
-            val shown = if (moves) state else still
+            LaunchedEffect(switcher.isOpen) { if (switcher.isOpen) { delay(420L + 90L * page); Standstill.wait(); caughtUp++ } }
+            val still = remember(calm, alive, caughtUp) { calm.copy(currentTime = state.currentTime) }
+            val shown = if (alive) last[0] else still
 
             Box(
                 modifier = Modifier
@@ -139,11 +150,11 @@ internal fun PlayerRow(
                     .zIndex(if (inFront) 1f else 0f)
                     .graphicsLayer { switcher.place(page, this) }
                     .then(if (page == night || !holds(page)) Modifier else Modifier.holdForSettings(controller))
-                    .then(if (moves) Modifier else Modifier.clearAndSetSemantics {}) // not there for a screen reader either
+                    .then(if (alive) Modifier else Modifier.clearAndSetSemantics {}) // not there for a screen reader either
             ) {
-              Box(Modifier.fillMaxSize().graphicsLayer { clip = true; compositingStrategy = if (switcher.showsMore) CompositingStrategy.Offscreen else CompositingStrategy.Auto }) {
+              Box(Modifier.fillMaxSize().graphicsLayer { clip = true; compositingStrategy = if (switcher.isPicture(page)) CompositingStrategy.Offscreen else CompositingStrategy.Auto }) {
                 if (page == night) NightClock(shown, controller, 0.dp, 0.dp, whole = true)
-                else CompositionLocalProvider(LocalSeen provides (moves && !hidden)) { page(page, shown) }
+                else CompositionLocalProvider(LocalSeen provides (alive && !hidden)) { page(page, shown) }
               }
               Box(Modifier.fillMaxSize().graphicsLayer { alpha = switcher.shade(page) }.background(Color.Black))
             }
@@ -161,18 +172,22 @@ internal fun PlayerRow(
                 alpha = switcher.label(front)
             }
         )
-        val laid by remember { derivedStateOf { switcher.showsMore } }
-        if (laid && front < night) key(front) {
-            CardLooks(remember(state.glowSettings) { looks(front) }, controller, Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = switcher.label(front) })
+        // Put together once the row rests, and then faded in
+        val laid by remember { derivedStateOf { switcher.isOpen || switcher.shrunk > 0.8f } }
+        val at = switcher.front
+        if (laid && at < night) key(at) {
+            val come = remember { Animatable(0f) }
+            LaunchedEffect(Unit) { come.animateTo(1f, tween(170)) }
+            CardLooks(remember(state.glowSettings) { looks(at) }, controller, Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = switcher.label(at) * come.value })
         }
 
-        Hint(hint, onHinted, visible = hint != null && free && !switcher.isOpen && !covered && chosen != night, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+        Hint(hint, onHinted, visible = hint != null && free && !switcher.isOpen && !covered && chosen != night, reach, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
     }
 }
 
 /** Said once, on the first player you see: how to get to Settings and to the other players. */
 @Composable
-private fun Hint(words: String?, onHinted: () -> Unit, visible: Boolean, modifier: Modifier) {
+private fun Hint(words: String?, onHinted: () -> Unit, visible: Boolean, reach: Reach, modifier: Modifier) {
     LaunchedEffect(visible) { if (visible) { delay(8_000); onHinted() } }
     val said = remember { words }
     AnimatedVisibility(visible, enter = fadeIn(tween(500, delayMillis = 900)), exit = fadeOut(tween(400)), modifier = modifier) {
@@ -181,7 +196,7 @@ private fun Hint(words: String?, onHinted: () -> Unit, visible: Boolean, modifie
             modifier = Modifier.padding(horizontal = 20.dp).clip(RoundedCornerShape(24.dp)).background(Color(0xF5111216)).padding(horizontal = 22.dp, vertical = 13.dp)
         ) {
             Text((words ?: said).orEmpty(), color = CardInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-            Text("Swipe up from the bottom and rest there to change players", color = CardInk.copy(alpha = 0.78f), fontSize = 14.sp, textAlign = TextAlign.Center)
+            Text("Swipe up from the bottom${if (reach.flicks) "" else " and rest there"} to change players", color = CardInk.copy(alpha = 0.78f), fontSize = 14.sp, textAlign = TextAlign.Center)
         }
     }
 }

@@ -23,7 +23,7 @@ internal fun InnerPage(state: AuraUiState, controller: AuraController, onOpen: (
     PageRow(SettingsCategory.LYRICS, gs.lyricsWords(), onOpen)
 
     Group("iTunes") { Box(Modifier.findable("libraryDark")) { Segments(listOf(false to "Classic", true to "Dark"), gs.libraryDark) { v -> controller.updateGlowSettings { it.copy(libraryDark = v) } } } }
-    Group("When I open the phone", "Every player of the outer screen has its own screen in here. Swipe up from the bottom edge and rest there to change.") {
+    Group("When I open the phone", "Every player of the outer screen has its own screen in here. Swipe up from the bottom edge to change.") {
         Box(Modifier.findable("innerDefault")) {
             Chips(listOf<Pair<InnerScreen?, String>>(null to "Same as outside") + InnerScreen.entries.map { it to it.title }, gs.innerDefault) { v -> controller.updateGlowSettings { it.copy(innerDefault = v) } }
         }
