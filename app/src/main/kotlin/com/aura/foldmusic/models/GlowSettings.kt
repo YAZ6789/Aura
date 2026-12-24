@@ -343,7 +343,7 @@ data class GlowSettings(
     val openingAnimation: OpeningAnimation = OpeningAnimation.EVERY_TIME,
     val hapticBeatFeedback: Boolean = false,
 
-    // System Overlays (Unfolded Edge Lights + optional Floating Synced Lyrics Bar — no Dynamic Island!)
+    // Over other apps: the lyrics bar
     val showFloatingLyricsBar: Boolean = false,
     val lyricsBarY: Int? = null,
 

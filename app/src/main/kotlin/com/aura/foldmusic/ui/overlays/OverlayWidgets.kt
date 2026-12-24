@@ -30,9 +30,9 @@ import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 
 /**
- * Optional System-Wide Floating Native Synced Lyrics Bar (Karaoke overlay above Spotify, Apple Music, etc.)
- * Drag vertically to position anywhere; tap × to hide.
- * (Dynamic Island & desktop floating pills removed — designed purely for Galaxy Z Fold 8!)
+ * The line of the lyrics that is being sung, in a bar over other apps.
+ * Drag it up or down to where you like it.
+ * The × hides it.
  */
 @Composable
 fun FloatingLyricsBarOverlayContent(
