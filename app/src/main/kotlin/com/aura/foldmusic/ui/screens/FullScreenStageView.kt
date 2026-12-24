@@ -814,7 +814,7 @@ internal fun canLike(state: AuraUiState, controller: AuraController): Boolean {
 
 private val LikedRed = Color(0xFFFF4D67)
 
-private fun likeWords(state: AuraUiState) = if (state.isLiked == true) "Remove from Liked Songs" else "Add to Liked Songs"
+internal fun likeWords(state: AuraUiState) = if (state.isLiked == true) "Remove from Liked Songs" else "Add to Liked Songs"
 
 @Composable
 internal fun HeartKey(state: AuraUiState, controller: AuraController, ink: Color = Color.White) {

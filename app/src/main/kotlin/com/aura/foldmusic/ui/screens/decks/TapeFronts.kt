@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,7 +24,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -45,6 +48,7 @@ import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -71,7 +75,9 @@ import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aura.foldmusic.models.formatPlaybackTime
+import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.services.Mixtape
 import com.aura.foldmusic.ui.screens.library.translate
 import java.util.Locale
 import kotlin.math.PI
@@ -80,13 +86,14 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Player body and door
 // ---------------------------------------------------------------------------------------------------------------------
 
 @Composable
-internal fun PlayerBody(design: CassetteDesign, colors: List<Color>, splitAt: Dp) {
+internal fun PlayerBody(design: CassetteDesign, colors: List<Color>, splitAt: Dp, speaks: Boolean = true) {
     // Only the clear player shows them; they pass over into those of the next song
     val tint = if (design == CassetteDesign.CLEAR) colors.map { animateColorAsState(it, tween(900), label = "tint").value } else colors
     val measurer = rememberTextMeasurer()
@@ -113,22 +120,22 @@ internal fun PlayerBody(design: CassetteDesign, colors: List<Color>, splitAt: Dp
         onDrawBehind {
             drawRect(upper)
             when (design) {
-                CassetteDesign.CHROME -> { drawRect(DeckTexture.brushed); bolts(design) }
+                CassetteDesign.CHROME -> { drawRect(DeckTexture.brushed); if (speaks) bolts(design) }
                 CassetteDesign.SPORT -> {
                     // Moulded plastic: a soft wide highlight, and ribbed rubber down both sides
                     drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.40f), Color.Transparent), 0f, h * 0.10f), size = Size(w, h * 0.10f))
                     drawRect(DeckTexture.blasted, alpha = 0.35f)
                 }
                 // Colored metal: the brushing shows, and the light lies across it in one wide band
-                CassetteDesign.RED -> { drawRect(DeckTexture.brushed, alpha = 0.75f); drawRect(sheen); bolts(design) }
-                CassetteDesign.CLEAR -> { frosted(tint, split); bolts(design) }
-                CassetteDesign.HIFI -> { drawRect(DeckTexture.brushed, alpha = 0.55f); bolts(design) }
+                CassetteDesign.RED -> { drawRect(DeckTexture.brushed, alpha = 0.75f); drawRect(sheen); if (speaks) bolts(design) }
+                CassetteDesign.CLEAR -> { frosted(tint, split); if (speaks) bolts(design) }
+                CassetteDesign.HIFI -> { drawRect(DeckTexture.brushed, alpha = 0.55f); if (speaks) bolts(design) }
                 CassetteDesign.WHITE -> drawRect(DeckTexture.blasted, alpha = 0.22f)
             }
             if (soft) drawRect(Color.Black.copy(alpha = 0.10f), Offset(0f, split), Size(w, 1.dp.toPx())) else if (!clear) seam(split)
             if (design == CassetteDesign.HIFI) drawRect(design.accent.copy(alpha = 0.55f), Offset(0f, split + w * 0.004f), Size(w, w * 0.0022f))
             if (design == CassetteDesign.RED) drawRect(polished, Offset(0f, split - w * 0.0035f), Size(w, w * 0.007f))
-            speaker(design)
+            if (speaks) speaker(design)
             drawRect(vignette)
             drawRect(sides)
             if (design == CassetteDesign.SPORT) ribs()
@@ -312,7 +319,7 @@ internal fun Modifier.doorGlass(design: CassetteDesign): Modifier = drawWithCach
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** A window let into the body: dark lip above, light lip below. */
-private fun DrawScope.inset(fill: Brush, corner: Float, light: Float = 0.5f) {
+internal fun DrawScope.inset(fill: Brush, corner: Float, light: Float = 0.5f) {
     val t = size.width.coerceAtMost(size.height * 3) * 0.008f
     val r = CornerRadius(corner)
     drawRoundRect(Color.Black.copy(alpha = 0.40f), Offset(0f, -t), size, r)
@@ -320,7 +327,7 @@ private fun DrawScope.inset(fill: Brush, corner: Float, light: Float = 0.5f) {
     drawRoundRect(fill, cornerRadius = r)
 }
 
-private fun DrawScope.innerShade(corner: Float, strength: Float = 0.45f) {
+internal fun DrawScope.innerShade(corner: Float, strength: Float = 0.45f) {
     val clip = Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), CornerRadius(corner))) }
     clipPath(clip) { drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = strength), Color.Transparent), 0f, size.height * 0.22f), size = Size(size.width, size.height * 0.22f)) }
 }
@@ -408,7 +415,7 @@ internal fun NeedleMeter(name: String, level: () -> Float, modifier: Modifier) {
 }
 
 @Composable
-internal fun LightMeter(design: CassetteDesign, motion: TapeMotion, modifier: Modifier) {
+private fun LightMeter(design: CassetteDesign, motion: TapeMotion, modifier: Modifier) {
     val measurer = rememberTextMeasurer()
     Box(modifier.drawWithCache {
         val h = size.height
@@ -444,7 +451,7 @@ internal fun LightMeter(design: CassetteDesign, motion: TapeMotion, modifier: Mo
 
 /** Two bars of light behind frosted plastic. They have no hard end, the light just fades out. */
 @Composable
-internal fun FrostMeter(colors: List<Color>, motion: TapeMotion, modifier: Modifier) {
+private fun FrostMeter(colors: List<Color>, motion: TapeMotion, modifier: Modifier) {
     val measurer = rememberTextMeasurer()
     Box(modifier.drawWithCache {
         val w = size.width
@@ -496,7 +503,7 @@ private fun DrawScope.glass(shape: Path, plate: Size, corner: Float, tint: Color
 
 /** Two pointers that slide along one printed scale: left above it, right below. */
 @Composable
-internal fun PointerMeter(motion: TapeMotion, modifier: Modifier) {
+private fun PointerMeter(motion: TapeMotion, modifier: Modifier) {
     val measurer = rememberTextMeasurer()
     Box(modifier.drawWithCache {
         val w = size.width
@@ -542,7 +549,7 @@ internal fun PointerMeter(motion: TapeMotion, modifier: Modifier) {
 
 /** The holes of the white player glow from behind as loud as the music is: left from above, right from below. */
 @Composable
-internal fun HoleMeter(design: CassetteDesign, motion: TapeMotion, modifier: Modifier) {
+private fun HoleMeter(design: CassetteDesign, motion: TapeMotion, modifier: Modifier) {
     Box(modifier.drawWithCache {
         val step = size.height / 5f
         val across = (size.width / step).toInt()
@@ -684,7 +691,7 @@ private fun Times(state: AuraUiState, sideB: Boolean, style: TextStyle) = Row(Mo
 
 /** What the display says before anything plays. [h] is how tall it is. */
 @Composable
-private fun NoMusic(state: AuraUiState, notice: String?, ink: Color, h: Dp, onConnect: () -> Unit) {
+internal fun NoMusic(state: AuraUiState, notice: String?, ink: Color, h: Dp, onConnect: () -> Unit) {
     val density = LocalDensity.current
     fun at(f: Float) = with(density) { (h * f).toSp() }
     val ready = state.isNotificationAccessEnabled
@@ -700,14 +707,86 @@ private fun NoMusic(state: AuraUiState, notice: String?, ink: Color, h: Dp, onCo
     }
 }
 
+/** The counter, and beside it the meters that belong to this player. */
+@Composable
+internal fun TapeLevels(design: CassetteDesign, motion: TapeMotion, colors: List<Color>, counter: Float, gap: Dp, modifier: Modifier) = Row(modifier, Arrangement.spacedBy(gap)) {
+    TapeCounter(design, counter, Modifier.fillMaxHeight().aspectRatio(1.567f), design.light(colors))
+    TapeMeters(design, motion, colors, gap, Modifier.weight(1f).fillMaxHeight())
+}
+
+@Composable
+internal fun TapeMeters(design: CassetteDesign, motion: TapeMotion, colors: List<Color>, gap: Dp, wide: Modifier) {
+    when (design.front) {
+        TapeFront.NEEDLES -> Row(wide, Arrangement.spacedBy(gap)) {
+            NeedleMeter("L", motion.levelLeft::floatValue, Modifier.weight(1f).fillMaxHeight())
+            NeedleMeter("R", motion.levelRight::floatValue, Modifier.weight(1f).fillMaxHeight())
+        }
+        TapeFront.LAMPS -> LightMeter(design, motion, wide)
+        TapeFront.POINTERS -> PointerMeter(motion, wide)
+        TapeFront.GLASS -> FrostMeter(colors, motion, wide)
+        TapeFront.HOLES -> HoleMeter(design, motion, wide)
+        TapeFront.GLOW -> BoxWithConstraints(wide.drawBehind { inset(SolidColor(design.glass), size.height * 0.14f, design.edge) }) {
+            Bars(design, motion, Modifier.fillMaxSize().padding(horizontal = maxHeight * 0.17f, vertical = maxHeight * 0.16f))
+        }
+    }
+}
+
+/** What lights up on this player: on the clear one it is the color of the song. */
+internal fun CassetteDesign.light(colors: List<Color>) = if (front == TapeFront.GLASS) colors[0] else accent
+
+/** The door with the cassette in it. */
+@Composable
+internal fun TapeDoor(design: CassetteDesign, state: AuraUiState, tape: TapeTransport, mixtape: Mixtape?, width: Dp, spot: String) {
+    val pad = width * 0.040f
+    val cassette = width - pad * 2
+    Box(Modifier.size(width, cassette * TapeGeometry.HEIGHT + pad * 2).door(design), contentAlignment = Alignment.Center) {
+        val glass = remember(design) { Modifier.doorGlass(design) }
+        CassetteInDoor(design, state, tape, mixtape, cassette, spot)
+        Box(Modifier.fillMaxSize().then(glass))
+    }
+}
+
+/** The name of the player just after it was changed, and what changes it to the next one. */
+@Composable
+internal fun rememberTapeLook(design: CassetteDesign, controller: AuraController): Pair<String?, () -> Unit> {
+    var notice by remember { mutableStateOf<String?>(null) }
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tick) { if (tick > 0) { delay(1600); notice = null } }
+    return notice to {
+        val next = CassetteDesign.entries[(design.ordinal + 1) % CassetteDesign.entries.size]
+        controller.updateGlowSettings { it.copy(cassetteDesignId = next.id) }
+        notice = next.title
+        tick++
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Keys
 // ---------------------------------------------------------------------------------------------------------------------
 
 internal enum class KeyGlyph { REWIND, PLAY, FORWARD, STOP, STYLE }
 
+/** The keys of a tape machine. Without [onStyle] the last one is left out; [onEject] is what Stop does once the tape stands still. */
 @Composable
-internal fun KeyBed(design: CassetteDesign, modifier: Modifier, keys: @Composable (Modifier) -> Unit) {
+internal fun TapeKeys(design: CassetteDesign, state: AuraUiState, controller: AuraController, tape: TapeTransport, colors: List<Color>, modifier: Modifier, onStyle: (() -> Unit)?, onEject: (() -> Unit)? = null) {
+    val on = state.glowSettings.hapticControls
+    val playing = state.isPlaying && state.hasActiveTrack
+    val accent = design.light(colors)
+    KeyBed(design, modifier) { slot ->
+        val press = { tape.haptics.heavyDeckKey(on) }
+        val release = { tape.haptics.buttonReleaseTick(on) }
+        TapeKey(design, slot, "Rewind. Tap for previous song, hold to wind back", "REW", KeyGlyph.REWIND, press, release,
+            onTap = { controller.previousTrack() }, onHold = { tape.startWind(-1) }, onHoldEnd = tape::endWind)
+        TapeKey(design, slot, if (playing) "Pause" else "Play", "PLAY", KeyGlyph.PLAY, press, release, latched = playing, accent = accent, onTap = tape::playOrPause)
+        TapeKey(design, slot, "Fast forward. Tap for next song, hold to wind ahead", "FF", KeyGlyph.FORWARD, press, release,
+            onTap = { controller.nextTrack() }, onHold = { tape.startWind(1) }, onHoldEnd = tape::endWind)
+        TapeKey(design, slot, if (playing) "Stop" else if (onEject != null) "Eject" else "Turn the tape over", "STOP/EJECT", KeyGlyph.STOP, press, release, onTap = { tape.stopOr(onEject ?: tape::turnOver) })
+        if (onStyle != null) TapeKey(design, slot, "Change player", "STYLE", KeyGlyph.STYLE, press, release, special = true, accent = accent, onTap = onStyle)
+    }
+}
+
+@Composable
+private fun KeyBed(design: CassetteDesign, modifier: Modifier, keys: @Composable (Modifier) -> Unit) {
     BoxWithConstraints(modifier.drawBehind {
         val corner = size.height * 0.08f
         when (design.front) {
@@ -721,7 +800,7 @@ internal fun KeyBed(design: CassetteDesign, modifier: Modifier, keys: @Composabl
 }
 
 @Composable
-internal fun TapeKey(
+private fun TapeKey(
     design: CassetteDesign,
     modifier: Modifier,
     description: String,
@@ -791,6 +870,7 @@ internal fun TapeKey(
     )
 }
 
+/** How a key looks. What is printed on it goes by its height too, so it doesn't outgrow a wide one. */
 private class KeyLook(val design: CassetteDesign, val accent: Color, val legend: String, val glyph: KeyGlyph, val special: Boolean)
 
 /** A big piano key, hinged at the back. */
@@ -800,7 +880,8 @@ private fun CacheDrawScope.pianoKey(key: KeyLook, measurer: TextMeasurer, latche
     val ink = if (key.special) Color.White else design.keyInk
     val w = size.width
     val h = size.height
-    val text = measurer.measure(key.legend, TextStyle(color = ink.copy(alpha = 0.85f), fontSize = (w * if (key.legend.length > 6) 0.118f else 0.145f).toSp(), fontWeight = FontWeight.Bold))
+    val unit = min(w, h * 0.82f)
+    val text = measurer.measure(key.legend, TextStyle(color = ink.copy(alpha = 0.85f), fontSize = (unit * if (key.legend.length > 6) 0.118f else 0.145f).toSp(), fontWeight = FontWeight.Bold))
     return onDrawBehind {
         val t = travel()
         // As it goes down the front lip disappears and the top falls into shade
@@ -820,8 +901,8 @@ private fun CacheDrawScope.pianoKey(key: KeyLook, measurer: TextMeasurer, latche
         drawRoundRect(Color.White.copy(alpha = 0.42f * (1f - t * 0.6f)), Offset(w * 0.008f, top + w * 0.008f), Size(w * 0.984f, body.height - w * 0.016f), r, Stroke(w * 0.014f))
         drawRoundRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.42f * t), Color.Transparent), top, top + body.height * 0.35f), Offset(0f, top), Size(w, body.height * 0.35f), r)
         drawText(text, topLeft = Offset((w - text.size.width) / 2, top + body.height * 0.115f))
-        drawKeyGlyph(key.glyph, Offset(w / 2, top + body.height * 0.44f), w * 0.15f, ink)
-        if (key.glyph == KeyGlyph.PLAY) lamp(Offset(w / 2, top + body.height * 0.78f), w * 0.044f, design.accent, latched)
+        drawKeyGlyph(key.glyph, Offset(w / 2, top + body.height * 0.44f), unit * 0.15f, ink)
+        if (key.glyph == KeyGlyph.PLAY) lamp(Offset(w / 2, top + body.height * 0.78f), unit * 0.044f, design.accent, latched)
     }
 }
 
@@ -830,8 +911,9 @@ private fun CacheDrawScope.flatKey(key: KeyLook, measurer: TextMeasurer, latched
     val design = key.design
     val w = size.width
     val h = size.height
+    val unit = min(w, h)
     val ink = if (key.special) design.accent else design.keyInk
-    val text = measurer.measure(key.legend, TextStyle(color = design.keyInk.copy(alpha = 0.62f), fontSize = (w * if (key.legend.length > 6) 0.108f else 0.128f).toSp(), fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp))
+    val text = measurer.measure(key.legend, TextStyle(color = design.keyInk.copy(alpha = 0.62f), fontSize = (unit * if (key.legend.length > 6) 0.108f else 0.128f).toSp(), fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp))
     val r = CornerRadius(w * 0.045f)
     val slit = Size(w * 0.34f, h * 0.032f)
     return onDrawBehind {
@@ -846,7 +928,7 @@ private fun CacheDrawScope.flatKey(key: KeyLook, measurer: TextMeasurer, latched
         val lit = if (latched) 1f else if (key.special) 0.55f else 0.16f
         if (latched) drawRoundRect(design.glassInk.copy(alpha = 0.22f), at - Offset(w * 0.035f, h * 0.028f), Size(slit.width + w * 0.07f, slit.height + h * 0.056f), CornerRadius(h * 0.04f))
         drawRoundRect(design.glassInk.copy(alpha = lit), at, slit, CornerRadius(slit.height))
-        drawKeyGlyph(key.glyph, Offset(w / 2, top + h * 0.48f), w * 0.155f, ink)
+        drawKeyGlyph(key.glyph, Offset(w / 2, top + h * 0.48f), unit * 0.155f, ink)
         drawText(text, topLeft = Offset((w - text.size.width) / 2, top + h * 0.76f))
     }
 }
@@ -855,8 +937,9 @@ private fun CacheDrawScope.flatKey(key: KeyLook, measurer: TextMeasurer, latched
 private fun CacheDrawScope.glassKey(key: KeyLook, measurer: TextMeasurer, latched: Boolean, travel: () -> Float): DrawResult {
     val w = size.width
     val h = size.height
+    val unit = min(w, h)
     val ink = if (key.special) Color.White else key.design.keyInk
-    val text = measurer.measure(key.legend, TextStyle(color = ink.copy(alpha = 0.85f), fontSize = (w * if (key.legend.length > 6) 0.112f else 0.135f).toSp(), fontWeight = FontWeight.Bold))
+    val text = measurer.measure(key.legend, TextStyle(color = ink.copy(alpha = 0.85f), fontSize = (unit * if (key.legend.length > 6) 0.112f else 0.135f).toSp(), fontWeight = FontWeight.Bold))
     val corner = w * 0.20f
     val plate = Size(w * 0.94f, h * 0.90f)
     val glow = Brush.radialGradient(0f to key.accent.lighter(0.30f), 0.55f to key.accent.copy(alpha = 0.55f), 1f to Color.Transparent, center = Offset(w / 2, h * 0.84f), radius = w * 0.62f)
@@ -869,7 +952,7 @@ private fun CacheDrawScope.glassKey(key: KeyLook, measurer: TextMeasurer, latche
             if (key.glyph == KeyGlyph.PLAY && latched) clipPath(shape) { drawRect(glow, size = plate) }
         }
         drawText(text, topLeft = Offset((w - text.size.width) / 2, at.y + plate.height * 0.13f))
-        drawKeyGlyph(key.glyph, Offset(w / 2, at.y + plate.height * 0.52f), w * 0.155f, ink)
+        drawKeyGlyph(key.glyph, Offset(w / 2, at.y + plate.height * 0.52f), unit * 0.155f, ink)
     }
 }
 
@@ -878,9 +961,10 @@ private fun CacheDrawScope.metalKey(key: KeyLook, measurer: TextMeasurer, latche
     val design = key.design
     val w = size.width
     val h = size.height
+    val unit = min(w, h)
     val face = if (key.special) Color(0xFF2B2D31) else design.key
     val ink = if (key.special) Color.White else design.keyInk
-    val text = measurer.measure(key.legend, TextStyle(color = ink.copy(alpha = 0.80f), fontSize = (w * if (key.legend.length > 6) 0.112f else 0.135f).toSp(), fontWeight = FontWeight.Bold))
+    val text = measurer.measure(key.legend, TextStyle(color = ink.copy(alpha = 0.80f), fontSize = (unit * if (key.legend.length > 6) 0.112f else 0.135f).toSp(), fontWeight = FontWeight.Bold))
     val rim = w * 0.050f
     val round = min(w, h) * 0.42f
     return onDrawBehind {
@@ -898,8 +982,8 @@ private fun CacheDrawScope.metalKey(key: KeyLook, measurer: TextMeasurer, latche
         drawRoundRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.55f * (1f - t)), Color.Transparent, Color.Black.copy(alpha = 0.20f)), at.y, at.y + body.height), at, body, r)
         drawRoundRect(Color.White.copy(alpha = 0.50f), at + Offset(w * 0.006f, w * 0.006f), Size(body.width - w * 0.012f, body.height - w * 0.012f), r, Stroke(w * 0.010f))
         drawText(text, topLeft = Offset((w - text.size.width) / 2, at.y + body.height * 0.17f))
-        drawKeyGlyph(key.glyph, Offset(w / 2, at.y + body.height * 0.52f), w * 0.155f, ink)
-        if (key.glyph == KeyGlyph.PLAY) lamp(Offset(w / 2, at.y + body.height * 0.82f), w * 0.044f, design.accent, latched)
+        drawKeyGlyph(key.glyph, Offset(w / 2, at.y + body.height * 0.52f), unit * 0.155f, ink)
+        if (key.glyph == KeyGlyph.PLAY) lamp(Offset(w / 2, at.y + body.height * 0.82f), unit * 0.044f, design.accent, latched)
     }
 }
 
@@ -908,10 +992,11 @@ private fun CacheDrawScope.roundKey(key: KeyLook, measurer: TextMeasurer, latche
     val design = key.design
     val w = size.width
     val h = size.height
+    val unit = min(w, h)
     val play = key.glyph == KeyGlyph.PLAY
     val face = if (play) design.accent else design.key
     val ink = if (play) Color.White else design.keyInk
-    val text = measurer.measure(key.legend.lowercase(), TextStyle(color = design.ink, fontSize = (w * 0.135f).toSp(), fontWeight = FontWeight.Medium))
+    val text = measurer.measure(key.legend.lowercase(), TextStyle(color = design.ink, fontSize = (unit * 0.135f).toSp(), fontWeight = FontWeight.Medium))
     val r = min(w * 0.455f, h * 0.385f)
     val c = Offset(w / 2, r + h * 0.03f)
     return onDrawBehind {
@@ -936,7 +1021,7 @@ private fun DrawScope.lamp(c: Offset, r: Float, color: Color, on: Boolean) {
     if (on) drawCircle(Color.White.copy(alpha = 0.75f), r * 0.36f, c - Offset(r * 0.27f, r * 0.32f))
 }
 
-private fun DrawScope.drawKeyGlyph(glyph: KeyGlyph, c: Offset, s: Float, color: Color) {
+internal fun DrawScope.drawKeyGlyph(glyph: KeyGlyph, c: Offset, s: Float, color: Color) {
     fun tri(x: Float, dir: Float, k: Float = 1f) = drawPath(Path().apply {
         moveTo(x, c.y - s * 0.72f * k); lineTo(x + dir * s * 1.1f * k, c.y); lineTo(x, c.y + s * 0.72f * k); close()
     }, color)

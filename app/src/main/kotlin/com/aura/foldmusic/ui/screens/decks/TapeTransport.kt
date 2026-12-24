@@ -54,6 +54,8 @@ internal class TapeMotion {
     val right = mutableFloatStateOf(0f)
     val levelLeft = mutableFloatStateOf(0f)
     val levelRight = mutableFloatStateOf(0f)
+    /** How far the speakers are pushed out. */
+    val bass = mutableFloatStateOf(0f)
     var velocity = 0f
 }
 
@@ -117,7 +119,7 @@ internal class TapeTransport(private val controller: AuraController, private val
         else -> controller.togglePlayPause()
     }
 
-    fun stopOrTurnOver() { if (now.isPlaying && now.hasActiveTrack) { haptics.keyPop(on); controller.togglePlayPause() } else turnOver() }
+    fun stopOr(still: () -> Unit) { if (now.isPlaying && now.hasActiveTrack) { haptics.keyPop(on); controller.togglePlayPause() } else still() }
 
     /** Runs only while something turns; when the tape has stopped and the needles rest, no frames are drawn. */
     suspend fun run(moving: () -> Boolean) {
@@ -159,7 +161,9 @@ internal class TapeTransport(private val controller: AuraController, private val
             }
             follow(motion.levelLeft, LiveBeat.energy * 0.55f + LiveBeat.bass * 0.35f + low * 0.25f)
             follow(motion.levelRight, LiveBeat.energy * 0.65f + LiveBeat.bass * 0.15f + high * 0.40f)
-            moving() || abs(motion.velocity) > 0.01f || motion.levelLeft.floatValue > 0.004f || motion.levelRight.floatValue > 0.004f
+            val push = if (live) (LiveBeat.bass * 0.70f + LiveBeat.pulse * 0.45f).coerceIn(0f, 1f) else 0f
+            motion.bass.floatValue += (push - motion.bass.floatValue) * (dt * if (push > motion.bass.floatValue) 34f else 13f).coerceAtMost(1f)
+            moving() || abs(motion.velocity) > 0.01f || motion.levelLeft.floatValue > 0.004f || motion.levelRight.floatValue > 0.004f || motion.bass.floatValue > 0.004f
         }
     }
 }
@@ -181,13 +185,13 @@ internal fun rememberTape(state: AuraUiState, controller: AuraController): TapeT
 
 /** The cassette in a machine: tap it to turn it over, turn a reel to move through the song. */
 @Composable
-internal fun CassetteInDoor(design: CassetteDesign, state: AuraUiState, tape: TapeTransport, mixtape: Mixtape?, width: Dp) {
+internal fun CassetteInDoor(design: CassetteDesign, state: AuraUiState, tape: TapeTransport, mixtape: Mixtape?, width: Dp, spot: String) {
     val progress = (state.currentTime / max(1.0, state.duration)).toFloat().coerceIn(0f, 1f)
     Box(
         Modifier
             .size(width, width * TapeGeometry.HEIGHT)
             .semantics { contentDescription = "Cassette. Tap to turn over, turn a reel to move through the song"; onClick { tape.turnOver(); true } }
-            .tapeGestures(mirrored = tape.isSideB, onReel = tape::turn, onReelEnd = tape::release, tick = tape::tick, onTap = tape::turnOver)
+            .tapeGestures(CassetteHubs, 0.17f, tape, mirrored = tape.isSideB, onTap = tape::turnOver)
             .graphicsLayer {
                 rotationY = tape.flip.value
                 cameraDistance = 26f * density
@@ -199,7 +203,7 @@ internal fun CassetteInDoor(design: CassetteDesign, state: AuraUiState, tape: Ta
     ) {
         val back = tape.flip.value > 90f
         Box(Modifier.fillMaxSize().graphicsLayer { rotationY = if (back) 180f else 0f }) {
-            Cassette(mixtape?.let { CassetteDesign.byId(it.shell) } ?: design, state, width, progress, tape.motion, back, mixtape)
+            Cassette(mixtape?.let { CassetteDesign.byId(it.shell) } ?: design, state, width, progress, tape.motion, back, mixtape, spot)
         }
     }
 }
@@ -211,26 +215,19 @@ internal fun mixtapeIn(state: AuraUiState, controller: AuraController): Mixtape?
     return state.glowSettings.tapeId.takeIf { it.isNotEmpty() }?.let { id -> all.firstOrNull { it.id == id } }
 }
 
+private val CassetteHubs = listOf(Offset(TapeGeometry.LEFT_X, TapeGeometry.REEL_Y), Offset(TapeGeometry.RIGHT_X, TapeGeometry.REEL_Y))
+
+/** Turning one of the reels at [hubs] moves through the song, a tap is [onTap]. Places and [reach] are in widths. */
 @Composable
-private fun Modifier.tapeGestures(
-    mirrored: Boolean,
-    onReel: (Float) -> Unit,
-    onReelEnd: () -> Unit,
-    tick: () -> Unit,
-    onTap: () -> Unit
-): Modifier {
+internal fun Modifier.tapeGestures(hubs: List<Offset>, reach: Float, tape: TapeTransport, mirrored: Boolean, onTap: () -> Unit): Modifier {
     val flipped by rememberUpdatedState(mirrored)
-    val reel by rememberUpdatedState(onReel)
-    val reelEnd by rememberUpdatedState(onReelEnd)
-    val tickNow by rememberUpdatedState(tick)
     val tap by rememberUpdatedState(onTap)
-    return pointerInput(Unit) {
+    return pointerInput(tape) {
         awaitEachGesture {
             val first = awaitFirstDown(requireUnconsumed = false)
             val w = size.width.toFloat()
             val start = first.position / w
-            val hubs = listOf(Offset(TapeGeometry.LEFT_X, TapeGeometry.REEL_Y), Offset(TapeGeometry.RIGHT_X, TapeGeometry.REEL_Y))
-            val hub = hubs.minBy { (it - start).getDistance() }.takeIf { (it - start).getDistance() < 0.17f }
+            val hub = hubs.minBy { (it - start).getDistance() }.takeIf { (it - start).getDistance() < reach }
             if (hub != null) first.consume()
             fun angle(p: Offset) = hub!!.let { (atan2(p.y / w - it.y, p.x / w - it.x) * 180 / PI).toFloat() }
 
@@ -250,11 +247,11 @@ private fun Modifier.tapeGestures(
                 if (d < -180) d += 360
                 last = a
                 // Reels of a real tape turn counter-clockwise when it plays (clockwise seen from side B)
-                reel(if (flipped) d else -d)
+                tape.turn(if (flipped) d else -d)
                 since += abs(d)
-                if (since > 10f) { since = 0f; tickNow() }
+                if (since > 10f) { since = 0f; tape.tick() }
             }
-            if (moved) reelEnd() else if (lifted) tap()
+            if (moved) tape.release() else if (lifted) tap()
         }
     }
 }

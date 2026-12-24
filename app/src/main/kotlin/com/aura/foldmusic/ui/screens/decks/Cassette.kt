@@ -62,7 +62,7 @@ import com.aura.foldmusic.ui.components.artSpot
 import kotlin.math.floor
 
 /** Handwriting for the label; falls back to the normal font for scripts it does not cover. */
-private val Pen = FontFamily(Typeface.create("casual", Typeface.BOLD))
+internal val Pen = FontFamily(Typeface.create("casual", Typeface.BOLD))
 /** The cover's colors as printed ink on paper: never paler than the paper, never pure black. */
 internal fun printed(palette: List<RGBColor>): List<Color> {
     val p = palette.ifEmpty { RGBColor.defaultPalette }
@@ -70,7 +70,7 @@ internal fun printed(palette: List<RGBColor>): List<Color> {
 }
 
 @Composable
-internal fun Cassette(design: CassetteDesign, state: AuraUiState, width: Dp, progress: Float, motion: TapeMotion, sideB: Boolean, tape: Mixtape? = null) {
+internal fun Cassette(design: CassetteDesign, state: AuraUiState, width: Dp, progress: Float, motion: TapeMotion, sideB: Boolean, tape: Mixtape? = null, spot: String = CoverDeckStyle.CASSETTE.name) {
     val art = remember(state.currentArtwork) { state.currentArtwork?.takeIf { !it.isRecycled }?.asImageBitmap() }
     val colors = if (tape != null) design.bands else remember(state.albumPalette) { printed(state.albumPalette) }
     // The clock moves all the time: it is read while drawing, so the pictures of shell, label and window are kept
@@ -94,7 +94,7 @@ internal fun Cassette(design: CassetteDesign, state: AuraUiState, width: Dp, pro
         Box(Modifier.fillMaxSize().then(if (design.hasWindow) well else label))
         Box(Modifier.fillMaxSize().then(if (design.hasWindow) label else well))
         if (tape != null && !sideB && tape.ink.isNotEmpty() && written != null) Box(Modifier.fillMaxSize().then(written))
-        LabelWriting(state, width, colors, art, sideB, design, tape)
+        LabelWriting(state, width, colors, art, sideB, design, tape, spot)
     }
 }
 
@@ -370,7 +370,7 @@ internal fun DrawScope.hub(c: Offset, w: Float, turn: Float, face: Brush, cap: B
 }
 
 @Composable
-private fun LabelWriting(state: AuraUiState, width: Dp, colors: List<Color>, art: ImageBitmap?, sideB: Boolean, design: CassetteDesign, tape: Mixtape? = null) {
+private fun LabelWriting(state: AuraUiState, width: Dp, colors: List<Color>, art: ImageBitmap?, sideB: Boolean, design: CassetteDesign, tape: Mixtape?, spot: String) {
     val density = LocalDensity.current
     fun at(f: Float) = with(density) { (width * f).toSp() }
     val ink = Color(0xFF1F2B4D)
@@ -400,7 +400,7 @@ private fun LabelWriting(state: AuraUiState, width: Dp, colors: List<Color>, art
         } else next.forEachIndexed { i, (title, artist) -> line("${i + 1}. $title - $artist", 0.044f + i * 0.065f, 0.042f, end) }
     } else if (tape != null) {
         if (tape.ink.isEmpty()) line(tape.name, 0.043f, 0.052f, end)
-        Box(Modifier.offset(width * 0.40f, width * 0.25f).size(width * 0.20f).artSpot(CoverDeckStyle.CASSETTE.name)) // where the cover lands when the phone closes
+        Box(Modifier.offset(width * 0.40f, width * 0.25f).size(width * 0.20f).artSpot(spot)) // where the cover lands when the phone closes
     } else {
         line(track?.title ?: "Blank tape", 0.043f, 0.052f, end)
         line(track?.artist ?: "Play a song to fill it", 0.109f, 0.040f, end)
@@ -409,7 +409,7 @@ private fun LabelWriting(state: AuraUiState, width: Dp, colors: List<Color>, art
         Modifier.offset(width * 0.785f, width * 0.040f).size(width * 0.143f)
             .drawBehind { drawRect(Color.Black.copy(alpha = 0.35f), Offset(0f, size.height * 0.02f)) }
             .background(Color.White).padding(width * 0.004f)
-    ) { Image(art, "Album cover", Modifier.fillMaxSize().artSpot(CoverDeckStyle.CASSETTE.name), contentScale = ContentScale.Crop) }
+    ) { Image(art, "Album cover", Modifier.fillMaxSize().artSpot(spot), contentScale = ContentScale.Crop) }
 
     // With the large window the small print stands on the label, and a mixtape has no room for it
     if (!design.hasWindow || tape == null) Row(

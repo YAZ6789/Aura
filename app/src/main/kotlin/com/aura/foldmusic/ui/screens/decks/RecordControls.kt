@@ -182,7 +182,7 @@ private fun HiFi(
     onBack: () -> Unit, onStartStop: () -> Unit, onNext: () -> Unit, onVolume: (Float) -> Unit, onDetent: () -> Unit
 ) {
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.Bottom) {
-        Knob(design, volume, Modifier.weight(1f), onVolume, onDetent)
+        VolumeKnob(volume, design.metal, design.ink, design.lamp, Modifier.weight(1f), onVolume, onDetent)
         PushButton(design, "BACK", "Previous", Modifier.weight(1f), onBack) { drawTransport(it, -1, 0.14f) }
         FlipSwitch(design, playing, Modifier.weight(1.45f), onStartStop)
         PushButton(design, "NEXT", "Next", Modifier.weight(1f), onNext) { drawTransport(it, 1, 0.14f) }
@@ -192,7 +192,7 @@ private fun HiFi(
 private const val SWEEP = 270f
 
 @Composable
-private fun Knob(design: TurntableDesign, volume: Float, modifier: Modifier, onVolume: (Float) -> Unit, onDetent: () -> Unit) {
+internal fun VolumeKnob(volume: Float, metal: Color, ink: Color, lamp: Color, modifier: Modifier, onVolume: (Float) -> Unit, onDetent: () -> Unit) {
     var hand by remember { mutableStateOf<Float?>(null) }
     val shown by animateFloatAsState(hand ?: volume, if (hand != null) tween(0) else tween(180), label = "volume")
     val latest by rememberUpdatedState(volume)
@@ -241,9 +241,9 @@ private fun Knob(design: TurntableDesign, volume: Float, modifier: Modifier, onV
             for (i in 0..10) {
                 val a = (135 + SWEEP * i / 10) * PI / 180
                 val dir = Offset(cos(a).toFloat(), sin(a).toFloat())
-                drawLine(if (shown * 10 >= i - 0.05f) design.lamp else design.ink.copy(alpha = 0.32f), center + dir * (r * 0.86f), center + dir * (r * 0.99f), 1.6.dp.toPx(), StrokeCap.Round)
+                drawLine(if (shown * 10 >= i - 0.05f) lamp else ink.copy(alpha = 0.32f), center + dir * (r * 0.86f), center + dir * (r * 0.99f), 1.6.dp.toPx(), StrokeCap.Round)
             }
-            val m = design.metal
+            val m = metal
             val k = r * 0.72f
             drawCircle(Color.Black.copy(alpha = 0.40f), k * 1.03f, center + Offset(0f, 2.dp.toPx()))
             drawCircle(m.darker(0.42f), k)
@@ -259,7 +259,7 @@ private fun Knob(design: TurntableDesign, volume: Float, modifier: Modifier, onV
                 drawLine(Color(0xFF1B1C1F), center - Offset(0f, k * 0.76f), center - Offset(0f, k * 0.32f), 2.6.dp.toPx(), StrokeCap.Round)
             }
         })
-        Word("VOLUME", design.ink)
+        Word("VOLUME", ink)
     }
 }
 

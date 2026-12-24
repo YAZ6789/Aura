@@ -1,10 +1,5 @@
 package com.aura.foldmusic.ui.screens
 
-import com.aura.foldmusic.ui.components.LocalSeen
-import com.aura.foldmusic.ui.components.AuraIcons
-import com.aura.foldmusic.ui.components.AuraIcon
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.size
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -27,6 +22,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -49,16 +46,20 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.ui.components.AuraIcon
+import com.aura.foldmusic.ui.components.AuraIcons
+import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.ui.components.LyricSweep
 import com.aura.foldmusic.ui.components.rememberSmoothTime
-import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 
 /**
  * Lyrics on the inner screen, in white or in the [ink] of what they are printed on. The line being sung stays a third of
@@ -71,7 +72,8 @@ fun SyncedLyricsView(
     controller: AuraController,
     compactMode: Boolean = false,
     modifier: Modifier = Modifier,
-    ink: Color = Color.White
+    ink: Color = Color.White,
+    font: FontFamily = FontFamily.Default
 ) {
     val lines = state.currentLyrics
     if (lines.isEmpty()) {
@@ -158,7 +160,7 @@ fun SyncedLyricsView(
                             transformOrigin = TransformOrigin(0f, 0.5f)
                         }
                 ) {
-                    val style = TextStyle(fontSize = size.sp, lineHeight = (size * 1.26f).sp, fontWeight = FontWeight.Bold)
+                    val style = TextStyle(fontSize = size.sp, lineHeight = (size * 1.26f).sp, fontWeight = FontWeight.Bold, fontFamily = font)
                     if (on) LyricSweep(line, time, ink, ink.copy(alpha = 0.42f), style)
                     else Text(line.text, color = ink, style = style, modifier = Modifier.fillMaxWidth())
                 }
