@@ -814,8 +814,7 @@ class AuraController(private val context: Context) {
     fun arrive() {
         updateFoldUnfoldedState(true)
         val gs = _uiState.value.glowSettings
-        val pair = InnerScreen.of(gs.coverDeckStyle)
-        _uiState.update { it.copy(inner = gs.innerDefault ?: pair, innerBefore = gs.innerDefault?.takeIf { s -> s != InnerScreen.COVERS } ?: pair, innerIsOn = true, showLibrary = false, picked = null) }
+        _uiState.update { it.copy(inner = gs.innerDefault ?: InnerScreen.of(gs.coverDeckStyle), showShelf = false, innerIsOn = true, showLibrary = false, picked = null) }
         spotify.refreshIfOld() // so the covers are there when they are asked for
         lightUp()
     }
@@ -824,15 +823,15 @@ class AuraController(private val context: Context) {
     fun leaveInner() {
         playPicked(closing = true)
         if (_uiState.value.innerIsOn) _uiState.value.glowSettings.outerDefault?.let(::outside)
-        _uiState.update { it.copy(innerIsOn = false, picked = null, showStats = false, tapeOnDesk = null) }
+        _uiState.update { it.copy(innerIsOn = false, showShelf = false, picked = null, showStats = false, tapeOnDesk = null) }
     }
 
     /** Shows another screen of the open phone. Unless one of the two has a default, the player that goes with it waits outside. */
     fun show(screen: InnerScreen) {
-        _uiState.update { it.copy(inner = screen, innerBefore = if (it.showShelf) it.innerBefore else it.inner, picked = null) }
+        _uiState.update { it.copy(inner = screen, showShelf = false, picked = null) }
         val gs = _uiState.value.glowSettings
-        if (gs.innerDefault == null && gs.outerDefault == null) screen.deck?.let(::outside)
-        if (screen == InnerScreen.COVERS) spotify.refreshIfOld() else lightUp()
+        if (gs.innerDefault == null && gs.outerDefault == null) outside(screen.deck)
+        lightUp()
     }
 
     /** The player the outer screen has when the phone is closed. A mixtape stays in its player. */
@@ -841,11 +840,18 @@ class AuraController(private val context: Context) {
         if (gs.coverDeckStyle != deck && gs.tapeId.isEmpty()) updateGlowSettings { it.copy(coverDeckStyle = deck) }
     }
 
-    // MARK: - The shelf: pick a cover, then close the phone or press play
+    // MARK: - The covers behind the record player: pick one, then close the phone or press play
 
-    fun openShelf() = show(InnerScreen.COVERS)
+    fun openShelf() {
+        if (_uiState.value.inner != InnerScreen.RECORD) show(InnerScreen.RECORD)
+        _uiState.update { it.copy(showShelf = true) }
+        spotify.refreshIfOld()
+    }
 
-    fun closeShelf() { if (_uiState.value.showShelf) show(_uiState.value.innerBefore) else lightUp() }
+    fun closeShelf() {
+        _uiState.update { it.copy(showShelf = false, picked = null) }
+        lightUp()
+    }
 
     fun pick(choice: ShelfPick?) {
         if (_uiState.value.picked == choice) return
@@ -941,7 +947,7 @@ class AuraController(private val context: Context) {
         clock.set(0.0, 0f)
         _uiState.update {
             it.copy(
-                picked = null, inner = if (it.showShelf) it.innerBefore else it.inner, activeSource = MusicSourceKind.SPOTIFY, activeAppDisplayName = "Spotify",
+                picked = null, showShelf = false, activeSource = MusicSourceKind.SPOTIFY, activeAppDisplayName = "Spotify",
                 tracks = listOf(stand) + it.tracks.filterNot { t -> t.id.startsWith(PICK_ID) }, currentIndex = 0, isPlaying = false,
                 currentTime = 0.0, duration = stand.duration, currentLyrics = emptyList(), currentArtistProfile = null, currentArtwork = AuraImageCache.peek(stand.remoteArtworkUrl),
                 isFetchingLyrics = true, externalQueue = emptyList(), isShuffleEnabled = shuffle || it.isShuffleEnabled

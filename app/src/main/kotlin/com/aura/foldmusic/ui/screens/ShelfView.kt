@@ -11,6 +11,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -68,9 +71,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -83,6 +88,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
@@ -99,11 +105,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.aura.foldmusic.models.InnerScreen
+import androidx.compose.ui.util.lerp
 import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.models.ShelfTab
 import com.aura.foldmusic.services.AuraController
-import com.aura.foldmusic.services.AuraHaptics
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.services.HeardMonth
 import com.aura.foldmusic.services.LibraryCollection
@@ -115,8 +120,7 @@ import com.aura.foldmusic.ui.components.AuraIcons
 import com.aura.foldmusic.ui.components.AuraImageCache
 import com.aura.foldmusic.ui.components.GlassCircleButton
 import com.aura.foldmusic.ui.components.LocalSeen
-import com.aura.foldmusic.ui.components.Symbols
-import com.aura.foldmusic.ui.components.artSpot
+import com.aura.foldmusic.ui.screens.decks.SleeveBack
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -157,56 +161,52 @@ internal fun sharper(url: String?): String? = url?.let {
 }
 
 /**
- * What the open phone starts with: your covers, side by side. Pick one and either close the phone or press play.
+ * Your covers, side by side, over the inner record player. They come out of the [sleeve] its record was put into and go
+ * back into it, [come] says how far, and then [onGone] puts a record on. Pick one and either close the phone or press play.
  */
 @Composable
-fun ShelfView(state: AuraUiState, controller: AuraController) {
+internal fun CoversView(open: Boolean, come: Animatable<Float, AnimationVector1D>, controller: AuraController, sleeve: () -> Rect?, onGone: () -> Unit) {
+    val gone by rememberUpdatedState(onGone)
+    LaunchedEffect(open) {
+        if (open) come.animateTo(1f, spring(0.84f, 150f))
+        else if (come.value > 0f) { come.animateTo(0f, tween(360, easing = FastOutSlowInEasing)); gone() }
+    }
+    val there by remember { derivedStateOf { come.value > 0f } }
+    if (!open && !there) return
+
+    val now by controller.calmState.collectAsState()
+    // On their way back they stay as they were, although another record may be on already
+    val last = remember { arrayOf(now) }
+    if (open) last[0] = now
+    val state = if (open) now else last[0].copy(picked = null)
     val library by controller.spotify.state.collectAsState()
     val heard by controller.stats.month.collectAsState()
     val front = rememberMonthSleeve(heard, controller)
-    ShelfContent(
-        state, library, controller.haptics,
-        month = remember(front) { front?.let { Sleeve(MONTH, "Your ${heard.short}", "${HeardMonth.words(heard.seconds)} of music", art = it) } },
-        tapes = { TapeShelf(controller, state) },
-        onMonth = { controller.showStats(true) },
-        onTab = { t -> controller.updateGlowSettings { it.copy(shelfTab = t, shelfShowsPlaylists = t == ShelfTab.PLAYLISTS) } },
-        onNow = controller::closeShelf,
-        onPick = controller::pick,
-        onPlay = { controller.playPicked(closing = false) },
-        onLibrary = controller::openLibrary,
-        onSettings = { controller.openSettings() },
-        onConnect = { controller.openSettings(SettingsCategory.MUSIC) }
-    )
-}
+    val month = remember(front) { front?.let { Sleeve(MONTH, "Your ${heard.short}", "${HeardMonth.words(heard.seconds)} of music", art = it) } }
 
-@Composable
-internal fun ShelfContent(
-    state: AuraUiState,
-    library: SpotifyLibraryState,
-    haptics: AuraHaptics?,
-    month: Sleeve?,
-    tapes: @Composable () -> Unit,
-    onMonth: () -> Unit,
-    onTab: (ShelfTab) -> Unit,
-    onNow: () -> Unit,
-    onPick: (ShelfPick?) -> Unit,
-    onPlay: () -> Unit,
-    onLibrary: () -> Unit,
-    onSettings: () -> Unit,
-    onConnect: () -> Unit
-) {
+    val haptics = controller.haptics
     val on = state.glowSettings.hapticControls
     val tab = state.glowSettings.shelf
     val playlists = tab == ShelfTab.PLAYLISTS
     val covers = remember(state.currentTrack, state.currentArtwork, library.playlists, library.albums, library.isLoggedIn, playlists, month) { sleeves(state, library, playlists, month) }
-    val motion = remember(playlists) { ShelfMotion() }
+    val motion = remember(playlists) { ShelfMotion { come.value } }
     motion.count = covers.size
     val picked = state.picked
+    /** The sleeve that was turned over for its songs. */
+    var turned by remember { mutableStateOf<Sleeve?>(null) }
+    var facing by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = picked != null && LocalSeen.current) { onPick(null) }
+    val seen = LocalSeen.current
+    BackHandler(open && seen) { if (facing) facing = false else if (picked != null) controller.pick(null) else controller.closeShelf() }
 
-    Box(Modifier.fillMaxSize().background(Color(0xFF0D0C0B))) {
-        if (tab == ShelfTab.TAPES) tapes() else Room(covers, motion)
+    fun click(action: () -> Unit): () -> Unit = { haptics.mechanicalClick(on); action() }
+    // Fades in once the covers are on their way
+    val late = Modifier.graphicsLayer { alpha = (come.value * 2.5f - 1.5f).coerceIn(0f, 1f) }
+
+    Box(Modifier.fillMaxSize().then(if (open) Modifier else Modifier.pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } } })) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = (come.value * 1.6f).coerceIn(0f, 1f) }.background(Color(0xFF0D0C0B))) {
+            if (tab == ShelfTab.TAPES) TapeShelf(controller, state) else Room(covers, motion)
+        }
 
         if (tab != ShelfTab.TAPES) BoxWithConstraints(Modifier.fillMaxSize()) {
             val side = minOf(maxHeight * 0.47f, maxWidth * 0.42f)
@@ -214,29 +214,44 @@ internal fun ShelfContent(
             if (covers.isNotEmpty()) key(playlists) {
                 Carousel(
                     covers, motion, side, top, picked?.uri,
-                    onTick = { speed -> haptics?.clickWheelTick(on, speed) },
-                    onEnd = { haptics?.menuBoundaryBump(on) },
-                    onLeave = { if (picked != null) onPick(null) },
+                    Modifier.graphicsLayer {
+                        // The cover in front lies exactly on the sleeve at first
+                        val from = sleeve() ?: return@graphicsLayer
+                        val t = come.value
+                        val middle = Offset(size.width / 2, (top + side / 2).toPx())
+                        val k = lerp(from.width / side.toPx(), 1f, t)
+                        scaleX = k
+                        scaleY = k
+                        transformOrigin = TransformOrigin(0.5f, middle.y / size.height)
+                        translationX = (from.center.x - middle.x) * (1 - t)
+                        translationY = (from.center.y - middle.y) * (1 - t)
+                    },
+                    onTick = { speed -> haptics.clickWheelTick(on, speed) },
+                    onEnd = { haptics.menuBoundaryBump(on) },
+                    onLeave = { if (picked != null) controller.pick(null) },
                     onTap = { s ->
-                        if (s.isNow) { haptics?.mechanicalClick(on); onNow() }
-                        else if (s.key == MONTH) { haptics?.mechanicalClick(on); onMonth() }
-                        else if (picked?.uri == s.key) { haptics?.buttonReleaseTick(on); onPick(null) }
-                        else { haptics?.deckSwitchThump(on); onPick(ShelfPick(s.key, s.title, s.subtitle, s.artworkUrl)) }
+                        if (s.isNow) { haptics.mechanicalClick(on); controller.closeShelf() }
+                        else if (s.key == MONTH) { haptics.mechanicalClick(on); controller.showStats(true) }
+                        else if (picked?.uri == s.key) { haptics.buttonReleaseTick(on); controller.pick(null) }
+                        else { haptics.deckSwitchThump(on); controller.pick(ShelfPick(s.key, s.title, s.subtitle, s.artworkUrl)) }
                     }
                 )
             }
 
             Column(
-                Modifier.align(Alignment.TopCenter).offset(y = top + side + 34.dp).fillMaxWidth().padding(horizontal = 40.dp),
+                late.align(Alignment.TopCenter).offset(y = top + side + 34.dp).fillMaxWidth().padding(horizontal = 40.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (covers.isNotEmpty()) Words(covers, motion, picked?.uri, state.isPlaying, onNow = { haptics?.mechanicalClick(on); onNow() }, onPlay = { haptics?.mechanicalClick(on); onPlay() })
+                if (covers.isNotEmpty()) Words(
+                    covers, motion, picked?.uri, state.isPlaying, onNow = click(controller::closeShelf), onPlay = click { controller.playPicked(closing = false) },
+                    onSongs = { s -> haptics.mechanicalClick(on); controller.spotify.loadTracks(s.key); turned = s; facing = true }
+                )
                 val empty = if (playlists) library.playlists.isEmpty() else library.albums.isEmpty()
                 if (empty && !library.isLoggedIn) {
                     Spacer(Modifier.height(if (covers.isEmpty()) 0.dp else 14.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text("Your albums show up here once Spotify is connected.", color = InkSoft, fontSize = 15.sp)
-                        Pill("Connect") { haptics?.mechanicalClick(on); onConnect() }
+                        Pill("Connect", onClick = click { controller.openSettings(SettingsCategory.MUSIC) })
                     }
                 } else if (empty) Text(
                     when {
@@ -246,22 +261,33 @@ internal fun ShelfContent(
                     }, Modifier.padding(top = 14.dp), color = InkSoft, fontSize = 15.sp
                 )
             }
+
+            val large = minOf(maxWidth, maxHeight) - 72.dp
+            val lower = side / 2 + top - maxHeight / 2 // how far the row is from the middle
+            turned?.let { s ->
+                val dim by animateFloatAsState(if (facing) 0.60f else 0f, tween(300), label = "dim")
+                val density = LocalDensity.current
+                Box(late.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = dim) }.clickable(remember { MutableInteractionSource() }, null, enabled = facing) { facing = false })
+                    key(s.key) {
+                        SleeveBack(
+                            // Its record is half out, so it stands a little to the left
+                            s, library, facing, with(density) { Offset(-(side * 0.25f).toPx(), lower.toPx()) }, side / large, large, Modifier.align(Alignment.Center),
+                            onPlay = { song -> haptics.mechanicalClick(on); facing = false; controller.playFromLibrary(s.key, song?.uri) }, onGone = { turned = null }
+                        )
+                    }
+                }
+            }
         }
 
-        // The only choices on the screen: what stands on the shelf, the iTunes window, and settings
-        Box(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 24.dp, vertical = 16.dp)) {
-            GlassCircleButton(Symbols.Settings, "Aura Settings", 44.dp, 20.dp, onClick = { haptics?.mechanicalClick(on); onSettings() }, modifier = Modifier.align(Alignment.CenterStart))
+        // The only choices on the screen: what stands on the shelf, and back to the record player
+        Box(late.fillMaxWidth().statusBarsPadding().padding(horizontal = 24.dp, vertical = 16.dp)) {
             Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                ShelfTab.entries.forEach { t -> Tab(t.title, t == tab) { if (t != tab) { haptics?.faderDetent(on); onPick(null); onTab(t) } } }
+                ShelfTab.entries.forEach { t ->
+                    Tab(t.title, t == tab) { if (t != tab) { haptics.faderDetent(on); controller.pick(null); controller.updateGlowSettings { it.copy(shelfTab = t, shelfShowsPlaylists = t == ShelfTab.PLAYLISTS) } } }
+                }
             }
-            Row(
-                Modifier.align(Alignment.CenterEnd).clip(CircleShape).background(Color.White.copy(alpha = 0.13f))
-                    .clickable(role = Role.Button) { haptics?.mechanicalClick(on); onLibrary() }.height(44.dp).padding(horizontal = 18.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)
-            ) {
-                Icon(AuraIcons.Music.vector, null, Modifier.size(18.dp), tint = Ink)
-                Text("iTunes", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            }
+            GlassCircleButton(AuraIcons.Close.vector, "Put the record back", 48.dp, 20.dp, onClick = click(controller::closeShelf), modifier = Modifier.align(Alignment.CenterEnd))
         }
     }
 }
@@ -287,9 +313,9 @@ private fun Pill(label: String, filled: Boolean = false, onClick: () -> Unit) {
     )
 }
 
-/** Where the shelf is. Read while drawing, so sliding it along rebuilds nothing. */
+/** Where the shelf is. Read while drawing, so sliding it along rebuilds nothing. At a [spread] of 0 all covers lie behind the one in front. */
 @Stable
-internal class ShelfMotion {
+internal class ShelfMotion(val spread: () -> Float = { 1f }) {
     var position by mutableFloatStateOf(0f)
     var count by mutableIntStateOf(0)
     var speed = 0f
@@ -365,7 +391,7 @@ internal fun softened(art: Bitmap): Bitmap {
 
 /** Title and next step of the cover in front. They fade as it leaves and come back with the next one. */
 @Composable
-private fun Words(covers: List<Sleeve>, motion: ShelfMotion, picked: String?, playing: Boolean, onNow: () -> Unit, onPlay: () -> Unit) {
+private fun Words(covers: List<Sleeve>, motion: ShelfMotion, picked: String?, playing: Boolean, onNow: () -> Unit, onPlay: () -> Unit, onSongs: (Sleeve) -> Unit) {
     val s = covers.getOrNull(motion.centre.coerceAtMost(covers.lastIndex)) ?: return
     val near = Modifier.graphicsLayer { alpha = (1f - 1.7f * abs(motion.position - motion.centre)).coerceIn(0f, 1f) }
     Column(near.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -381,6 +407,7 @@ private fun Words(covers: List<Sleeve>, motion: ShelfMotion, picked: String?, pl
             0 -> Pill(if (playing) "Back to the music" else "Open the player", onClick = onNow)
             2 -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 Text("Close the phone to play", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Pill("Songs") { onSongs(s) }
                 Pill("Play here", filled = true, onClick = onPlay)
             }
             else -> Text(if (s.key == MONTH) "Tap to open it" else "Tap the cover to pick it", Modifier.padding(vertical = 13.dp), color = InkSoft, fontSize = 15.sp)
@@ -390,7 +417,7 @@ private fun Words(covers: List<Sleeve>, motion: ShelfMotion, picked: String?, pl
 
 @Composable
 private fun Carousel(
-    covers: List<Sleeve>, motion: ShelfMotion, side: Dp, top: Dp, picked: String?,
+    covers: List<Sleeve>, motion: ShelfMotion, side: Dp, top: Dp, picked: String?, modifier: Modifier,
     onTick: (Float) -> Unit, onEnd: () -> Unit, onLeave: () -> Unit, onTap: (Sleeve) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -406,7 +433,7 @@ private fun Carousel(
 
     val drag = rememberDraggableState { d -> motion.drag(-d / step) }
     Box(
-        Modifier.fillMaxSize().draggable(drag, Orientation.Horizontal, onDragStarted = { motion.stop() }, onDragStopped = { v ->
+        modifier.fillMaxSize().draggable(drag, Orientation.Horizontal, onDragStarted = { motion.stop() }, onDragStopped = { v ->
             val speed = -v / step
             val target = (motion.position + speed * 0.30f).roundToInt()
             if (target < 0 || target > motion.last) onEnd()
@@ -439,8 +466,9 @@ internal fun CoverSlot(s: Sleeve, i: Int, motion: ShelfMotion, side: Dp, top: Dp
                     val px = size.width
                     val d = i - motion.position
                     val t = d.coerceIn(-1f, 1f)
-                    translationX = t * px * 0.80f + (d - t) * px * 0.36f - out * px * 0.25f
-                    rotationY = -t * 54f
+                    val spread = motion.spread()
+                    translationX = (t * px * 0.80f + (d - t) * px * 0.36f) * spread - out * px * 0.25f
+                    rotationY = -t * 54f * spread
                     cameraDistance = 13f
                     val z = 1f - 0.18f * abs(t)
                     scaleX = z
@@ -458,7 +486,6 @@ internal fun CoverSlot(s: Sleeve, i: Int, motion: ShelfMotion, side: Dp, top: Dp
             Modifier.size(side, side * 1.16f).semantics { contentDescription = "${s.title}, ${s.subtitle}" }
                 .then(if (onClick != null) Modifier.clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { tap?.invoke() } else Modifier)
         )
-        if (s.isNow && onClick != null) Box(Modifier.size(side).artSpot(InnerScreen.COVERS.name))
     }
 }
 

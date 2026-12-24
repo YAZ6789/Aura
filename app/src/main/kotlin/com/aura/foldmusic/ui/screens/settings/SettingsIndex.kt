@@ -112,7 +112,7 @@ internal object SettingsIndex {
             SettingsCategory.INNER_SCREEN,
             Triple("libraryDark", "Dark iTunes", "itunes library window night mode black graphite silver classic look theme"),
             Triple("libraryLyrics", "Lyrics in iTunes", "words now playing up next hide"),
-            Triple("innerDefault", "When I open the phone", "default inner screen unfold first covers carousel record player itunes tape lyrics start same as outside match"),
+            Triple("innerDefault", "When I open the phone", "default inner screen unfold first record player itunes boombox tape big player start same as outside match"),
             Triple("swipe", "Swipe the cover to change songs", "skip next previous gesture"),
             Triple("shift", "Protect the screen", "burn in clock drift oled amoled")
         )

@@ -99,7 +99,6 @@ internal fun GlowSettings.looksOf(screen: InnerScreen): List<CardLook> = when (s
         MotionWallpaperPreset.entries.map { w ->
             CardLook(w.title, paper = w, isChosen = backgroundMode == StageBackgroundMode.MOTION_WALLPAPER && motionWallpaper == w) { it.copy(backgroundMode = StageBackgroundMode.MOTION_WALLPAPER, motionWallpaper = w) }
         }
-    InnerScreen.COVERS -> emptyList()
 }
 
 private fun GlowSettings.turntables() = TurntableDesign.entries.map { d ->

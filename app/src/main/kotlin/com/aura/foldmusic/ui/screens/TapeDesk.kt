@@ -165,7 +165,7 @@ internal fun TapeShelf(controller: AuraController, state: AuraUiState, modifier:
             Row(Modifier.padding(top = 18.dp), Arrangement.spacedBy(12.dp)) {
                 if (tape == null) DeskPill("Make one", true) { controller.haptics.mechanicalClick(haptics); controller.editTape(controller.mixtapes.new()) }
                 else {
-                    if (tape.songs.isNotEmpty()) DeskPill("Play", true) { controller.haptics.heavyDeckKey(haptics); controller.playTape(tape); controller.closeShelf() }
+                    if (tape.songs.isNotEmpty()) DeskPill("Play", true) { controller.haptics.heavyDeckKey(haptics); controller.playTape(tape) }
                     DeskPill("Open", tape.songs.isEmpty()) { controller.haptics.mechanicalClick(haptics); controller.editTape(tape) }
                 }
             }
@@ -211,7 +211,7 @@ fun TapeDesk(tape: Mixtape, state: AuraUiState, controller: AuraController) {
                                 DeskPill("Throw away", true) { controller.haptics.heavyDeckKey(haptics); controller.deleteTape(tape.id) }
                             }
                         } else Row(Modifier.padding(top = 24.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                            if (tape.songs.isNotEmpty()) DeskPill("Play the tape", true) { controller.haptics.heavyDeckKey(haptics); controller.playTape(tape); controller.editTape(null); controller.closeShelf() }
+                            if (tape.songs.isNotEmpty()) DeskPill("Play the tape", true) { controller.haptics.heavyDeckKey(haptics); controller.playTape(tape); controller.editTape(null) }
                             GlassCircleButton(AuraIcons.Trash.vector, "Throw the tape away", 48.dp, 20.dp, onClick = { controller.haptics.mechanicalClick(haptics); asking = true })
                         }
                     }

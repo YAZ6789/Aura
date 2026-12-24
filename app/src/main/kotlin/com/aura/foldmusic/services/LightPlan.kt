@@ -58,7 +58,7 @@ data class LightPlan(
             val rests = when {
                 !inside -> null
                 s.nightClock -> Dark.NIGHT_CLOCK
-                screen == InnerScreen.COVERS -> Dark.COVERS
+                screen == InnerScreen.RECORD && s.showShelf -> Dark.COVERS
                 own != null && own !in gs.ownLights -> Dark.PLAYER_WITHOUT
                 else -> null
             }

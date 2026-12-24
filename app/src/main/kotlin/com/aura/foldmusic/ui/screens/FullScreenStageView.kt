@@ -129,6 +129,7 @@ import com.aura.foldmusic.ui.components.artSpot
 import com.aura.foldmusic.ui.screens.decks.CassetteTapeDeck
 import com.aura.foldmusic.ui.screens.decks.DeckPlace
 import com.aura.foldmusic.ui.screens.decks.VinylTurntableDeck
+import com.aura.foldmusic.ui.screens.decks.holdForSettings
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -169,7 +170,7 @@ fun FullScreenStageView(
     val night = clockIsIn && state.nightClock && foldInfo.posture == FoldPosture.FLEX_TABLETOP
 
     val calm by controller.calmState.collectAsState() // for what doesn't show the time, so it isn't redrawn with the clock
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black).holdForSettings(controller)) {
         // Layer 1: Dynamic Stage Backdrop
         if (!night) StageBackdropLayer(state = calm, accent = accent)
 
@@ -289,10 +290,10 @@ fun FullScreenStageView(
         }
         }
 
-        // A little shade, so the buttons are still there on a white cover
+        // A little shade, so the clock can be read on a white cover
         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(110.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.34f), Color.Transparent))))
 
-        // Layer 3: Ultra-Clean Top Bar — ONE Single Settings Gear Button (top-left) + Stage Clock (top-right)
+        // Layer 3: the clock, and a key to connect Spotify as long as it is needed
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -302,29 +303,6 @@ fun FullScreenStageView(
                 .offset(x = shiftX, y = shiftY)
                 .padding(horizontal = 24.dp, vertical = 16.dp)
         ) {
-            GlassCircleButton(
-                icon = Symbols.Settings,
-                contentDescription = "Aura Settings",
-                size = 38.dp,
-                iconSize = 18.dp,
-                onClick = {
-                    controller.triggerControlHaptic()
-                    controller.openSettings()
-                }
-            )
-            Spacer(Modifier.width(10.dp))
-            GlassCircleButton(
-                icon = AuraIcons.Playlist.vector,
-                contentDescription = "Your covers",
-                size = 38.dp,
-                iconSize = 18.dp,
-                onClick = {
-                    controller.triggerControlHaptic()
-                    controller.openShelf()
-                }
-            )
-
-            Spacer(Modifier.width(10.dp))
             ConnectKey(state, controller)
             Spacer(Modifier.weight(1f))
             StageClock(state.glowSettings.stageClockStyle, clockTickMs)

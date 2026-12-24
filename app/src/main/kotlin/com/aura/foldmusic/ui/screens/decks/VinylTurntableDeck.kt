@@ -2,6 +2,7 @@ package com.aura.foldmusic.ui.screens.decks
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -73,6 +74,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -102,6 +104,7 @@ import com.aura.foldmusic.ui.components.AuraImageCache
 import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.ui.components.artSpot
 import com.aura.foldmusic.ui.components.paced
+import com.aura.foldmusic.ui.screens.CoversView
 import com.aura.foldmusic.ui.screens.HeartKey
 import com.aura.foldmusic.ui.screens.ShelfMotion
 import com.aura.foldmusic.ui.screens.Sleeve
@@ -269,15 +272,19 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, at: DeckP
     fun tuck() {
         controller.spotify.refreshIfOld()
         motion.glide(scope, 0)
-        swap.tuck { controller.haptics.buttonReleaseTick(haptics) }
+        // On the inner screen all the covers come out of its sleeve
+        swap.tuck { controller.haptics.buttonReleaseTick(haptics); if (inside) controller.openShelf() }
     }
+    /** How far the covers have come out of the sleeve. */
+    val out = remember { Animatable(0f) }
+    if (inside) LaunchedEffect(state.showShelf) { if (state.showShelf && swap.place != RecordPlace.SLEEVE) swap.tuck() }
     fun take(s: Sleeve) = if (s.isNow) swap.pull(null) else swap.pull(s, s.art ?: AuraImageCache.peek(s.artworkUrl))
     fun play(s: Sleeve, track: LibraryTrack? = null) {
         facing = false
         if (!s.isNow) controller.playFromLibrary(s.key, track?.uri)
         putBack()
     }
-    BackHandler(enabled = swap.open) { if (facing) facing = false else { if (swap.place == RecordPlace.SLEEVE) swap.pull(null); putBack() } }
+    BackHandler(enabled = swap.open && LocalSeen.current) { if (facing) facing = false else { if (swap.place == RecordPlace.SLEEVE) swap.pull(null); putBack() } }
 
     val stage: @Composable (Dp) -> Unit = { w ->
         Box(
@@ -392,6 +399,7 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, at: DeckP
             transitionSpec = { (fadeIn(tween(240)) + slideInVertically(spring(0.86f, 320f)) { it / 4 }) togetherWith fadeOut(tween(140)) using null }, label = "lower"
         ) { open ->
             if (!open) panel(Modifier.fillMaxSize(), words)
+            else if (inside) RecordSleeve(design, covers.firstOrNull()?.takeIf { it.isNow }, swap, stageW, Modifier.fillMaxSize().graphicsLayer { alpha = if (out.value > 0f) 0f else 1f }) { controller.haptics.mechanicalClick(haptics); tuck() }
             else RecordCrate(
                 design, covers, library, playlists, swap, motion, stageW, Modifier.fillMaxSize(),
                 onTab = { p -> if (p != playlists) { controller.haptics.faderDetent(haptics); controller.updateGlowSettings { it.copy(shelfShowsPlaylists = p, shelfTab = if (p) ShelfTab.PLAYLISTS else ShelfTab.ALBUMS) } } },
@@ -406,7 +414,8 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, at: DeckP
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    var room by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { room = it }) {
         val density = LocalDensity.current
         val cutout = with(density) { WindowInsets.displayCutout.getTop(density).toDp() }
         val w = maxWidth
@@ -444,6 +453,11 @@ fun VinylTurntableDeck(state: AuraUiState, controller: AuraController, at: DeckP
                     onPlay = { song -> controller.haptics.mechanicalClick(haptics); take(s); play(s, song) }, onGone = { turned = null }
                 )
             }
+        }
+        if (inside) CoversView(state.showShelf, out, controller, { swap.cover?.takeIf { it.isAttached }?.let { room?.localBoundingBoxOf(it, clipBounds = false) } }) {
+            // Another record may have been chosen meanwhile. It is the one that comes out now
+            if (swap.place == RecordPlace.SLEEVE) swap.pull(null)
+            if (swap.open) putBack()
         }
     }
 }

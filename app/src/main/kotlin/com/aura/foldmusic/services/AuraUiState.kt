@@ -58,9 +58,10 @@ data class AuraUiState(
     val isAppMinimized: Boolean = false,
     val showSettingsSheet: Boolean = false,
     val showLibrary: Boolean = false,
-    /** What the open phone shows, and which screen that was before the covers. */
+    /** What the open phone shows. */
     val inner: InnerScreen = InnerScreen.PLAYER,
-    val innerBefore: InnerScreen = InnerScreen.PLAYER,
+    /** The record is in its sleeve, and all the covers are out: only on the inner record player. */
+    val showShelf: Boolean = false,
     /** False until it is known what the open phone starts with. */
     val innerIsOn: Boolean = false,
     /** The month you listened to, as a record sleeve. */
@@ -89,9 +90,6 @@ data class AuraUiState(
 ) {
     val currentTrack: Track?
         get() = tracks.getOrNull(currentIndex)
-
-    val showShelf: Boolean
-        get() = inner == InnerScreen.COVERS
 
     /** The player outside. While the phone is open, that is already the one chosen to be there when it closes. */
     val deck: CoverDeckStyle

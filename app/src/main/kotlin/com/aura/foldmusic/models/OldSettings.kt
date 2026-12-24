@@ -11,7 +11,8 @@ internal fun JsonObject.upToDate(): JsonObject {
     val new = buildMap {
         if (was("audioReactive") == false) put("beatReactivityMode", "NOTHING")
         was("showAcrossAllApps")?.let { put("overOtherApps", if (!it) "OFF" else if (was("outsideBottomOnly") == false) "ALL" else "BOTTOM") }
-        if ((this@upToDate["openTo"] as? JsonPrimitive)?.contentOrNull == "COVERS") put("innerDefault", "COVERS")
+        // The covers were a screen of their own. Now they stand behind the record player
+        if (listOf("openTo", "innerDefault").any { (this@upToDate[it] as? JsonPrimitive)?.contentOrNull == "COVERS" }) put("innerDefault", "RECORD")
         was("keepScreenOnInStage")?.let { put("alwaysOn", if (it) "INNER" else "OFF") }
     }
     return if (new.isEmpty()) this else JsonObject(this + new.mapValues { JsonPrimitive(it.value) })

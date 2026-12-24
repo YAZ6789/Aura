@@ -249,14 +249,13 @@ enum class OpeningAnimation(val title: String) {
 @Serializable
 enum class ShelfTab(val title: String) { ALBUMS("Albums"), PLAYLISTS("Playlists"), TAPES("Mixtapes") }
 
-/** The screens of the open phone: one that goes with each player of the outer screen, and the covers. */
+/** The screens of the open phone: one that goes with each player of the outer screen. */
 @Serializable
-enum class InnerScreen(val title: String, val deck: CoverDeckStyle?) {
+enum class InnerScreen(val title: String, val deck: CoverDeckStyle) {
     RECORD("Record player", CoverDeckStyle.VINYL),
     ITUNES("iTunes", CoverDeckStyle.IPOD),
     TAPE("Boombox", CoverDeckStyle.CASSETTE),
-    PLAYER("Big player", CoverDeckStyle.MINI),
-    COVERS("Covers", null);
+    PLAYER("Big player", CoverDeckStyle.MINI);
 
     /** The big player has the light chosen in Settings. These are devices of their time: their light goes with them, or stays off. */
     val hasOwnLight get() = this == RECORD || this == ITUNES || this == TAPE
@@ -305,7 +304,7 @@ data class GlowSettings(
     val overOtherApps: OverApps = OverApps.OFF, // So edge lights never appear over movies or other apps unless opted in!
     val ownLights: Set<InnerScreen> = emptySet(), // The inner screens whose own edge light is on: see EraLight
     val shelfShowsPlaylists: Boolean = false,  // How this was saved before there were mixtapes
-    val shelfTab: ShelfTab? = null,            // The covers you see on opening
+    val shelfTab: ShelfTab? = null,            // What stands on the shelf of covers
     val innerDefault: InnerScreen? = null,     // What the open phone starts with; null goes with the player outside
     /** The iTunes window in graphite instead of silver. */
     val libraryDark: Boolean = false,

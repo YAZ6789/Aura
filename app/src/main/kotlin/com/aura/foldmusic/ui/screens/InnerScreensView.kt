@@ -15,7 +15,7 @@ import com.aura.foldmusic.ui.screens.decks.BoomboxView
 import com.aura.foldmusic.ui.screens.decks.VinylTurntableDeck
 import com.aura.foldmusic.ui.screens.library.LibraryView
 
-/** The open phone: a screen for every player of the outer one, and the covers. Half folded, it is always the big player. */
+/** The open phone: a screen for every player of the outer one. In tent mode it is always the big player. */
 @Composable
 internal fun InnerScreensView(state: AuraUiState, inner: InnerScreen, controller: AuraController, foldInfo: FoldDisplayInfo, onImportLocalAudio: () -> Unit) {
     val screens = InnerScreen.entries
@@ -28,10 +28,10 @@ internal fun InnerScreensView(state: AuraUiState, inner: InnerScreen, controller
         if (halfFolded) CompositionLocalProvider(LocalSeen provides !covered) { FullScreenStageView(state, controller, foldInfo, onImportLocalAudio) }
         else PlayerRow(
             screens.map { it.title }, if (night) screens.size else inner.ordinal, state, controller, covered,
-            hint = "Every player has its own screen in here".takeIf { !state.glowSettings.innerHintShown },
+            hint = (if (inner == InnerScreen.ITUNES) "Every player has its own screen in here" else "Hold the player for Settings").takeIf { !state.glowSettings.innerHintShown },
             onHinted = { controller.updateGlowSettings { it.copy(innerHintShown = true) } },
             onChoose = { controller.show(screens[it]) }, free = !foldInfo.isFlex,
-            holds = { screens[it] == InnerScreen.RECORD || screens[it] == InnerScreen.TAPE }, // the others have a button for Settings
+            holds = { screens[it] == InnerScreen.RECORD || screens[it] == InnerScreen.TAPE }, // the big player does it itself, and iTunes has a button
             looks = { state.glowSettings.looksOf(screens[it]) }, onCards = controller::setChoosing, reach = Reach.INNER
         ) { page, shown ->
             when (screens[page]) {
@@ -39,7 +39,6 @@ internal fun InnerScreensView(state: AuraUiState, inner: InnerScreen, controller
                 InnerScreen.ITUNES -> LibraryView(calm, controller, isUnfolded = true)
                 InnerScreen.TAPE -> BoomboxView(shown, controller)
                 InnerScreen.PLAYER -> FullScreenStageView(shown, controller, foldInfo, onImportLocalAudio)
-                InnerScreen.COVERS -> ShelfView(calm, controller)
             }
         }
     }

@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -60,6 +62,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -108,6 +111,8 @@ internal class RecordSwap(private val scope: CoroutineScope) {
     /** The middle of the front sleeve, seen from the spindle, and how large a record in it is. */
     var sleeve by mutableStateOf<Offset?>(null)
     var sleeveScale by mutableFloatStateOf(0.4f)
+    /** That sleeve itself, on the inner screen. */
+    var cover: LayoutCoordinates? = null
     private var moving: Job? = null
 
     private fun travel(to: () -> Offset, size: () -> Float, damping: Float = 0.86f, stiffness: Float = 210f, wait: Long = 0, then: () -> Unit) {
@@ -135,7 +140,9 @@ internal class RecordSwap(private val scope: CoroutineScope) {
     fun carry(by: Offset) {
         moving?.cancel()
         shift += by
-        scale += (lerp(1.07f, sleeveScale, (shift.y / (sleeve?.y ?: 1f)).coerceIn(0f, 1f) * 0.6f) - scale) * 0.2f
+        val way = sleeve ?: Offset(0f, 1f)
+        val near = (shift.x * way.x + shift.y * way.y) / way.getDistanceSquared().coerceAtLeast(1f)
+        scale += (lerp(1.07f, sleeveScale, near.coerceIn(0f, 1f) * 0.6f) - scale) * 0.2f
     }
 
     /** Slides it into the sleeve in front. */
@@ -223,6 +230,26 @@ internal fun RecordCrate(
                 "Songs", color = design.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.clip(CircleShape).background(design.ink.copy(alpha = 0.14f)).clickable(role = Role.Button) { onTurn(front) }.padding(horizontal = 16.dp, vertical = 9.dp)
             )
+        }
+    }
+}
+
+/** On the inner screen one sleeve is enough, that of the record in the hand: with the record in it, all the others come out of it. */
+@Composable
+internal fun RecordSleeve(design: TurntableDesign, now: Sleeve?, swap: RecordSwap, stageWidth: Dp, modifier: Modifier, onTuck: () -> Unit) {
+    BoxWithConstraints(modifier, Alignment.Center) {
+        val side = min(maxHeight - 96.dp, maxWidth * 0.86f)
+        swap.sleeveScale = side * 0.95f / (stageWidth * ArmGeometry.VINYL * 2)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier.size(side).onGloballyPositioned { me ->
+                    swap.cover = me
+                    val stage = swap.stage?.takeIf { it.isAttached } ?: return@onGloballyPositioned
+                    swap.sleeve = stage.localPositionOf(me, Offset(me.size.width / 2f, me.size.height / 2f)) - ArmGeometry.spindle * stage.size.width.toFloat()
+                }.clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Put the record in", role = Role.Button, onClick = onTuck).semantics { contentDescription = "The sleeve" }
+            ) { CoverPicture(now ?: Sleeve("", "", ""), true, { 0f }, Modifier.requiredSize(side, side * 1.16f).offset(y = side * 0.08f)) }
+            Spacer(Modifier.height(side * 0.16f))
+            Text("Slide the record in to see your covers", color = design.inkSoft, fontSize = 15.sp, textAlign = TextAlign.Center)
         }
     }
 }
