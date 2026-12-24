@@ -18,9 +18,10 @@ android {
 
     buildTypes {
         release {
-            // Not shrunk, so it behaves exactly like the version that was tried out. Signed with the same key as every
-            // earlier build, so it installs over them.
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // The same key as every earlier build, so it installs over them
             signingConfig = signingConfigs.getByName("debug")
         }
     }

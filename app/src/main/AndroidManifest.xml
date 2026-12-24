@@ -64,14 +64,14 @@
             </intent-filter>
         </service>
 
-        <!-- System-Wide Floating Overlays (Screen-Edge Lights, Dynamic Island, Live Wave Pill, Vinyl Wheel) -->
+        <!-- Edge lights and the lyrics bar over other apps -->
         <service
             android:name=".overlay.AuraOverlayService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Music-reactive screen-edge lighting, Dynamic Island, Live Wave Pill, and Floating Vinyl Wheel overlays for Galaxy Z Fold" />
+                android:value="Edge lights and lyrics that follow the music, drawn over other apps while it plays" />
         </service>
 
         <!-- Songs from this phone go on playing when Aura is out of sight -->
