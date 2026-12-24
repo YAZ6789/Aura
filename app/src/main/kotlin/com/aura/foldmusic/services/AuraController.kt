@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -112,7 +113,8 @@ data class AuraUiState(
     val canDrawOverlays: Boolean = false,
     val isNotificationAccessEnabled: Boolean = false,
     val hasAudioPermission: Boolean = false,
-    val overlayServiceRunning: Boolean = false,
+    /** The layer over other apps is up, so Aura doesn't draw a second light under it. */
+    val lightsOverApps: Boolean = false,
     val vaultStats: VaultStats = VaultStats(),
     val isScreenOff: Boolean = false,
     val isCurrentlyUnfolded: Boolean = false
@@ -193,8 +195,10 @@ class AuraController(private val context: Context) {
     /** The same, without the clock: for screens that don't show the time and shouldn't be redrawn for it. */
     val calmState: StateFlow<AuraUiState> = _uiState.map { it.copy(currentTime = 0.0) }.stateIn(scope, SharingStarted.Eagerly, _uiState.value)
 
-    val edgeLightState = EdgeLightStateBox()
-    private val follower = BeatFollower()
+    val edgeLightState = EdgeLightStateBox(LiveBeat.sound)
+    private val _lights = MutableStateFlow(LightPlan())
+    /** What the edge lights do right now, and why. */
+    val lights: StateFlow<LightPlan> = _lights.asStateFlow()
     private val overlays = OverlayHost(context, this)
     val offlineVault = OfflineAuraVault(context)
     val spotify = SpotifyLibrary(context)
@@ -235,9 +239,8 @@ class AuraController(private val context: Context) {
     }
 
     private fun clockNow(): Double = clockAt + (SystemClock.elapsedRealtime() - clockSetMs) / 1000.0 * clockSpeed
-    private var lastLiveTapMs = 0L
-    private var lastUiSpectrumMs = 0L
-    private var fallbackBeatPhase = 0f
+    private var shownAt = 0L
+    private var feltBeat = 0L
 
     /** Aura is on the screen. */
     private val front = MutableStateFlow(false)
@@ -270,14 +273,11 @@ class AuraController(private val context: Context) {
         }
     }
 
-    private val beatEngine = SystemAudioBeatEngine(context) { snap ->
-        scope.launch { handleBeatSnapshot(snap) }
-    }
+    private val beatEngine = SystemAudioBeatEngine(context, LiveBeat.sound, ::onHeard)
 
     private val batteryMonitor: BatteryMonitor = BatteryMonitor(context) { status ->
         scope.launch {
             _uiState.update { it.copy(batteryStatus = status) }
-            syncEdgeLightState()
             val gs = _uiState.value.glowSettings
             batteryMonitor.checkLowBatteryAlert(gs.lowBatteryAlertEnabled, gs.lowBatteryThreshold)
         }
@@ -288,9 +288,7 @@ class AuraController(private val context: Context) {
             when (intent?.action) {
                 // The news can arrive late, when the other screen of the phone is already lit: what counts is now
                 Intent.ACTION_SCREEN_OFF, Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
-                    val lit = intent.action != Intent.ACTION_SCREEN_OFF || context.getSystemService(android.os.PowerManager::class.java).isInteractive
-                    _uiState.update { it.copy(isScreenOff = !lit) }
-                    syncEdgeLightState()
+                    _uiState.update { it.copy(isScreenOff = intent.action == Intent.ACTION_SCREEN_OFF && !isScreenOn()) }
                 }
             }
         }
@@ -311,7 +309,8 @@ class AuraController(private val context: Context) {
             )
         }
         refreshPermissions()
-        syncEdgeLightState()
+        // Whatever changes, the lights are decided anew from all that is known. Nobody has to remember to do it.
+        scope.launch { calmState.collect { arrangeLights() } }
         startLoops()
         countVault()
         tidyPictures()
@@ -337,9 +336,8 @@ class AuraController(private val context: Context) {
         val gs = s.glowSettings
         if (gs.hapticBeatFeedback) return true
         if (s.isScreenOff) return false
-        val lights = edgeLightState.shouldGlow() && edgeLightState.place != EdgeLightStateBox.HIDDEN && gs.audioReactive
         return if (front.value) (s.isCurrentlyUnfolded && !s.nightClock) || s.showSettingsSheet || gs.coverDeckStyle == CoverDeckStyle.CASSETTE
-        else lights && gs.showAcrossAllApps && s.canDrawOverlays
+        else lights.value.overApps && gs.audioReactive
     }
 
     /** Milliseconds until something on screen has to change: the next line or word, or the clock moving on a little. */
@@ -362,7 +360,7 @@ class AuraController(private val context: Context) {
             while (isActive) {
                 val before = _uiState.value
                 val pausing = !before.isPlaying || !before.hasActiveTrack
-                val standInBeat = wantsBeat(before) && !before.isScreenOff && (!beatEngine.isRunning || SystemClock.elapsedRealtime() - lastLiveTapMs > 450L)
+                val standInBeat = wantsBeat(before) && !before.isScreenOff && (!beatEngine.isRunning || !beatEngine.hearsNow())
                 delay(
                     when {
                         pausing || standInBeat -> 100L
@@ -378,7 +376,7 @@ class AuraController(private val context: Context) {
                 if (!s.isPlaying || track == null) {
                     stats.save()
                     if (beatEngine.isRunning) beatEngine.stop()
-                    if (decaySpectrum()) continue
+                    if (LiveBeat.fade()) continue
                     uiState.first { it.isPlaying && it.hasActiveTrack }
                     last = SystemClock.elapsedRealtime()
                     continue
@@ -392,22 +390,22 @@ class AuraController(private val context: Context) {
                 }
                 if (wantsBeat(s)) {
                     beatEngine.startIfNeeded(if (own) localPlayer.audioSessionId else 0) // nothing to do while it listens to the right one
-                    runFallbackPulseIfNeeded(gone.coerceAtMost(0.5).toFloat())
+                    if (!beatEngine.hearsNow()) keepTime(now)
                 } else {
                     if (beatEngine.isRunning) beatEngine.stop()
-                    decaySpectrum()
+                    LiveBeat.fade()
                 }
             }
         }
 
         // Auto-cycle harmonious random colors every 10s when playing
         scope.launch {
-            fun cycles(s: AuraUiState, inFront: Boolean) = s.glowSettings.colorMode == GlowColorMode.RANDOM && s.glowSettings.autoCycleRandomColors && s.glowSettings.isEnabled && !s.lightsRestingForBattery && s.isPlaying && !s.isScreenOff &&
-                (inFront || (s.glowSettings.showAcrossAllApps && s.canDrawOverlays && s.isCurrentlyUnfolded && !s.isAppMinimized))
+            fun cycles(s: AuraUiState, inFront: Boolean, plan: LightPlan) = s.glowSettings.colorMode == GlowColorMode.RANDOM && s.glowSettings.autoCycleRandomColors &&
+                s.glowSettings.isEnabled && !s.lightsRestingForBattery && s.isPlaying && !s.isScreenOff && (inFront || plan.overApps)
             while (isActive) {
-                combine(uiState, front, ::cycles).first { it }
+                combine(uiState, front, lights, ::cycles).first { it }
                 delay(10_000)
-                if (cycles(_uiState.value, front.value)) updateGlowSettings { it.copy(randomColors = GlowSettings.generateHarmoniousRandomPalette()) }
+                if (cycles(_uiState.value, front.value, lights.value)) updateGlowSettings { it.copy(randomColors = GlowSettings.generateHarmoniousRandomPalette()) }
             }
         }
 
@@ -438,89 +436,30 @@ class AuraController(private val context: Context) {
                 if (_uiState.value.activeSource != MusicSourceKind.LOCAL_FILES) {
                     AuraMediaListenerService.instance?.refreshSessions()
                 }
+                // Asked of the phone itself, in case some news about the screen never came. In front, Aura knows better.
+                if (!front.value) _uiState.update { it.copy(isScreenOff = !isScreenOn(), isCurrentlyUnfolded = overlays.isOpen()) }
+                arrangeLights()
             }
         }
     }
 
-    private fun handleBeatSnapshot(snap: BeatSnapshot) {
+    /** Some sixty times a second, on the thread that listens. The lights take what they need by themselves. */
+    private fun onHeard(beat: Beat) {
         val now = SystemClock.elapsedRealtime()
-        if (!snap.hasAudioSignal) {
-            if (now - lastLiveTapMs > 1500L) LiveBeat.lost()
-            return
+        if (beat.at != feltBeat) {
+            if (beat.strength > 0.55f && beat.at - feltBeat > 260L && _uiState.value.glowSettings.hapticBeatFeedback) haptics.beatKickTick(true)
+            feltBeat = beat.at
         }
-
-        lastLiveTapMs = now
-        val s = _uiState.value
-        follower.hear(snap, s.glowSettings.beatReactivityMode, s.glowSettings.kickSensitivity.toFloat())
-
-        edgeLightState.spectrumBands = snap.bands
-        edgeLightState.audioEnergy = snap.overallEnergy
-        edgeLightState.midEnergy = snap.midEnergy
-        edgeLightState.trebleEnergy = max(snap.trebleEnergy, snap.snareHit)
-        edgeLightState.beatPulse = follower.pulse
-        edgeLightState.swell = follower.swell
-        edgeLightState.tempo = snap.estimatedBPM
-
-        val eco = s.glowSettings.ecoModeOnBattery && s.batteryStatus.isOnBattery
-        val minInterval = if (eco) 83L else 55L
-        if (now - lastUiSpectrumMs >= minInterval) {
-            lastUiSpectrumMs = now
-            if (s.glowSettings.hapticBeatFeedback && snap.drumKick > 0.62f && (now - lastHapticKickMs) > 260L) {
-                lastHapticKickMs = now
-                haptics.beatKickTick(true)
-            }
-            LiveBeat.set(snap.bands.toList(), snap.overallEnergy, snap.bassEnergy, follower.pulse, snap.snareHit)
-            shareWithPreview()
-            LiveBeat.heard(snap.estimatedBPM)
-        }
+        val rest = if (beatEngine.pace > 20L) 83L else 55L
+        if (now - shownAt < rest) return
+        shownAt = now
+        scope.launch { LiveBeat.show(now, heard = true) }
     }
 
-    private fun runFallbackPulseIfNeeded(seconds: Float) {
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastLiveTapMs < 450L) return
-
-        val bpm = 120f
-        fallbackBeatPhase += seconds * (bpm / 60f)
-        val frac = fallbackBeatPhase - floor(fallbackBeatPhase)
-        val kickEnv = exp((-frac * 7.5f).toDouble()).toFloat()
-        val t = now / 1000.0
-        val bands = FloatArray(24) { i ->
-            val lowBoost = if (i < 5) kickEnv * 0.65f else 0f
-            val wave = (sin(t * (3.2 + i * 0.28) + i * 0.65) * 0.5 + 0.5).toFloat()
-            min(1f, 0.14f + wave * 0.52f + lowBoost)
-        }
-        val bass = min(1f, 0.25f + kickEnv * 0.72f)
-        val energy = min(1f, 0.28f + kickEnv * 0.55f)
-
-        edgeLightState.spectrumBands = bands
-        follower.guess(fallbackBeatPhase, _uiState.value.glowSettings.beatReactivityMode)
-        edgeLightState.midEnergy = 0.35f + kickEnv * 0.35f
-        edgeLightState.trebleEnergy = 0.28f + (sin(t * 7.5) * 0.5 + 0.5).toFloat() * 0.35f
-        edgeLightState.audioEnergy = energy
-        edgeLightState.beatPulse = follower.pulse
-        edgeLightState.swell = follower.swell
-        edgeLightState.tempo = bpm
-
-        LiveBeat.set(bands.toList(), energy, bass, follower.pulse, (sin(t * 7.5) * 0.5 + 0.5).toFloat() * 0.4f)
-        shareWithPreview()
-    }
-
-    private fun shareWithPreview() {
-        LiveBeat.swell = edgeLightState.swell
-        LiveBeat.mid = edgeLightState.midEnergy
-        LiveBeat.treble = edgeLightState.trebleEnergy
-    }
-
-    /** False once everything has come to rest. */
-    private fun decaySpectrum(): Boolean {
-        if (!LiveBeat.fade()) return false
-        edgeLightState.audioEnergy = LiveBeat.energy
-        edgeLightState.swell = LiveBeat.swell
-        edgeLightState.midEnergy = LiveBeat.mid
-        edgeLightState.trebleEnergy = LiveBeat.treble
-        edgeLightState.beatPulse = LiveBeat.pulse
-        edgeLightState.spectrumBands = LiveBeat.bands.toFloatArray()
-        return true
+    /** Without the permission to listen, or when the phone keeps the sound to itself, Aura keeps time on its own. */
+    private fun keepTime(now: Long) {
+        LiveBeat.sound.guess(now)
+        LiveBeat.show(now, heard = false)
     }
 
     // MARK: - Live External System Media Sync
@@ -616,7 +555,6 @@ class AuraController(private val context: Context) {
                     _uiState.value.currentTrack?.let { setResolvedArtwork(info.artworkBitmap, it) }
                 }
             }
-            syncEdgeLightState()
         }
     }
 
@@ -631,7 +569,6 @@ class AuraController(private val context: Context) {
                         activeAppDisplayName = if (!it.hasActiveTrack) "Waiting for Music" else it.activeAppDisplayName
                     )
                 }
-                syncEdgeLightState()
             }
         }
     }
@@ -646,7 +583,6 @@ class AuraController(private val context: Context) {
             offlineVault.saveArtwork(track.title, track.artist, bitmap)
             countVault()
         }
-        syncEdgeLightState()
     }
 
     private fun takeColors(art: Bitmap, fallback: List<RGBColor>) {
@@ -655,7 +591,6 @@ class AuraController(private val context: Context) {
             val palette = withContext(Dispatchers.Default) { PaletteExtractor.extract(art, mood, fallback) }
             if (_uiState.value.currentArtwork !== art) return@launch
             _uiState.update { it.copy(albumPalette = palette) }
-            syncEdgeLightState()
         }
     }
 
@@ -755,7 +690,6 @@ class AuraController(private val context: Context) {
             } else {
                 localPlayerPlay()
             }
-            syncEdgeLightState()
             return
         }
 
@@ -767,7 +701,6 @@ class AuraController(private val context: Context) {
         }
         setClock(s.currentTime, if (s.isPlaying) 0f else 1f)
         _uiState.update { it.copy(isPlaying = !it.isPlaying) }
-        syncEdgeLightState()
     }
 
     private fun localPlayerPlay() {
@@ -838,7 +771,6 @@ class AuraController(private val context: Context) {
             ownSession.moved(clamped)
             if (!s.isPlaying) {
                 localPlayerPlay()
-                syncEdgeLightState()
             }
         } else {
             AuraMediaListenerService.instance?.seekTo(clamped)
@@ -1049,7 +981,6 @@ class AuraController(private val context: Context) {
         }
         beatEngine.startIfNeeded(localPlayer.audioSessionId)
         fetchOnlineMetadata(track)
-        syncEdgeLightState()
     }
 
     fun moveUpcomingTrackUp(trackId: String) {
@@ -1103,7 +1034,6 @@ class AuraController(private val context: Context) {
     fun openShelf() {
         _uiState.update { it.copy(showShelf = true, showLibrary = false, picked = null) }
         spotify.refreshIfOld()
-        placeLights()
     }
 
     fun closeShelf() {
@@ -1183,7 +1113,6 @@ class AuraController(private val context: Context) {
     fun setNightClock(on: Boolean) {
         if (_uiState.value.nightClock == on) return
         _uiState.update { it.copy(nightClock = on) }
-        placeLights()
     }
 
     /** Plays something from the user's Spotify library, over whatever is on. */
@@ -1232,11 +1161,9 @@ class AuraController(private val context: Context) {
             if (!started) say(spotify.state.value.error ?: "Spotify didn't start the music. Open Spotify once, then pick it again.")
             AuraMediaListenerService.instance?.refreshSessions()
         }
-        placeLights()
-        syncEdgeLightState()
     }
 
-    // MARK: - Where the edge lights are
+    // MARK: - The edge lights
 
     private var halfFolded = false
     private var laptop = false
@@ -1250,26 +1177,20 @@ class AuraController(private val context: Context) {
     /** Aura's player is being looked at, so nothing that was heard earlier may keep the lights out. */
     private fun lightUp() {
         if (front.value) _uiState.update { it.copy(isScreenOff = false, isAppMinimized = false) }
-        placeLights()
-        syncEdgeLightState()
         edgeLightState.wake()
     }
 
-    init { placeLights() } // woken in the background, the lights start where they belong there
-
     fun setInFront(front: Boolean) {
-        if (!front && this.front.value && edgeLightState.shouldGlow() && edgeLightState.place == EdgeLightStateBox.FULL) leftLitAt = SystemClock.elapsedRealtime()
+        if (!front && this.front.value && lights.value.run { dark == null && place == EdgeLightStateBox.FULL }) leftLitAt = SystemClock.elapsedRealtime()
         this.front.value = front
         spotify.stayConnected(front)
         edgeLightState.calm = !front
-        edgeLightState.isLaptop = laptop && front // over other apps it is a screen like any other
         if (front) {
             AuraOverlayService.forgive()
             // Aura is being looked at, so the screen is on, whatever was heard about it last
             _uiState.update { it.copy(isScreenOff = false, volume = readSystemVolume(), currentTime = if (it.isPlaying && it.activeSource != MusicSourceKind.LOCAL_FILES) clockNow().coerceIn(0.0, it.duration) else it.currentTime) }
         } else _uiState.update { it.copy(isCurrentlyUnfolded = overlays.isOpen()) }
-        placeLights()
-        syncEdgeLightState()
+        arrangeLights()
     }
 
     /** The notifications were pulled over Aura, or put away again. */
@@ -1279,23 +1200,37 @@ class AuraController(private val context: Context) {
         halfFolded = half
         if (!laptop) setNightClock(false)
         this.laptop = laptop
-        edgeLightState.isLaptop = laptop && front.value
-        placeLights()
+        arrangeLights()
     }
 
-    /** Dark over the shelf, all around the player, and only along the bottom once you leave Aura. */
-    private fun placeLights() {
-        val s = _uiState.value
-        val next = when {
-            front.value -> if ((s.showShelf && !halfFolded) || s.nightClock) EdgeLightStateBox.HIDDEN else EdgeLightStateBox.FULL
-            !s.glowSettings.showAcrossAllApps -> edgeLightState.place
-            s.glowSettings.outsideBottomOnly -> EdgeLightStateBox.BOTTOM
-            else -> EdgeLightStateBox.FULL
+    /**
+     * The only place that turns the lights on or off, puts them somewhere or gives them their looks. It works everything
+     * out again from scratch, so doing it too often does no harm.
+     */
+    private fun arrangeLights() {
+        val s = _uiState.updateAndGet { it.copy(canDrawOverlays = Settings.canDrawOverlays(context)) }
+        val gs = s.glowSettings
+        val plan = LightPlan.of(s, front.value, halfFolded)
+        _lights.value = plan
+        val saving = gs.ecoModeOnBattery && s.batteryStatus.isOnBattery
+        beatEngine.pace = if (saving || plan.dark != null) 33L else 16L
+        beatEngine.setSensitivity(gs.kickSensitivity.toFloat())
+        val colors = s.activeGlowColors
+        edgeLightState.run {
+            targetColors = Array(4) { idx -> colors.getOrElse(idx) { RGBColor.defaultPalette[idx] }.floatArray }
+            dress(gs)
+            ecoModeActive = saving
+            isPlaying = s.isPlaying
+            isLaptop = laptop && front.value // over other apps it is a screen like any other
+            place = plan.place
+            isLit = plan.isLit
         }
-        if (edgeLightState.place == next) return
-        edgeLightState.place = next
-        syncOverlays()
+        // The layers first: with one of them on screen, Android also lets the service start from the background
+        overlays.sync()
+        AuraOverlayService.follow(context, wantsOverlayService())
     }
+
+    private fun isScreenOn() = context.getSystemService(android.os.PowerManager::class.java).isInteractive
 
     fun closeSettings() = _uiState.update { it.copy(showSettingsSheet = false, selectedSettingsCategory = null) }
 
@@ -1303,13 +1238,11 @@ class AuraController(private val context: Context) {
 
     fun minimizeWholeApp() {
         _uiState.update { it.copy(isAppMinimized = true) }
-        syncEdgeLightState()
     }
 
     fun restoreFromMinimized() {
         if (!_uiState.value.isAppMinimized) return
         _uiState.update { it.copy(isAppMinimized = false) }
-        syncEdgeLightState()
     }
 
     // MARK: - GlowSettings, Colors & Wallpapers
@@ -1328,8 +1261,6 @@ class AuraController(private val context: Context) {
         }
         haptics.strength = updated.hapticStrength.scale
         _uiState.update { it.copy(glowSettings = updated, albumPalette = newPalette) }
-        if (old.outsideBottomOnly != updated.outsideBottomOnly || old.showAcrossAllApps != updated.showAcrossAllApps) placeLights()
-        syncEdgeLightState()
     }
 
     fun shuffleRandomGlowColors() {
@@ -1388,12 +1319,10 @@ class AuraController(private val context: Context) {
     // MARK: - Permissions & System Overlay Service Sync
 
     fun refreshPermissions() {
-        val canOverlay = Settings.canDrawOverlays(context)
         val notifEnabled = isNotificationListenerEnabled()
         val hasAudio = beatEngine.hasPermission()
         _uiState.update {
             it.copy(
-                canDrawOverlays = canOverlay,
                 isNotificationAccessEnabled = notifEnabled,
                 hasAudioPermission = hasAudio
             )
@@ -1407,23 +1336,14 @@ class AuraController(private val context: Context) {
             resumeSpotifyWhenAllowed = false
             startSpotifyPlayback()
         }
-        syncOverlays()
+        arrangeLights()
     }
 
-    fun setOverlayServiceRunning(running: Boolean) {
-        _uiState.update { it.copy(overlayServiceRunning = running) }
-    }
+    fun setLightsOverApps(up: Boolean) = _uiState.update { it.copy(lightsOverApps = up) }
 
     internal fun wantsOverlayService(): Boolean {
         val s = _uiState.value
-        val gs = s.glowSettings
-        return Settings.canDrawOverlays(context) && !s.isAppMinimized && ((gs.isEnabled && !s.lightsRestingForBattery && gs.showAcrossAllApps) || gs.showFloatingLyricsBar)
-    }
-
-    /** The layers first: with one of them on screen, Android also lets the service start from the background. */
-    private fun syncOverlays() {
-        overlays.sync()
-        AuraOverlayService.follow(context, wantsOverlayService())
+        return s.canDrawOverlays && (lights.value.ready || (s.glowSettings.showFloatingLyricsBar && !s.isAppMinimized))
     }
 
     /** From the phone itself. While Aura is on the screen, Aura knows better which one it is on. */
@@ -1432,7 +1352,6 @@ class AuraController(private val context: Context) {
     fun updateFoldUnfoldedState(unfolded: Boolean) {
         if (_uiState.value.isCurrentlyUnfolded == unfolded) return
         _uiState.update { it.copy(isCurrentlyUnfolded = unfolded) }
-        syncEdgeLightState()
     }
 
     fun triggerControlHaptic() {
@@ -1515,35 +1434,6 @@ class AuraController(private val context: Context) {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { context.startActivity(launch) }
         }
-    }
-
-    fun syncEdgeLightState() {
-        val s = _uiState.value
-        val gs = s.glowSettings
-        val eco = gs.ecoModeOnBattery && s.batteryStatus.isOnBattery
-        beatEngine.updateDSPSettings(gs.kickSensitivity, eco)
-
-        val pausedForLock = gs.pauseLightsWhenScreenOff && s.isScreenOff
-        // NEVER show edge lighting on the closed cover screen! Only when unfolded!
-        edgeLightState.isEnabled = gs.isEnabled && !s.lightsRestingForBattery && s.isCurrentlyUnfolded && !s.isAppMinimized && !pausedForLock
-        edgeLightState.onlyGlowWhilePlaying = gs.onlyGlowWhilePlaying
-        edgeLightState.ecoModeActive = eco
-        val colors = s.activeGlowColors
-        edgeLightState.targetColors = Array(4) { idx ->
-            colors.getOrElse(idx) { RGBColor.defaultPalette[idx] }.floatArray
-        }
-        edgeLightState.intensity = gs.intensity.toFloat()
-        edgeLightState.thickness = gs.thickness.toFloat()
-        edgeLightState.softness = gs.softness.toFloat()
-        edgeLightState.speed = gs.speed.toFloat()
-        edgeLightState.direction = if (gs.reverseDirection) -1f else 1f
-        edgeLightState.style = gs.motionStyle.shaderIndex
-        edgeLightState.edgeMask = gs.edgeMask.maskIndex
-        edgeLightState.cornerRadiusDp = gs.unfoldedCornerRadius.toFloat()
-        edgeLightState.audioReactive = gs.audioReactive
-        edgeLightState.isPlaying = s.isPlaying
-
-        syncOverlays()
     }
 
     private fun isNotificationListenerEnabled(): Boolean {

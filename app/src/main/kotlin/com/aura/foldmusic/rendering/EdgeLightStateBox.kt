@@ -1,11 +1,15 @@
 package com.aura.foldmusic.rendering
 
+import com.aura.foldmusic.models.GlowSettings
+import com.aura.foldmusic.services.Sound
+
 /**
- * Lock-free shared GPU state pushed directly from audio beat callbacks at full rate
- * so AGSL shaders render at 60fps (or 30fps Eco Mode) with zero Compose recomposition overhead.
+ * How the edge lights look and where they are, read by their view on every frame. [sound] is written by whoever listens
+ * to the music.
  */
-class EdgeLightStateBox {
-    @Volatile var isEnabled: Boolean = true
+class EdgeLightStateBox(val sound: Sound = Sound()) {
+    /** Whether they shine at all; decided in LightPlan. */
+    @Volatile var isLit: Boolean = true
         set(value) { if (field != value) { field = value; wake() } }
     @Volatile var targetColors: Array<FloatArray> = arrayOf(
         floatArrayOf(0.22f, 0.74f, 0.97f),
@@ -15,24 +19,17 @@ class EdgeLightStateBox {
     )
     @Volatile var intensity: Float = 0.85f
     @Volatile var thickness: Float = 0.36f
-    @Volatile var softness: Float = 0.55f
+    /** 0 is Snappy, 1 is Smooth. */
+    @Volatile var feel: Float = 0f
     @Volatile var speed: Float = 0.65f
     @Volatile var direction: Float = 1.0f
     @Volatile var style: Int = 0
     @Volatile var edgeMask: Int = 0
     @Volatile var audioReactive: Boolean = true
-    @Volatile var audioEnergy: Float = 0.0f
-    @Volatile var midEnergy: Float = 0.0f
-    @Volatile var trebleEnergy: Float = 0.0f
-    @Volatile var beatPulse: Float = 0.0f
-    /** The slower part of the sound the lights grow with; the bass, unless another part was chosen. */
-    @Volatile var swell: Float = 0.0f
-    @Volatile var tempo: Float = 120f
-    @Volatile var spectrumBands: FloatArray = FloatArray(24) { 0.05f }
+    /** The part of the music they follow: one of the numbers below. */
+    @Volatile var follows: Int = BEAT
     @Volatile var cornerRadiusDp: Float = 0.0f
     @Volatile var isPlaying: Boolean = false
-        set(value) { if (field != value) { field = value; wake() } }
-    @Volatile var onlyGlowWhilePlaying: Boolean = false
         set(value) { if (field != value) { field = value; wake() } }
     @Volatile var ecoModeActive: Boolean = false
 
@@ -53,11 +50,28 @@ class EdgeLightStateBox {
     /** Everything that can light a resting view again must pass through here, or it stays dark. */
     fun wake() = watchers.forEach { it() }
 
+    /** Takes over the looks chosen in Settings. */
+    fun dress(gs: GlowSettings) {
+        intensity = gs.intensity.toFloat()
+        thickness = gs.thickness.toFloat()
+        feel = gs.feel.toFloat()
+        speed = gs.speed.toFloat()
+        direction = if (gs.reverseDirection) -1f else 1f
+        style = gs.motionStyle.shaderIndex
+        edgeMask = gs.edgeMask.maskIndex
+        cornerRadiusDp = gs.unfoldedCornerRadius.toFloat()
+        audioReactive = gs.audioReactive
+        follows = gs.beatReactivityMode.ordinal
+    }
+
     companion object {
         const val HIDDEN = 0
         const val BOTTOM = 1
         const val FULL = 2
-    }
 
-    fun shouldGlow(): Boolean = isEnabled && (isPlaying || !onlyGlowWhilePlaying)
+        // In the order of BeatReactivityMode
+        const val BEAT = 0
+        const val BASS = 1
+        const val VOICE = 2
+    }
 }

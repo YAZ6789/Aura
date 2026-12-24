@@ -4,48 +4,39 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.audiofx.Visualizer
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Process
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
-import kotlin.math.hypot
-import kotlin.math.ln
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.pow
-
-data class BeatSnapshot(
-    val bands: FloatArray,
-    val overallEnergy: Float,
-    val bassEnergy: Float,
-    val midEnergy: Float,
-    val trebleEnergy: Float,
-    val drumKick: Float,
-    val snareHit: Float,
-    val estimatedBPM: Float,
-    val hasAudioSignal: Boolean
-)
 
 /**
- * Real-time 24-band FFT & Drum Kick / Snare onset engine powered by Android's Visualizer API.
- * Captures system audio output mix (session 0) or local MediaPlayer session when RECORD_AUDIO is granted.
+ * Hears the music the phone plays, through Android's Visualizer: everything together (session 0), or only Aura's own
+ * player. Android reports by itself twenty times a second at most, too slow to catch a drum, so it is asked for the
+ * latest piece instead, on a thread of its own. Needs the permission to record audio; nothing is kept.
  */
 class SystemAudioBeatEngine(
     private val context: Context,
-    private val onBeatUpdate: (BeatSnapshot) -> Unit
+    private val sound: Sound,
+    /** Called on the listening thread after each piece that holds music. */
+    private val onHeard: (Beat) -> Unit
 ) {
+    private val ear = Ear(sound)
+    private val piece = ByteArray(Ear.SIZE)
     private var visualizer: Visualizer? = null
-    private var attachedSessionId: Int = -1
+    private var handler: Handler? = null
+    private var attachedSessionId = -1
     private var restUntilMs = 0L
-    var isRunning: Boolean = false
-        private set
+    val isRunning: Boolean get() = visualizer != null
 
-    @Volatile var kickSensitivity: Float = 0.68f
-    @Volatile var ecoMode: Boolean = false
+    /** Milliseconds between two pieces. */
+    @Volatile var pace = 16L
+    @Volatile private var heardAt = -SILENCE
 
-    private var avgBass = 0.12f
-    private var avgSnare = 0.10f
-    private var estimatedBpm = 120f
-    private var lastKickMs = 0L
-    private val kickIntervals = ArrayDeque<Long>(8)
+    /** Aura hears the music. A quiet moment in a song doesn't change that. */
+    fun hearsNow() = SystemClock.elapsedRealtime() - heardAt < SILENCE
+
+    fun setSensitivity(value: Float) { ear.clock.sensitivity = value.coerceIn(0f, 1f) }
 
     fun hasPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -57,117 +48,50 @@ class SystemAudioBeatEngine(
         if (SystemClock.elapsedRealtime() < restUntilMs) return
         stop()
 
-        try {
-            val vis = Visualizer(sessionId)
-            visualizer = vis // known at once, so it is let go again if anything below fails
-            val range = Visualizer.getCaptureSizeRange()
-            val captureSize = min(1024, range[1]).coerceAtLeast(range[0])
-            vis.captureSize = captureSize
-            val maxRate = Visualizer.getMaxCaptureRate()
-            val targetRate = if (ecoMode) min(maxRate, 15_000) else min(maxRate, 20_000)
-
-            vis.setDataCaptureListener(
-                object : Visualizer.OnDataCaptureListener {
-                    override fun onWaveFormDataCapture(v: Visualizer?, waveform: ByteArray?, samplingRate: Int) {}
-                    override fun onFftDataCapture(v: Visualizer?, fft: ByteArray?, samplingRate: Int) {
-                        if (fft != null && fft.size >= 32) {
-                            processFft(fft)
-                        }
-                    }
-                },
-                targetRate,
-                false,
-                true
-            )
-            vis.enabled = true
+        var made: Visualizer? = null
+        runCatching {
+            val v = Visualizer(sessionId).also { made = it }
+            v.captureSize = Ear.SIZE
+            v.enabled = true
+            v
+        }.onSuccess { v ->
+            visualizer = v
             attachedSessionId = sessionId
-            isRunning = true
-        } catch (_: Throwable) {
-            stop()
+            val thread = HandlerThread("aura-ear", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
+            handler = Handler(thread.looper).also { listen(v, it) }
+        }.onFailure {
+            runCatching { made?.release() }
             restUntilMs = SystemClock.elapsedRealtime() + 5_000L
         }
     }
 
-    fun updateDSPSettings(sensitivity: Double, eco: Boolean) {
-        kickSensitivity = sensitivity.toFloat().coerceIn(0f, 1f)
-        ecoMode = eco
-    }
-
-    private fun processFft(fft: ByteArray) {
-        val n = fft.size / 2
-        if (n < 16) return
-
-        val mags = FloatArray(n)
-        mags[0] = kotlin.math.abs(fft[0].toInt()).toFloat() / 128f
-        var maxMag = 0f
-        for (k in 1 until n) {
-            val re = fft[2 * k].toFloat()
-            val im = fft[2 * k + 1].toFloat()
-            val mag = hypot(re, im) / 128f
-            mags[k] = mag
-            if (mag > maxMag) maxMag = mag
-        }
-
-        val hasSignal = maxMag > 0.015f
-        val bands = FloatArray(24)
-        for (b in 0 until 24) {
-            val lo = ((n - 1).toDouble().pow(b / 24.0)).toInt().coerceIn(1, n - 1)
-            val hi = ((n - 1).toDouble().pow((b + 1) / 24.0)).toInt().coerceIn(lo, n - 1)
-            var sum = 0f
-            for (k in lo..hi) sum += mags[k]
-            val avg = sum / max(1, hi - lo + 1)
-            val scaled = (ln(1.0 + avg * 14.0) / ln(15.0)).toFloat()
-            bands[b] = scaled.coerceIn(0.04f, 1.0f)
-        }
-
-        val bass = (bands[0] + bands[1] + bands[2] + bands[3] + bands[4]) / 5f
-        val mid = (bands[5] + bands[6] + bands[7] + bands[8] + bands[9] + bands[10] + bands[11] + bands[12]) / 8f
-        val treble = (bands[14] + bands[16] + bands[18] + bands[20] + bands[22] + bands[23]) / 6f
-        val overall = bass * 0.45f + mid * 0.35f + treble * 0.20f
-
-        avgBass = avgBass * 0.90f + bass * 0.10f
-        avgSnare = avgSnare * 0.88f + (mid * 0.5f + treble * 0.5f) * 0.12f
-
-        val thresholdMult = 1.48f - kickSensitivity * 0.44f
-        val bassDelta = max(0f, bass - avgBass * thresholdMult)
-        val drumKick = (bassDelta * (3.2f + kickSensitivity * 2.4f)).coerceIn(0f, 1f)
-
-        val snareLevel = mid * 0.5f + treble * 0.5f
-        val snareHit = (max(0f, snareLevel - avgSnare * 1.25f) * 3.8f).coerceIn(0f, 1f)
-
-        val nowMs = SystemClock.elapsedRealtime()
-
-        if (drumKick > 0.48f && (nowMs - lastKickMs) > 260L) {
-            val interval = nowMs - lastKickMs
-            lastKickMs = nowMs
-            if (interval in 300L..1000L) {
-                if (kickIntervals.size >= 8) kickIntervals.removeFirst()
-                kickIntervals.addLast(interval)
-                val meanMs = kickIntervals.average()
-                estimatedBpm = (60_000.0 / meanMs).toFloat().coerceIn(72f, 178f)
+    private fun listen(v: Visualizer, on: Handler) {
+        val rate = v.samplingRate / 1000f
+        on.post(object : Runnable {
+            override fun run() {
+                val now = SystemClock.elapsedRealtime()
+                // A player that is gone, or a phone that takes the sound away, ends it quietly; the clock asks again later
+                if (runCatching { v.getWaveForm(piece) }.getOrDefault(Visualizer.ERROR) != Visualizer.SUCCESS) { on.postDelayed(this, 500L); return }
+                ear.hear(piece, rate, now)
+                if (ear.hears) { heardAt = now; onHeard(sound.beat) }
+                on.postDelayed(this, (pace - (SystemClock.elapsedRealtime() - now)).coerceAtLeast(1L))
             }
-        }
-
-        onBeatUpdate(
-            BeatSnapshot(
-                bands = bands,
-                overallEnergy = overall.coerceIn(0f, 1f),
-                bassEnergy = bass.coerceIn(0f, 1f),
-                midEnergy = mid.coerceIn(0f, 1f),
-                trebleEnergy = treble.coerceIn(0f, 1f),
-                drumKick = drumKick,
-                snareHit = snareHit,
-                estimatedBPM = estimatedBpm,
-                hasAudioSignal = hasSignal
-            )
-        )
+        })
     }
 
     fun stop() {
-        isRunning = false
-        attachedSessionId = -1
-        runCatching { visualizer?.enabled = false }
-        runCatching { visualizer?.release() }
+        val v = visualizer ?: return
         visualizer = null
+        attachedSessionId = -1
+        heardAt = -SILENCE
+        handler?.run {
+            removeCallbacksAndMessages(null)
+            // After the piece it may be busy with, on the same thread
+            post { ear.forget(); runCatching { v.enabled = false }; runCatching { v.release() } }
+            looper.quitSafely()
+        }
+        handler = null
     }
+
+    private companion object { const val SILENCE = 6_000L }
 }

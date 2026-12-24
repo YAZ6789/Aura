@@ -127,7 +127,7 @@ internal fun WallpapersPage(state: AuraUiState, controller: AuraController, onPi
     }
 
     if (selected is Paperlike.Moving) Column(Modifier.padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SliderRow("wallStrength", "Strength", gs.wallpaperStrength.toFloat(), 0.25f..1f) { v -> controller.updateGlowSettings { it.copy(wallpaperStrength = v.toDouble()) } }
+        SliderRow("wallStrength", "Strength", gs.wallpaperStrength.toFloat(), 0.25f..1f, Usual.wallpaper) { v -> controller.updateGlowSettings { it.copy(wallpaperStrength = v.toDouble()) } }
         if (selected.preset.hasPieces) Column(Modifier.findable("pieces"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Label("Floating pieces", Modifier.padding(horizontal = Edge))
             Segments(WallpaperPieces.entries.map { it to it.title }, gs.wallpaperPieces) { v -> controller.updateGlowSettings { it.copy(wallpaperPieces = v) } }

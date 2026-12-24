@@ -98,30 +98,12 @@ internal fun ColorField(colors: List<RGBColor>, playing: Boolean, modifier: Modi
 /** The real edge lights, running in a small window, so every change shows even while the phone is closed. */
 @Composable
 internal fun GlowPreview(state: AuraUiState, colors: List<RGBColor>, modifier: Modifier = Modifier, gs: GlowSettings = state.glowSettings, alwaysOn: Boolean = false) {
-    val box = remember { EdgeLightStateBox() }
-    box.isEnabled = gs.isEnabled || alwaysOn
+    val box = remember { EdgeLightStateBox(LiveBeat.sound) }
+    box.dress(gs)
+    box.isLit = gs.isEnabled || alwaysOn
     box.targetColors = Array(4) { colors.getOrElse(it) { colors.first() }.floatArray }
-    box.intensity = gs.intensity.toFloat()
-    box.thickness = gs.thickness.toFloat()
-    box.softness = gs.softness.toFloat()
-    box.speed = gs.speed.toFloat()
-    box.direction = if (gs.reverseDirection) -1f else 1f
-    box.style = gs.motionStyle.shaderIndex
-    box.edgeMask = gs.edgeMask.maskIndex
     box.cornerRadiusDp = max(24f, gs.unfoldedCornerRadius.toFloat())
-    box.audioReactive = gs.audioReactive
     box.isPlaying = state.isPlaying
-    LaunchedEffect(box) {
-        snapshotFlow { LiveBeat.bands }.collect {
-            box.audioEnergy = LiveBeat.energy
-            box.swell = LiveBeat.swell
-            box.midEnergy = LiveBeat.mid
-            box.trebleEnergy = LiveBeat.treble
-            box.tempo = LiveBeat.tempo
-            box.beatPulse = LiveBeat.pulse
-            box.spectrumBands = it.toFloatArray()
-        }
-    }
     Box(modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xFF0B0B0C)), contentAlignment = Alignment.Center) {
         InAppEdgeLightOverlay(box, Triple(gs, state.isPlaying, colors))
     }

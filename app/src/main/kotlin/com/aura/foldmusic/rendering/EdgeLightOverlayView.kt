@@ -18,8 +18,8 @@ import kotlin.math.sin
 
 /**
  * Draws the edge lights, both inside Aura and as the layer over other apps, and lets touches through.
- * The sound arrives in steps, about twenty times a second; everything is eased here on the clock of the screen, so the
- * light flows evenly at any frame rate. It draws only the strips that shine, on a smaller canvas; less often while
+ * Everything heard is eased here on the clock of the screen, so the light flows evenly at any frame rate, and a beat
+ * that was counted on starts on the very frame it falls on. It draws only the strips that shine, on a smaller canvas; less often while
  * something else has your attention, and not at all while nothing is lit.
  */
 class EdgeLightOverlayView(
@@ -45,13 +45,15 @@ class EdgeLightOverlayView(
     private var bass = 0.08f
     private var mid = 0f
     private var treble = 0f
+    private var voice = 0f
+    private var tune = 0.5f
     private val bands = FloatArray(24) { 0.05f }
 
     // The last three beats, each travelling its own way: how far (0 to 1) and how strong
     private val rings = FloatArray(3) { 1f }
     private val ringPower = FloatArray(3)
     private var nextRing = 0
-    private var usualBeat = 0.2f
+    private var ringFor = 0L
     private var sinceRing = 10f
     private var currentIntensity = 0f
 
@@ -62,7 +64,7 @@ class EdgeLightOverlayView(
 
     private fun hidden() = state.place == EdgeLightStateBox.HIDDEN || (overApps && state.isLaptop)
     private fun dark() = hidden() && level <= 0f
-    private fun needsFrames() = !dark() && (state.shouldGlow() || currentIntensity >= 0.004f)
+    private fun needsFrames() = !dark() && (state.isLit || currentIntensity >= 0.004f)
 
     private fun moveLight() {
         val now = SystemClock.elapsedRealtime()
@@ -197,8 +199,7 @@ class EdgeLightOverlayView(
         val settled = state.place == EdgeLightStateBox.BOTTOM && fill <= 0f
         if (settled != atBottom) { atBottom = settled; onRoom?.let { post(it) } }
         if (dark()) return
-        val shouldGlow = state.shouldGlow()
-        if (!shouldGlow && currentIntensity < 0.004f) {
+        if (!state.isLit && currentIntensity < 0.004f) {
             currentIntensity = 0f
             return
         }
@@ -211,7 +212,7 @@ class EdgeLightOverlayView(
         shader.setFloatUniform("uDirection", if (state.direction < 0f) -1f else 1f)
         shader.setFloatUniform("uIntensity", currentIntensity * level)
         shader.setFloatUniform("uReach", reach(across, tall))
-        shader.setFloatUniform("uSoftness", state.softness.coerceIn(0f, 1f))
+        shader.setFloatUniform("uSoftness", CRISP + (SOFT - CRISP) * state.feel.coerceIn(0f, 1f))
         shader.setFloatUniform("uCorner", (state.cornerRadiusDp * density).coerceIn(0f, minOf(w, h) * 0.25f))
         shader.setFloatUniform("uMask", state.edgeMask.toFloat())
         shader.setFloatUniform("uFill", fill * fill * (3f - 2f * fill))
@@ -220,6 +221,9 @@ class EdgeLightOverlayView(
         shader.setFloatUniform("uKick", kick)
         shader.setFloatUniform("uBass", bass)
         shader.setFloatUniform("uCut", EdgeLightShaders.depth(style))
+        shader.setFloatUniform("uFollow", state.follows.toFloat())
+        shader.setFloatUniform("uVoice", voice)
+        shader.setFloatUniform("uTune", tune)
         shader.setFloatUniform("uMid", mid)
         shader.setFloatUniform("uTreble", treble)
         shader.setFloatUniform("uRings", rings[0], rings[1], rings[2])
@@ -251,54 +255,86 @@ class EdgeLightOverlayView(
             paint.shader = shader
             currentIntensity *= 0.15f // the new one fades in
         }
-        listen(dt, state.shouldGlow())
+        listen(dt)
     }
 
-    /** Eases everything towards what is heard now: quick to rise, slow to sink. */
-    private fun listen(dt: Float, shouldGlow: Boolean) {
+    /**
+     * Eases everything towards what is heard now: quick to rise, slow to sink. How quick is up to Feel, from the pace of
+     * the first Aura (Snappy) to a gentle one (Smooth). Only the pace changes; the light is worked out anew for every
+     * frame either way.
+     */
+    private fun listen(dt: Float) {
+        val feel = state.feel.coerceIn(0f, 1f)
+        fun between(snappy: Float, smooth: Float) = snappy + (smooth - snappy) * feel
         fun ease(v: Float, to: Float, up: Float, down: Float = up) = v + (to - v) * (1f - exp(-dt / (if (to > v) up else down)))
 
         for (i in 0 until 4) for (c in 0 until 3) {
             val t = state.targetColors.getOrNull(i)?.getOrNull(c) ?: 0.7f
             currentColors[i][c] = ease(currentColors[i][c], t, 0.28f)
         }
-        currentIntensity = ease(currentIntensity, if (shouldGlow) state.intensity else 0f, 0.16f)
+        currentIntensity = ease(currentIntensity, if (state.isLit) state.intensity else 0f, 0.16f)
 
+        val sound = state.sound
         val hears = state.audioReactive && state.isPlaying
-        val pulse = if (hears) state.beatPulse else 0f
-        beat = ease(beat, pulse, 0.020f, 0.15f)
-        kick = ease(kick, pulse, 0.008f, 0.055f)
-        bass = ease(bass, if (hears) state.swell else 0.08f, 0.012f, 0.060f)
-        swell = ease(swell, if (hears) state.swell else 0.10f, 0.070f, 0.30f)
-        mid = ease(mid, if (hears) state.midEnergy else 0.10f, 0.080f, 0.25f)
-        treble = ease(treble, if (hears) state.trebleEnergy else 0.15f, 0.050f, 0.22f)
-        tempo = ease(tempo, if (hears) (0.72f + 0.28f * state.tempo / 120f) * (0.85f + 0.45f * state.audioEnergy) else 0.6f, 0.8f)
+        val follows = state.follows
+        val now = SystemClock.elapsedRealtime()
+        val last = sound.lastBeat(now)
+        val fresh = hears && follows == EdgeLightStateBox.BEAT && now - last < HOLD
+        val pulse = if (fresh) sound.beat.strength else 0f
+        beat = ease(beat, pulse, between(0.010f, 0.022f), between(0.075f, 0.17f))
+        kick = ease(kick, pulse, between(0.007f, 0.012f), between(0.050f, 0.075f))
+        when (follows) {
+            EdgeLightStateBox.BEAT -> {
+                bass = ease(bass, if (hears) sound.bass else 0.08f, 0.012f, 0.060f)
+                swell = ease(swell, if (hears) sound.bass else 0.10f, between(0.018f, 0.070f), between(0.070f, 0.30f))
+            }
+            // Deep and slow, like breathing
+            EdgeLightStateBox.BASS -> {
+                swell = ease(swell, if (hears) sound.bass else 0.10f, between(0.10f, 0.28f), between(0.30f, 0.90f))
+                bass = swell
+            }
+            else -> {
+                bass = ease(bass, 0.12f, 0.2f)
+                swell = ease(swell, if (hears) 0.15f + 0.45f * sound.voice else 0.10f, between(0.05f, 0.12f), between(0.15f, 0.45f))
+            }
+        }
+        voice = ease(voice, if (hears) sound.voice else 0f, between(0.045f, 0.12f), between(0.14f, 0.45f))
+        tune = ease(tune, sound.tune, between(0.10f, 0.30f))
+        mid = ease(mid, if (hears) sound.mid else 0.10f, between(0.047f, 0.080f), between(0.047f, 0.25f))
+        treble = ease(treble, if (hears) sound.treble else 0.15f, between(0.040f, 0.050f), between(0.040f, 0.22f))
+        tempo = ease(tempo, if (hears) (0.72f + 0.28f * sound.tempo / 120f) * (0.85f + 0.45f * sound.energy) else 0.6f, 0.8f)
         flow = (flow + dt * (state.speed / 0.65f) * tempo * if (state.direction < 0f) -1f else 1f) % 8192f
 
-        val live = state.spectrumBands
+        val live = sound.bands
         for (i in 0 until 24) {
             // High notes are always weaker, so they get a little help; at rest a slow swell keeps the waves alive
-            val to = if (hears) ((live.getOrNull(i) ?: 0f) * (0.86f + i * 0.030f)).coerceAtMost(1f) else 0.10f + 0.06f * sin(flow * 0.7f + i * 0.55f)
-            bands[i] = ease(bands[i], to, 0.055f, 0.24f)
+            val to = if (hears) (live[i] * (0.86f + i * 0.030f)).coerceAtMost(1f) else 0.10f + 0.06f * sin(flow * 0.7f + i * 0.55f)
+            bands[i] = ease(bands[i], to, between(0.023f, 0.055f), between(0.075f, 0.24f))
         }
 
-        // A beat stands out from the ones before it; without music, a quiet one now and then
+        // Each beat sends a ring on its way; without one to follow, a quiet one now and then
         sinceRing += dt
-        val strong = pulse > 0.30f && pulse > usualBeat + 0.16f && sinceRing > 0.30f
-        usualBeat = ease(usualBeat, pulse, 0.45f)
+        val strong = fresh && last != ringFor && pulse > 0.15f && sinceRing > 0.24f
         if (strong || (!hears && sinceRing > 3.4f) || (hears && sinceRing > 2.6f)) {
+            if (strong) ringFor = last
             sinceRing = 0f
             rings[nextRing] = 0f
             ringPower[nextRing] = if (strong) 0.55f + 0.45f * pulse else 0.38f
             nextRing = (nextRing + 1) % 3
         }
-        val pace = 0.62f + 0.38f * (state.speed / 0.65f)
-        for (i in 0 until 3) rings[i] = (rings[i] + dt * pace / 1.25f).coerceAtMost(1f)
+        val run = 0.62f + 0.38f * (state.speed / 0.65f)
+        for (i in 0 until 3) rings[i] = (rings[i] + dt * run / 1.25f).coerceAtMost(1f)
     }
 
     private companion object {
         val COLOR = Array(4) { "uColor$it" }
         val SPEC = Array(6) { "uSpec$it" }
+
+        /** How long a beat pushes, in milliseconds, before the light may fade again. */
+        const val HOLD = 55L
+        /** How soft the light ends at both ends of Feel. */
+        const val CRISP = 0.22f
+        const val SOFT = 0.72f
     }
 }
 

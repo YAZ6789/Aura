@@ -9,7 +9,6 @@ import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.provider.Settings
 import android.view.Display
 import android.view.Gravity
 import android.view.View
@@ -92,21 +91,15 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
     }
 
     fun sync() {
-        if (!Settings.canDrawOverlays(context)) {
+        val state = controller.uiState.value
+        if (!state.canDrawOverlays) {
             removeAllOverlays()
-            controller.setOverlayServiceRunning(false)
+            controller.setLightsOverApps(false)
             return
         }
-        val state = controller.uiState.value
         val gs = state.glowSettings
 
-        // Never on the closed cover screen, and gone altogether while no music plays, so it never appears over movies
-        val isUnfoldedNow = state.isCurrentlyUnfolded
-        val hasActiveMusic = !gs.onlyGlowWhilePlaying || state.isPlaying
-        // Inside Aura the layer is put away and Aura draws its own light: never two lights on top of each other
-        val showEdge = gs.isEnabled && !state.lightsRestingForBattery && gs.showAcrossAllApps && hasActiveMusic && !state.isAppMinimized && isUnfoldedNow && !controller.isInFront
-
-        if (showEdge) {
+        if (controller.lights.value.overApps) {
             if (edgeLightView == null) {
                 // Putting a layer up in the middle of opening the phone, while one screen is swapped for the other, is asking
                 // for one that never shows: it goes up only once Aura is left
@@ -167,7 +160,7 @@ class OverlayHost(private val context: Context, private val controller: AuraCont
         }
 
         // Whenever this layer isn't really there, Aura draws the lights itself
-        controller.setOverlayServiceRunning(edgeLightView != null)
+        controller.setLightsOverApps(edgeLightView != null)
     }
 
     /**

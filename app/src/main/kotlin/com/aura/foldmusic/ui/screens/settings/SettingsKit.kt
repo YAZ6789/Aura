@@ -63,6 +63,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -88,6 +89,7 @@ import com.aura.foldmusic.ui.components.AuraGlyph
 import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** The settings palette: warm near-black, soft white, and one accent taken from the current colors. */
@@ -379,16 +381,34 @@ internal fun <T> Chips(options: List<Pair<T, String>>, selected: T, modifier: Mo
     }
 }
 
-/** A slider with a light tick at every mark and a soft stop at each end. */
+/** Where a slider likes to stop, from 0 to 1, in order. */
+private class Stops(range: ClosedFloatingPointRange<Float>, suggested: List<Float>, val steps: Int) {
+    /** The two ends and the suggested spots. */
+    val main = (listOf(0f, 1f) + suggested.map { ((it - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f) }).distinct().sorted()
+    val all = if (steps > 0) List(steps + 1) { it / steps.toFloat() } else main
+
+    /** The stop that holds on to [p], or -1. With [steps] there is always one; otherwise only one within [reach]. */
+    fun near(p: Float, reach: Float): Int {
+        val i = all.indices.minBy { abs(all[it] - p) }
+        return if (steps > 0 || abs(all[i] - p) <= reach) i else -1
+    }
+
+    fun isMain(i: Int) = i >= 0 && main.any { abs(it - all[i]) < 0.001f }
+}
+
+/**
+ * A slider that catches at its ends and at the [suggested] spots, or at every one of its [steps]. A line under the track
+ * marks each of them, and a tick can be felt as it catches.
+ */
 @Composable
 internal fun SliderRow(
     key: String,
     title: String,
     value: Float,
     range: ClosedFloatingPointRange<Float> = 0f..1f,
+    suggested: List<Float> = emptyList(),
     shown: String = "${(((value - range.start) / (range.endInclusive - range.start)) * 100).roundToInt()}%",
-    marks: Int = 10,
-    snap: Boolean = false,
+    steps: Int = 0,
     track: Brush? = null,
     fromCenter: Boolean = false,
     onChange: (Float) -> Unit
@@ -397,24 +417,25 @@ internal fun SliderRow(
     val span = range.endInclusive - range.start
     val change by rememberUpdatedState(onChange)
     val current by rememberUpdatedState(((value - range.start) / span).coerceIn(0f, 1f))
+    val stops = remember(range, suggested, steps) { Stops(range, suggested, steps) }
     var dragging by remember { mutableStateOf(false) }
     var raw by remember { mutableFloatStateOf(current) }
-    var mark by remember { mutableIntStateOf((current * marks).roundToInt()) }
+    var held by remember { mutableIntStateOf(stops.near(current, 0.001f)) }
     val pad = with(LocalDensity.current) { 12.dp.toPx() }
+    val reach = with(LocalDensity.current) { 9.dp.toPx() }
     var width by remember { mutableFloatStateOf(1f) }
-    val at by animateFloatAsState(current, if (dragging && !snap) spring(1f, 6000f) else spring(0.8f, 600f), label = "slider")
+    val at by animateFloatAsState(current, if (dragging && steps == 0) spring(1f, 4000f) else spring(0.8f, 600f), label = "slider")
     val grow by animateFloatAsState(if (dragging) 1f else 0f, spring(0.6f, 600f), label = "slider_grow")
 
     fun move(to: Float) {
         raw = to
         val p = raw.coerceIn(0f, 1f)
-        val m = (p * marks).roundToInt()
-        val atEnd = m == 0 || m == marks
-        if (m != mark) { mark = m; if (atEnd) kit.end() else kit.mark() }
-        change(range.start + (if (snap) m / marks.toFloat() else p) * span)
+        val stop = stops.near(p, reach / width)
+        if (stop != held) { held = stop; if (stops.isMain(stop)) kit.end() else if (stop >= 0) kit.mark() }
+        change(range.start + (if (stop >= 0) stops.all[stop] else p) * span)
     }
 
-    Column(Modifier.findable(key).fillMaxWidth().padding(horizontal = Edge, vertical = 8.dp)) {
+    Column(Modifier.findable(key).fillMaxWidth().padding(horizontal = Edge, vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Label(title, Modifier.weight(1f))
             Note(shown)
@@ -422,7 +443,7 @@ internal fun SliderRow(
         Canvas(
             Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(48.dp)
                 .onSizeChanged { width = it.width - pad * 2 }
                 .semantics {
                     contentDescription = title
@@ -430,19 +451,29 @@ internal fun SliderRow(
                     progressBarRangeInfo = ProgressBarRangeInfo(value, range)
                     setProgress { change(it.coerceIn(range.start, range.endInclusive)); true }
                 }
-                .pointerInput(Unit) {
-                    detectTapGestures { move((it.x - pad) / (size.width - pad * 2)) }
+                .pointerInput(stops) {
+                    detectTapGestures { held = -1; move((it.x - pad) / width) }
                 }
                 .draggable(
                     rememberDraggableState { dx -> move(raw + dx / width) },
                     Orientation.Horizontal,
-                    onDragStarted = { raw = current; mark = (current * marks).roundToInt(); dragging = true },
+                    onDragStarted = { raw = current; held = stops.near(current, 0.001f); dragging = true },
                     onDragStopped = { dragging = false }
                 )
         ) {
-            val y = size.height / 2
+            val y = 21.dp.toPx()
             val h = (if (track != null) 12 else 6).dp.toPx() + grow * 3.dp.toPx()
             val x = pad + width * at
+            for (i in stops.all.indices) {
+                val main = stops.isMain(i)
+                val markX = pad + width * stops.all[i]
+                val on = abs(stops.all[i] - at) < 0.004f
+                val top = 38.dp.toPx()
+                drawLine(
+                    if (on) kit.accent else if (main) Paper.Soft else Paper.Track,
+                    Offset(markX, top), Offset(markX, top + (if (main) 6 else 3).dp.toPx()), (if (main) 2f else 1.2f).dp.toPx(), StrokeCap.Round
+                )
+            }
             if (track != null) {
                 drawRoundRect(track, Offset(0f, y - h / 2), Size(size.width, h), CornerRadius(h / 2))
             } else {
@@ -457,6 +488,13 @@ internal fun SliderRow(
             drawCircle(Color.White, r, Offset(x, y))
         }
     }
+}
+
+/** What the two ends of a slider stand for, right under it. */
+@Composable
+internal fun Ends(low: String, high: String) = Row(Modifier.padding(horizontal = Edge)) {
+    Note(low, Modifier.weight(1f))
+    Note(high)
 }
 
 /** Tappable tiles with color dots, two across. */

@@ -430,9 +430,8 @@ private fun AuraFoldRoot(activity: MainActivity) {
 
         // True Full-Screen AGSL Edge Lighting — UNFOLDED ONLY (0% edge lighting on closed cover screen!)
         // Standing like a laptop, they stay around the upper half; the lower one is something to touch.
-        val systemEdgeActive = state.overlayServiceRunning && state.canDrawOverlays && state.glowSettings.showAcrossAllApps
         val laptop = foldInfo.posture == FoldPosture.FLEX_TABLETOP
-        if (isUnfolded && state.glowSettings.isEnabled && (laptop || !systemEdgeActive)) {
+        if (isUnfolded && state.glowSettings.isEnabled && (laptop || !state.lightsOverApps)) {
             InAppEdgeLightOverlay(
                 state = controller.edgeLightState,
                 wakeTrigger = listOf(state.glowSettings, state.isPlaying, state.activeGlowColors, state.showShelf, foldInfo.isFlex),

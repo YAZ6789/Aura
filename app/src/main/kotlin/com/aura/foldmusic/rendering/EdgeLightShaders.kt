@@ -42,6 +42,9 @@ object EdgeLightShaders {
         uniform float uKick;      // the beat again, but sharp: there at once and quickly gone
         uniform float uBass;
         uniform float uCut;       // how many reaches deep this style may shine
+        uniform float uFollow;    // what it follows: 0 the beat, 1 the bass, 2 the voice and melody
+        uniform float uVoice;
+        uniform float uTune;      // how high the melody is, 0 to 1
         uniform float uMid;
         uniform float uTreble;
         uniform float3 uRings;    // how far each of the last three beats has travelled, 0 to 1
@@ -131,10 +134,6 @@ object EdgeLightShaders {
             return core(d, w) * 0.72 + glow(d, w) * 0.66 + exp(-d / (w * (1.5 + uSoftness * 1.1))) * (0.12 + uSoftness * 0.24);
         }
 
-        float spread() {
-            return uReach * 1.12 * (0.72 + uBass * 0.55 + uKick * 0.62);
-        }
-
         // Which note belongs to a place on the path: low in the middle of a side, high towards its ends
         float note(float v, float3 path) {
             float along = (v < 0.5 ? v : 1.0 - v) * 2.0 * path.x;
@@ -143,10 +142,30 @@ object EdgeLightShaders {
             return mix(clamp(along / path.y, 0.0, 1.0), 1.0 - abs(2.0 * v - 1.0), uFill);
         }
 
+        // How strongly the music hits this place. A beat hits all of the edge at once; the bass rises from the bottom like
+        // a tide; the voice is one bright place that climbs both sides with the notes and sinks again.
+        float hit(float v, float3 path) {
+            if (uFollow < 0.5) return uKick;
+            float ends = path.y / (2.0 * path.x);
+            float x = v / mix(ends, 1.0, uFill);
+            if (uMask > 2.5) x = v / ends;
+            else if (uMask > 1.5) x = mix(v / ends, (v - ends) / (1.0 - 2.0 * ends), uFill);
+            else if (uMask > 0.5) x = note(v, path);
+            if (uFollow < 1.5) {
+                float top = uSwell * 1.35 - 0.12;
+                return smoothstep(top + 0.34, top - 0.34, x) * (0.25 + 0.75 * uSwell);
+            }
+            x = (x - uTune) / 0.19;
+            return uVoice * exp(-x * x);
+        }
+
         // Color and strength of the light at u, d. path = quarter of the way around, half width, half height
         float4 look(float u, float d, float3 path) {
             float v = abs(u) * 2.0; // 0 in the middle of the bottom, 1 at the top
-            float r = uReach * (0.84 + 0.46 * uKick + 0.20 * uBass); // all of it jumps with the beat
+            float kick = hit(v, path);
+            float beat = uFollow < 0.5 ? uBeat : kick;
+            float r = uReach * (0.84 + 0.46 * kick + 0.20 * uBass); // all of it jumps with the music
+            float wide = uReach * 1.12 * (0.72 + uBass * 0.55 + kick * 0.62);
             float t = uFlow;
             float I = 0.0;
             float3 c = float3(0.0);
@@ -213,7 +232,8 @@ object EdgeLightShaders {
             float4 l = look(u, d, float3(quarter, h));
             float I = l.w * lit * smoothstep(uCut, uCut * 0.5, near / r);
             float power = max(I, 0.0) * uIntensity;
-            if (uCut < 10.0) power *= 0.78 + 0.85 * uKick + 0.30 * uBass;
+            if (uFollow > 0.5) power *= 0.26 + 1.55 * hit(v, float3(quarter, h)); // the rest of the edge only glows quietly
+            else if (uCut < 10.0) power *= 0.78 + 0.85 * uKick + 0.30 * uBass;
             float a = 1.0 - exp(-power * 2.2);
             if (uCorner > 1.0) {
                 float2 b = q - h + uCorner;
@@ -246,11 +266,11 @@ object EdgeLightShaders {
             float w1 = sin(u * TAU * 2.0 - k * 2.1) * 0.5 + 0.5;
             float w2 = sin(u * TAU * 3.0 + k * 1.4 + 1.4) * 0.5 + 0.5;
             float shimmer = around(u, 1.6, float2(k * 0.34, d / r * 0.35 - k * 0.22)) * 0.6 + around(u, 3.7, float2(9.0 - k * 0.30, k * 0.26 + d / r * 0.5)) * 0.4;
-            float at = u + k * 0.16 + uKick * 0.08 + shimmer * 0.20;
+            float at = u + k * 0.16 + kick * 0.08 + shimmer * 0.20;
             c = mix(palette(at), palette(at + 0.35), w2 * 0.26);
-            float boost = 0.72 + uBass * 0.68 + uKick * 0.82 + uMid * 0.24;
-            float w = spread() * (0.76 + 0.48 * w1 + 0.45 * live + 0.35 * uKick);
-            I = classic(d, w) * (0.48 + 0.38 * w1 + 0.32 * live + 0.45 * uKick) * boost;
+            float boost = 0.72 + uBass * 0.68 + kick * 0.82 + uMid * 0.24;
+            float w = wide * (0.76 + 0.48 * w1 + 0.45 * live + 0.35 * kick);
+            I = classic(d, w) * (0.48 + 0.38 * w1 + 0.32 * live + 0.45 * kick) * boost;
         """,
         // 1
         """
@@ -262,10 +282,10 @@ object EdgeLightShaders {
                 float k = float(i);
                 float x = fract(abs(t) * 0.105 + k / 3.0 - u * uDirection);
                 float tail = max(exp(-x * (7.5 - 2.0 * uSwell)), exp(-pow((1.0 - x) * 46.0, 2.0)));
-                float body = tail * glow(d, r * (0.30 + 0.75 * sqrt(tail) + 0.70 * tail * tail + 0.80 * uKick * tail));
+                float body = tail * glow(d, r * (0.30 + 0.75 * sqrt(tail) + 0.70 * tail * tail + 0.80 * kick * tail));
                 float head = max(exp(-x * 34.0), exp(-pow((1.0 - x) * 46.0, 2.0)));
                 float3 tone = hot(palette(k * 0.25 + 0.06 * t + x * 0.5 * (1.0 - smoothstep(0.72, 0.93, x))), head * exp(-d / (r * 0.35)) * 0.75);
-                float s = body * (0.95 + 0.90 * uKick);
+                float s = body * (0.95 + 0.90 * kick);
                 c += tone * s;
                 I += s;
             }
@@ -276,18 +296,17 @@ object EdgeLightShaders {
             // Beat Pulse: the whole edge jumps with every beat and throws a wave of light inwards
             float k = t * 1.7;
             float ripple = sin(u * TAU * 4.0 + k * 2.8) * 0.5 + 0.5;
-            float wide = spread();
-            float shock = exp(-abs(d - (1.0 - uKick) * wide * 1.8) / max(wide * 0.42, 4.0)) * uKick;
-            float w = wide * (0.65 + 0.85 * uBass + 0.95 * uKick);
-            c = palette(u * 2.0 - k * 0.20 + uKick * 0.12);
-            I = classic(d, w) * (0.40 + 0.55 * uBass + 1.15 * uKick + 0.65 * shock + 0.35 * loud(note(v, path)) * ripple);
+            float shock = exp(-abs(d - (1.0 - kick) * wide * 1.8) / max(wide * 0.42, 4.0)) * kick;
+            float w = wide * (0.65 + 0.85 * uBass + 0.95 * kick);
+            c = palette(u * 2.0 - k * 0.20 + kick * 0.12);
+            I = classic(d, w) * (0.40 + 0.55 * uBass + 1.15 * kick + 0.65 * shock + 0.35 * loud(note(v, path)) * ripple);
         """,
         // 3
         """
             // Halo: one calm, even light that breathes
             float breath = 0.5 + 0.5 * sin(t * 0.85);
-            float w = r * (1.05 + 0.22 * breath + 0.45 * uSwell + 0.28 * uBeat);
-            I = glow(d, w) * (0.62 + 0.12 * breath + 0.26 * uSwell + 0.22 * uBeat) + rim(d) * 0.30;
+            float w = r * (1.05 + 0.22 * breath + 0.45 * uSwell + 0.28 * beat);
+            I = glow(d, w) * (0.62 + 0.12 * breath + 0.26 * uSwell + 0.22 * beat) + rim(d) * 0.30;
             c = palette(u + t * 0.035 + 0.05 * sin(u * TAU * 2.0 + t * 0.2));
         """,
         // 4
@@ -306,14 +325,14 @@ object EdgeLightShaders {
                 uc -= floor(uc + 0.5);
                 float vc = abs(uc) * 2.0;
                 float m = note(vc, path);
-                float b = r * (0.16 + 2.15 * loud(m) * (0.80 + 0.30 * uBeat) + 0.35 * uBeat * (1.0 - m));
+                float b = r * (0.16 + 2.15 * loud(m) * (0.80 + 0.30 * beat) + 0.35 * beat * (1.0 - m));
                 float dx = (x - j - 0.5) * pitch;
                 float s = length(float2(dx, max(d - max(b - fat, 0.0), 0.0))) - fat;
                 if (s < sd) { sd = s; tall = b; }
             }
             float body = smoothstep(0.9, -0.9, sd);
             float up = clamp(d / max(tall, 1.0), 0.0, 1.0);
-            I = body * (0.55 + 0.60 * up) + exp(-max(sd, 0.0) / (pitch * (0.22 + 0.45 * uSoftness))) * 0.26 * (1.0 - body) + glow(d, r * 0.45) * (0.10 + 0.18 * uBeat);
+            I = body * (0.55 + 0.60 * up) + exp(-max(sd, 0.0) / (pitch * (0.22 + 0.45 * uSoftness))) * 0.26 * (1.0 - body) + glow(d, r * 0.45) * (0.10 + 0.18 * beat);
             c = hot(palette(u + t * 0.05 + up * 0.10), body * up * up * 0.18);
         """,
         // 5
@@ -326,10 +345,10 @@ object EdgeLightShaders {
                 float k = float(i);
                 float a = u * TAU;
                 float swing = 0.42 * sin(a * (3.0 + k) + t * (0.55 + 0.13 * k) + k * 1.9) + 0.26 * sin(a * (7.0 - k) - t * (0.40 + 0.09 * k) + k * 3.1);
-                float at = r * (1.05 + swing * (1.0 + 0.9 * uSwell) + 0.45 * uBeat * sin(a * 2.0 + k * 1.57));
+                float at = r * (1.05 + swing * (1.0 + 0.9 * uSwell) + 0.45 * beat * sin(a * 2.0 + k * 1.57));
                 float thin = r * (0.040 + 0.05 * uSoftness) + 1.0;
                 float s = bell(d - at, thin) * 0.80 + exp(-abs(d - at) / (r * (0.16 + 0.22 * uSoftness))) * 0.26;
-                s *= 0.62 + 0.38 * sin(a * (2.0 + k) - t * 0.7 + k * 2.4) + 0.35 * uBeat;
+                s *= 0.62 + 0.38 * sin(a * (2.0 + k) - t * 0.7 + k * 2.4) + 0.35 * beat;
                 c += hot(palette(k * 0.25 + 0.10 * sin(a + k) + t * 0.02), bell(d - at, thin) * 0.30) * s;
                 I += s;
             }
@@ -363,12 +382,12 @@ object EdgeLightShaders {
             // Liquid: thick light flowing along the edge like honey
             float n = around(u, 2.3, float2(t * 0.24, t * 0.11));
             float n2 = around(u + 0.03 * n, 6.5, float2(5.0 - t * 0.30, n * 1.4 + t * 0.17));
-            float top = r * (0.28 + 1.25 * n * (0.75 + 0.7 * uSwell) + 0.75 * n2 * n2 + 0.42 * uBeat);
+            float top = r * (0.28 + 1.25 * n * (0.75 + 0.7 * uSwell) + 0.75 * n2 * n2 + 0.42 * beat);
             float edge = r * (0.17 + 0.34 * uSoftness) + 1.0;
             float body = smoothstep(top + edge, top - edge, d);
             float up = clamp(d / max(top, 1.0), 0.0, 1.4);
             float shine = bell(d - top + edge * 1.1, edge + r * 0.10);
-            I = body * (0.50 + 0.28 * up + 0.30 * uBeat) + shine * 0.16 + exp(-max(d - top, 0.0) / (r * 0.45)) * 0.20;
+            I = body * (0.50 + 0.28 * up + 0.30 * beat) + shine * 0.16 + exp(-max(d - top, 0.0) / (r * 0.45)) * 0.20;
             c = hot(palette(u + t * 0.03 + n2 * 0.28 + up * 0.16), shine * 0.08);
         """,
         // 8
@@ -378,8 +397,8 @@ object EdgeLightShaders {
             float a = u * TAU;
             float l1 = loud(m);
             float l2 = loud(clamp(m * 0.86 + 0.07, 0.0, 1.0));
-            float w1 = r * (0.34 + 2.05 * l1 * (0.80 + 0.20 * sin(a * 14.0 + t * 1.5)) + 0.40 * uBeat * (1.0 - m) + 0.07 * sin(a * 9.0 - t * 1.1));
-            float w2 = r * (0.52 + 2.45 * l2 * (0.74 + 0.26 * sin(a * 11.0 - t * 1.2 + 1.7)) + 0.55 * uBeat * (1.0 - m));
+            float w1 = r * (0.34 + 2.05 * l1 * (0.80 + 0.20 * sin(a * 14.0 + t * 1.5)) + 0.40 * beat * (1.0 - m) + 0.07 * sin(a * 9.0 - t * 1.1));
+            float w2 = r * (0.52 + 2.45 * l2 * (0.74 + 0.26 * sin(a * 11.0 - t * 1.2 + 1.7)) + 0.55 * beat * (1.0 - m));
             float line = r * (0.035 + 0.05 * uSoftness) + 1.0;
             float soft = r * (0.05 + 0.22 * uSoftness) + 1.0;
             float f1 = smoothstep(w1 + soft, w1 - soft, d) * (0.24 + 0.36 * clamp(d / max(w1, 1.0), 0.0, 1.0));
@@ -394,7 +413,7 @@ object EdgeLightShaders {
         // 9
         """
             // Sparkle: small glints that come and go over a quiet glow
-            float base = glow(d, r * (0.75 + 0.35 * uSwell)) * (0.30 + 0.25 * uSwell + 0.20 * uBeat);
+            float base = glow(d, r * (0.75 + 0.35 * uSwell)) * (0.30 + 0.25 * uSwell + 0.20 * beat);
             c = palette(u + t * 0.025) * base;
             I = base;
             float n = floor(path.x * 4.0 / (uReach * 1.15));
@@ -406,7 +425,7 @@ object EdgeLightShaders {
                 float h2 = hash21(float2(own + 41.0, float(row) * 5.0 + 1.0));
                 float2 at = float2((j + 0.5 + (h - 0.5) * 0.7) * cell, r * (0.15 + float(row) * 0.75 + h2 * 0.6));
                 float life = 0.5 + 0.5 * sin(t * (0.5 + 0.9 * h2) + h * 40.0);
-                life = life * life * life * life * (0.55 + 0.9 * uTreble + 0.6 * uBeat) * (1.0 - float(row) * 0.22);
+                life = life * life * life * life * (0.55 + 0.9 * uTreble + 0.6 * beat) * (1.0 - float(row) * 0.22);
                 float size = r * (0.060 + 0.080 * h2);
                 float l = length(float2(u * n * cell, d) - at);
                 float s = (exp(-l * l / (size * size)) * 1.5 + exp(-l / (size * 2.6)) * 0.42) * life * smoothstep(cell * 0.95, cell * 0.5, l);
@@ -421,16 +440,16 @@ object EdgeLightShaders {
             float n = around(u, 1.7, float2(t * 0.21, -t * 0.15));
             float n2 = around(u, 3.6, float2(7.0 - t * 0.27, t * 0.19 + 3.0));
             float rays = around(u, 17.0, float2(t * 0.42, t * 0.23 + 11.0));
-            float w = r * (1.0 - 0.28 * uSoftness * uSoftness) * (0.50 + 1.55 * n * n2 * 2.0 + 0.55 * loud(note(v, path)) + 0.45 * uBeat);
-            I = glow(d, w) * (0.34 + 0.95 * n) * (0.84 + 0.52 * rays * smoothstep(0.0, r * 1.2, d)) * (0.85 + 0.45 * uBeat + 0.25 * uSwell);
+            float w = r * (1.0 - 0.28 * uSoftness * uSoftness) * (0.50 + 1.55 * n * n2 * 2.0 + 0.55 * loud(note(v, path)) + 0.45 * beat);
+            I = glow(d, w) * (0.34 + 0.95 * n) * (0.84 + 0.52 * rays * smoothstep(0.0, r * 1.2, d)) * (0.85 + 0.45 * beat + 0.25 * uSwell);
             c = palette(u + t * 0.055 + n * 0.30 + d / r * 0.05);
-            I += rim(d) * (0.35 + 0.35 * uBeat);
+            I += rim(d) * (0.35 + 0.35 * beat);
         """,
         // 11
         """
             // Heartbeat: the whole edge swells on the beat and sends a soft wave inwards
-            float w = r * (0.55 + 0.85 * uBeat + 0.50 * uSwell);
-            I = glow(d, w) * (0.42 + 0.35 * uSwell + 0.75 * uBeat);
+            float w = r * (0.55 + 0.85 * beat + 0.50 * uSwell);
+            I = glow(d, w) * (0.42 + 0.35 * uSwell + 0.75 * beat);
             c = palette(u + t * 0.045);
             float wave = 0.0;
             for (int i = 0; i < 3; i++) {
@@ -440,7 +459,7 @@ object EdgeLightShaders {
                 wave += power * (1.0 - a) * (1.0 - a) * smoothstep(0.02, 0.26, a) * bell(d - go * uReach * 4.2, uReach * (0.42 + 0.40 * go));
             }
             c = mix(c, palette(u + t * 0.045 + 0.25), clamp(wave, 0.0, 1.0));
-            I += wave * 0.62 + rim(d) * (0.40 + 0.5 * uBeat);
+            I += wave * 0.62 + rim(d) * (0.40 + 0.5 * beat);
         """
     )
 }

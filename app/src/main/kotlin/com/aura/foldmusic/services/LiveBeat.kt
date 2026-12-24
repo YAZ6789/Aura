@@ -4,13 +4,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlin.math.exp
 
 /**
- * What the music sounds like right now. It changes about twenty times a second, so it lives apart from
- * [AuraUiState]: only the few things that dance with the beat follow it, and the rest of the screen stays still.
+ * What the music sounds like right now. The edge lights read [sound] itself on every frame. The rest is the same for
+ * what is drawn on the screens, such as the needles of the tape player: it changes some fifteen times a second and lives
+ * apart from [AuraUiState], so only the few things that dance with the beat follow it.
  */
 object LiveBeat {
-    private val quiet = List(24) { 0.05f }
+    val sound = Sound()
+    private val quiet = List(Sound.BANDS) { 0.05f }
 
     var bands by mutableStateOf(quiet)
         private set
@@ -20,39 +23,32 @@ object LiveBeat {
         private set
     var pulse by mutableFloatStateOf(0f)
         private set
-    var snare by mutableFloatStateOf(0f)
+    var voice by mutableFloatStateOf(0f)
         private set
     var tempo by mutableFloatStateOf(120f)
         private set
-    /** For the edge lights only, so nothing on screen has to follow them. */
-    @Volatile var swell = 0f
-    @Volatile var mid = 0f
-    @Volatile var treble = 0f
     /** True while the phone really hears the music, rather than Aura keeping time by itself. */
     var isHeard by mutableStateOf(false)
         private set
 
-    fun set(bands: List<Float>, energy: Float, bass: Float, pulse: Float, snare: Float) {
-        this.bands = bands
-        this.energy = energy
-        this.bass = bass
-        this.pulse = pulse
-        this.snare = snare
+    /** Passes on what is heard at [now], in elapsed milliseconds. */
+    fun show(now: Long, heard: Boolean) {
+        val beat = sound.beat
+        bands = sound.bands.toList()
+        energy = sound.energy
+        bass = sound.bass
+        voice = sound.voice
+        pulse = beat.strength * exp(-(now - sound.lastBeat(now)) / 110f)
+        if (heard) tempo = sound.tempo
+        isHeard = heard
     }
-
-    fun heard(tempo: Float) {
-        this.tempo = tempo
-        isHeard = true
-    }
-
-    fun lost() { isHeard = false }
 
     /** Lets everything sink back to rest. False once there is nothing left to do. */
     fun fade(): Boolean {
-        if (energy <= 0.01f && bass <= 0.01f && pulse <= 0.01f) return false
+        if (energy <= 0.01f && bass <= 0.01f && pulse <= 0.01f && voice <= 0.01f) return false
         fun down(v: Float) = if (v < 0.02f) 0f else v * 0.72f
-        swell = down(swell); mid = down(mid); treble = down(treble)
-        set(bands.map { maxOf(0.05f, it * 0.72f) }, down(energy), down(bass), down(pulse), down(snare))
+        bands = bands.map { maxOf(0.05f, it * 0.72f) }
+        energy = down(energy); bass = down(bass); pulse = down(pulse); voice = down(voice)
         return true
     }
 }

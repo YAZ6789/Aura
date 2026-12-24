@@ -116,7 +116,7 @@ internal fun MixEditor(state: AuraUiState, controller: AuraController, editing: 
 
     val ramp = remember(tone.h, tone.c) { Brush.horizontalGradient(List(9) { ColorLab.fromLch(0.25 + it * 0.0875, tone.c, tone.h).composeColor }) }
     Box(Modifier.padding(top = 8.dp)) {
-        SliderRow("lightness", "Lightness", tone.l.toFloat(), 0.25f..0.95f, track = ramp) { v -> tones[chosen] = tones[chosen].copy(l = v.toDouble()) }
+        SliderRow("lightness", "Lightness", tone.l.toFloat(), 0.25f..0.95f, Usual.lightness, track = ramp) { v -> tones[chosen] = tones[chosen].copy(l = v.toDouble()) }
     }
 
     Row(

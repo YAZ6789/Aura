@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +31,7 @@ import com.aura.foldmusic.models.GlowMotionStyle
 import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.services.Dark
 import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
 import kotlin.math.roundToInt
@@ -50,8 +52,13 @@ internal fun LightsPage(
 ) {
     val gs = state.glowSettings
     val kit = LocalKit.current
+    val dark = controller.lights.collectAsState().value.dark
 
-    SwitchRow("lights", "Edge lights", "A glow around the big screen when the phone is open", gs.isEnabled) { v -> controller.updateGlowSettings { it.copy(isEnabled = v) } }
+    SwitchRow(
+        "lights", "Edge lights",
+        if (dark == null || dark == Dark.SWITCHED_OFF) "A glow around the inner screen, in the colors of the music" else dark.words(gs.lowBatteryThreshold),
+        gs.isEnabled
+    ) { v -> controller.updateGlowSettings { it.copy(isEnabled = v) } }
     Line()
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -81,10 +88,14 @@ internal fun LightsPage(
         }
     }
     Group {
-        SliderRow("brightness", "Brightness", gs.intensity.toFloat(), 0.15f..1.25f) { v -> controller.updateGlowSettings { it.copy(intensity = v.toDouble()) } }
-        SliderRow("size", "Size", gs.thickness.toFloat(), 0.10f..1f) { v -> controller.updateGlowSettings { it.copy(thickness = v.toDouble()) } }
-        SliderRow("softness", "Softness", gs.softness.toFloat()) { v -> controller.updateGlowSettings { it.copy(softness = v.toDouble()) } }
-        SliderRow("speed", "Speed", gs.speed.toFloat(), 0.05f..1.6f) { v -> controller.updateGlowSettings { it.copy(speed = v.toDouble()) } }
+        SliderRow("brightness", "Brightness", gs.intensity.toFloat(), 0.15f..1.25f, Usual.brightness) { v -> controller.updateGlowSettings { it.copy(intensity = v.toDouble()) } }
+        SliderRow("size", "Size", gs.thickness.toFloat(), 0.10f..1f, Usual.size) { v -> controller.updateGlowSettings { it.copy(thickness = v.toDouble()) } }
+        SliderRow("speed", "Speed", gs.speed.toFloat(), 0.05f..1.6f, Usual.speed) { v -> controller.updateGlowSettings { it.copy(speed = v.toDouble()) } }
+        val feel = gs.feel.toFloat()
+        SliderRow("feel", "Feel", feel, suggested = Usual.feel, shown = when (feel) { 0f -> "Snappy"; 0.5f -> "In between"; 1f -> "Smooth"; else -> "${(feel * 100).roundToInt()}% smooth" }) { v ->
+            controller.updateGlowSettings { it.copy(feel = v.toDouble()) }
+        }
+        Ends("Jumps with the music, crisp", "Flows, soft")
     }
 
     Group("Music") {
@@ -95,7 +106,8 @@ internal fun LightsPage(
                 Box(Modifier.findable("beatPart")) {
                     Chips(BeatReactivityMode.entries.map { it to it.title }, gs.beatReactivityMode) { m -> controller.updateGlowSettings { it.copy(beatReactivityMode = m) } }
                 }
-                SliderRow("sensitivity", "Sensitivity", gs.kickSensitivity.toFloat()) { v -> controller.updateGlowSettings { it.copy(kickSensitivity = v.toDouble()) } }
+                Note(gs.beatReactivityMode.note, Modifier.padding(horizontal = Edge))
+                SliderRow("sensitivity", "Sensitivity", gs.kickSensitivity.toFloat(), suggested = Usual.sensitivity) { v -> controller.updateGlowSettings { it.copy(kickSensitivity = v.toDouble()) } }
                 BeatLights(state)
             }
         }
@@ -117,16 +129,16 @@ internal fun LightsPage(
         Line()
         SwitchRow("screenOff", "Rest when the screen is off", on = gs.pauseLightsWhenScreenOff) { v -> controller.updateGlowSettings { it.copy(pauseLightsWhenScreenOff = v) } }
         Line()
-        SliderRow("corners", "Corner roundness", gs.unfoldedCornerRadius.toFloat(), 0f..48f) { v -> controller.updateGlowSettings { it.copy(unfoldedCornerRadius = v.roundToInt().toDouble()) } }
+        SliderRow("corners", "Corner roundness", gs.unfoldedCornerRadius.toFloat(), 0f..48f, Usual.corners) { v -> controller.updateGlowSettings { it.copy(unfoldedCornerRadius = v.roundToInt().toDouble()) } }
     }
 }
 
-/** Three dots that jump with what Aura hears: the beat, the bass and the snare. */
+/** Three dots that jump with what Aura hears, one for each thing the lights can follow. */
 @Composable
 private fun BeatLights(state: AuraUiState) {
     val kit = LocalKit.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp), modifier = Modifier.padding(horizontal = Edge, vertical = 6.dp)) {
-        listOf("Beat" to LiveBeat.pulse, "Bass" to LiveBeat.bass, "Snare" to LiveBeat.snare).forEach { (name, level) ->
+        listOf("Beat" to LiveBeat.pulse, "Bass" to LiveBeat.bass, "Voice" to LiveBeat.voice).forEach { (name, level) ->
             val v by animateFloatAsState(level.coerceIn(0f, 1f), spring(0.6f, 1200f), label = name)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(16.dp).scale(0.6f + v * 0.7f).clip(CircleShape).background(androidx.compose.ui.graphics.lerp(Paper.Track, kit.accent, v)))

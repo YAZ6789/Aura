@@ -80,12 +80,9 @@ internal fun LyricsPage(state: AuraUiState, controller: AuraController, onImport
     Group("Lyrics timing", "Lyrics early or late on Bluetooth? Nudge them here. This applies to every song.") {
         SliderRow(
             "timing", delayWords(gs.lyricDelay).replaceFirstChar { it.uppercase() }, gs.lyricDelay.toFloat(), -2f..2f,
-            shown = "", marks = 40, snap = true, fromCenter = true
+            suggested = Usual.lyricsInTime, shown = "", steps = 40, fromCenter = true
         ) { v -> controller.updateGlowSettings { it.copy(lyricDelay = (v * 10).roundToInt() / 10.0) } }
-        Row(Modifier.padding(horizontal = Edge)) {
-            Note("Earlier", Modifier.weight(1f))
-            Note("Later")
-        }
+        Ends("Earlier", "Later")
         if (gs.lyricDelay != 0.0) Box(Modifier.padding(top = 8.dp)) {
             ButtonsRow { PillButton("Back to normal", strong = false) { controller.updateGlowSettings { it.copy(lyricDelay = 0.0) } } }
         }
@@ -237,7 +234,7 @@ internal fun FoldPage(state: AuraUiState, controller: AuraController) {
         Line()
         SwitchRow("lowBattery", "Low battery alert", on = gs.lowBatteryAlertEnabled) { v -> if (v) notifying(test = false); controller.updateGlowSettings { it.copy(lowBatteryAlertEnabled = v) } }
         if (gs.lowBatteryAlertEnabled) {
-            SliderRow("alertAt", "Tell me at", gs.lowBatteryThreshold.toFloat(), 5f..50f, shown = "${gs.lowBatteryThreshold}%", marks = 9, snap = true) { v ->
+            SliderRow("alertAt", "Tell me at", gs.lowBatteryThreshold.toFloat(), 5f..50f, Usual.battery, shown = "${gs.lowBatteryThreshold}%", steps = 9) { v ->
                 controller.updateGlowSettings { it.copy(lowBatteryThreshold = (v / 5f).roundToInt() * 5) }
             }
             ActionRow("Send a test alert", ending = null) { if (notifying(test = true)) controller.testBatteryNotification() }

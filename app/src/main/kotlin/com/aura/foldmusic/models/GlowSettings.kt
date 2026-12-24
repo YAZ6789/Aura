@@ -120,14 +120,12 @@ enum class StageClockStyle(val title: String) {
 }
 
 /** The part of the music the edge lights move with. */
+/** What the lights listen to. Each choice moves in its own way. Those there were before 4.0 are now part of Beat. */
 @Serializable
-enum class BeatReactivityMode(val title: String) {
-    DRUM_KICKS("Drums"),
-    SMOOTH_BASS("Smooth bass"),
-    CLAPS("Claps"),
-    VOICE("Voice"),
-    HI_HATS("Hi-hats"),
-    FULL_SPECTRUM("Everything")
+enum class BeatReactivityMode(val title: String, val note: String) {
+    @SerialName("DRUM_KICKS") BEAT("Beat", "Listens to the drums. The whole edge flashes on every beat."),
+    @SerialName("SMOOTH_BASS") BASS("Bass", "Listens to the deep notes. The light swells slowly up from the bottom."),
+    @SerialName("VOICE") VOICE("Voice and melody", "Listens to the singing and the tune. The light climbs with high notes and sinks with low ones.")
 }
 
 enum class StageRightPanel(val label: String) {
@@ -258,11 +256,11 @@ data class GlowSettings(
     val autoCycleRandomColors: Boolean = true,
     val intensity: Double = 0.85,
     val thickness: Double = 0.36,
-    val softness: Double = 0.55,
+    val feel: Double = 0.0, // 0 is Snappy, 1 is Smooth: how fast the lights rise and fade, and how soft they are
     val speed: Double = 0.65,
     val reverseDirection: Boolean = false,
     val audioReactive: Boolean = true,
-    val beatReactivityMode: BeatReactivityMode = BeatReactivityMode.DRUM_KICKS,
+    val beatReactivityMode: BeatReactivityMode = BeatReactivityMode.BEAT,
     val kickSensitivity: Double = 0.68,
     val onlyGlowWhilePlaying: Boolean = false, // Defaults to visible so user sees edge glow immediately on Z Fold 8
     val outsideBottomOnly: Boolean = true,     // Over other apps only the bottom edge glows
