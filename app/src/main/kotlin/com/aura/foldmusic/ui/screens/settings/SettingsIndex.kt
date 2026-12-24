@@ -1,7 +1,6 @@
 package com.aura.foldmusic.ui.screens.settings
 
 import com.aura.foldmusic.models.AlwaysOn
-import com.aura.foldmusic.models.CoverDeckStyle
 import com.aura.foldmusic.models.GlowColorMode
 import com.aura.foldmusic.models.GlowColorPreset
 import com.aura.foldmusic.models.GlowSettings
@@ -33,10 +32,21 @@ internal val SettingsCategory.glyph: AuraGlyph
         SettingsCategory.WALLPAPERS -> AuraIcons.Wallpaper
         SettingsCategory.LYRICS -> AuraIcons.Lyrics
         SettingsCategory.COLORS -> AuraIcons.Palette
+        SettingsCategory.WIDGETS -> AuraIcons.Widgets
+        SettingsCategory.INNER_RECORD, SettingsCategory.OUTER_RECORD -> AuraIcons.RecordPlayer
+        SettingsCategory.INNER_TAPE -> AuraIcons.Tape
+        SettingsCategory.OUTER_TAPE -> AuraIcons.Tape
+        SettingsCategory.INNER_ITUNES -> AuraIcons.Music
+        SettingsCategory.OUTER_IPOD -> AuraIcons.CoverScreen
+        SettingsCategory.INNER_PLAYER -> AuraIcons.Fold
+        SettingsCategory.OUTER_MINI -> AuraIcons.Phone
     }
 
-/** What each category on the first page is set to right now, in a few words. */
-internal fun SettingsCategory.status(state: AuraUiState, libraryConnected: Boolean, version: String): String? {
+/** Where a page lies, in words: two players can have the same name. */
+internal val SettingsCategory.path: String get() = if (within == null) title else "${within.title}, ${title.replaceFirstChar { if (title.startsWith("i")) it else it.lowercaseChar() }}"
+
+/** What each page is set to right now, in a few words. */
+internal fun SettingsCategory.status(state: AuraUiState, libraryConnected: Boolean = false, version: String = ""): String {
     val gs = state.glowSettings
     return when (this) {
         SettingsCategory.MUSIC -> when {
@@ -44,15 +54,11 @@ internal fun SettingsCategory.status(state: AuraUiState, libraryConnected: Boole
             libraryConnected -> "Connected, with your playlists"
             else -> "Connected"
         }
-        SettingsCategory.INNER_SCREEN -> "Wallpaper: ${gs.wallpaperName()}"
-        SettingsCategory.OUTER_SCREEN -> when (gs.coverDeckStyle) {
-            CoverDeckStyle.IPOD -> IpodSkin.byId(gs.ipodSkinId).let { "${it.era.title}, ${it.title.lowercase()}" }
-            CoverDeckStyle.VINYL -> "Record player, ${TurntableDesign.byId(gs.turntableDesignId).title.lowercase()}"
-            CoverDeckStyle.CASSETTE -> "Tape player, ${CassetteDesign.byId(gs.cassetteDesignId).title.lowercase()}"
-            CoverDeckStyle.MINI -> "Mini player"
-        }
+        SettingsCategory.INNER_SCREEN -> state.innerPlayer.title
+        SettingsCategory.OUTER_SCREEN -> state.deck.title
         SettingsCategory.TENT -> if (!gs.flexModeEnabled) "Off" else if (gs.laptopPlayer == LaptopPlayer.PLAIN) "On" else "On, ${gs.laptopPlayer.title.lowercase()}"
         SettingsCategory.EDGE_LIGHTING -> if (!gs.isEnabled) "Off" else "On, ${gs.motionStyle.title}"
+        SettingsCategory.LYRICS -> gs.lyricsWords()
         SettingsCategory.SOUND -> if (!gs.hapticControls) "Vibration off" else when (gs.hapticStrength) {
             HapticStrength.LIGHT -> "Light vibration"
             HapticStrength.MEDIUM -> "Medium vibration"
@@ -61,7 +67,18 @@ internal fun SettingsCategory.status(state: AuraUiState, libraryConnected: Boole
         SettingsCategory.BATTERY -> state.batteryStatus.let { "${it.percentage}%" + if (it.isOnBattery) "" else ", plugged in" } + if (gs.alwaysOn == AlwaysOn.OFF) "" else ", always on"
         SettingsCategory.PERMISSIONS -> listOf(state.isNotificationAccessEnabled, state.hasAudioPermission, state.canDrawOverlays, state.canNotify).count { !it }.let { if (it == 0) "All allowed" else "$it not allowed" }
         SettingsCategory.ABOUT -> "Version $version"
-        SettingsCategory.WALLPAPERS, SettingsCategory.LYRICS, SettingsCategory.COLORS -> null
+        SettingsCategory.INNER_RECORD, SettingsCategory.OUTER_RECORD -> TurntableDesign.byId(gs.turntableDesignId).title
+        SettingsCategory.INNER_TAPE, SettingsCategory.OUTER_TAPE -> CassetteDesign.byId(gs.cassetteDesignId).title
+        SettingsCategory.INNER_ITUNES -> if (gs.libraryDark) "Dark" else "Classic"
+        SettingsCategory.OUTER_IPOD -> IpodSkin.byId(gs.ipodSkinId).let { "${it.era.title}, ${it.title.lowercase()}" }
+        SettingsCategory.OUTER_MINI -> when (gs.miniBackground) {
+            null -> "Like the big player"
+            StageBackgroundMode.MOTION_WALLPAPER -> gs.miniWallpaper.title
+            else -> "Album cover"
+        }
+        SettingsCategory.INNER_PLAYER, SettingsCategory.WALLPAPERS -> gs.wallpaperName()
+        SettingsCategory.WIDGETS -> "Small players for your home screen"
+        SettingsCategory.COLORS -> gs.colorsWords()
     }
 }
 
@@ -110,9 +127,23 @@ internal object SettingsIndex {
         )
         add(
             SettingsCategory.INNER_SCREEN,
+            Triple("inside", "Players on the inner screen", "record player itunes boombox big player design switch change"),
+            Triple("innerDefault", "When I open the phone", "default inner screen unfold first record player itunes boombox tape big player start same as outside match")
+        )
+        add(
+            SettingsCategory.INNER_RECORD,
+            Triple("covers", "Your covers", "albums playlists mixtapes sleeve shelf carousel leaf pick close to play"),
+            Triple("lightRECORD", "Light on the record player", "edge inner screen warm lamp glow turntable vinyl")
+        )
+        add(
+            SettingsCategory.INNER_ITUNES,
             Triple("libraryDark", "Dark iTunes", "itunes library window night mode black graphite silver classic look theme"),
             Triple("libraryLyrics", "Lyrics in iTunes", "words now playing up next hide"),
-            Triple("innerDefault", "When I open the phone", "default inner screen unfold first record player itunes boombox tape big player start same as outside match"),
+            Triple("lightITUNES", "Light on iTunes", "edge inner screen soft pale dark glow library")
+        )
+        add(SettingsCategory.INNER_TAPE, Triple("lightTAPE", "Light on the boombox", "edge inner screen level bars glow tape cassette"))
+        add(
+            SettingsCategory.INNER_PLAYER,
             Triple("swipe", "Swipe the cover to change songs", "skip next previous gesture"),
             Triple("shift", "Protect the screen", "burn in clock drift oled amoled")
         )
@@ -134,23 +165,33 @@ internal object SettingsIndex {
         )
         add(
             SettingsCategory.OUTER_SCREEN,
-            Triple("deck", "Player", "outer screen ipod record vinyl turntable cassette tape mini deck outside front cover switch change"),
+            Triple("deck", "Players on the outer screen", "ipod record vinyl turntable cassette tape mini deck outside front cover switch change"),
+            Triple("outerDefault", "When I close the phone", "default outer screen player fold same as inside"),
+            Triple("stayOpen", "Stay open when I close the phone", "fold close cover continue swipe lock"),
+            Triple("nightLight", "Night light", "outer screen closed lamp dim bright bedside sleep torch")
+        )
+        add(
+            SettingsCategory.OUTER_IPOD,
             Triple("ipodModel", "iPod model", "classic mini nano video generation"),
             Triple("ipodFinish", "iPod color", "finish silver black dark black graphite midnight green burgundy rose gold yellow teal"),
             Triple("ipodDark", "iPod black screen", "dark night white text background color"),
             Triple("ipodScreen", "iPod screen colors", "black and white color mono one-color original mini third generation"),
-            Triple("backlight", "iPod screen light", "backlight timeout dim always on seconds"),
+            Triple("backlight", "iPod screen light", "backlight timeout dim always on seconds")
+        )
+        add(
+            SettingsCategory.OUTER_RECORD,
             Triple("turntable", "Record player design", "vinyl walnut turntable"),
             Triple("record", "Record", "vinyl black splatter picture disc album color"),
-            Triple("recordButtons", "Record player buttons", "vinyl controls keys hi-fi switch volume knob lever glass"),
-            Triple("tape", "Tape player design", "cassette deck theme"),
+            Triple("recordButtons", "Record player buttons", "vinyl controls keys hi-fi switch volume knob lever glass")
+        )
+        add(SettingsCategory.OUTER_TAPE, Triple("tape", "Tape player design", "cassette deck theme boombox"))
+        add(
+            SettingsCategory.OUTER_MINI,
             Triple("miniBackground", "Mini player background", "outer screen wallpaper moving album cover"),
             Triple("miniMoves", "Moving background on the mini player", "outer screen still stop motion wallpaper"),
-            Triple("miniLights", "Edge lights on the outer screen", "mini player glow lighting style brightness closed"),
-            Triple("stayOpen", "Stay open when I close the phone", "fold close cover continue swipe lock"),
-            Triple("nightLight", "Night light", "outer screen closed lamp dim bright bedside sleep torch"),
-            Triple("widgets", "Widgets", "home screen widget nano tape recorder record add color")
+            Triple("miniLights", "Edge lights on the outer screen", "mini player glow lighting style brightness closed")
         )
+        add(SettingsCategory.WIDGETS, Triple("widgets", "Widgets", "home screen widget nano tape recorder record add color"))
         add(
             SettingsCategory.TENT,
             Triple("flex", "Tent mode", "half folded half open flex tabletop hinge laptop book stand"),
@@ -165,9 +206,6 @@ internal object SettingsIndex {
             Triple("feel", "Feel", "snappy smooth fast slow softness soft crisp blur sharp"),
             Triple("brightness", "Brightness", "intensity glow dim"),
             Triple("size", "Size", "thickness width"),
-            Triple("lightRECORD", "Light on the record player", "edge inner screen warm lamp glow turntable vinyl"),
-            Triple("lightITUNES", "Light on iTunes", "edge inner screen soft pale dark glow library"),
-            Triple("lightTAPE", "Light on the boombox", "edge inner screen level bars glow tape cassette"),
             Triple("everyApp", "Lights over other apps", "show overlay everywhere system bottom edge only outside"),
             Triple("whilePlaying", "Only while music plays", "pause glow rest screen off"),
             Triple("sides", "Which sides light up", "edges top bottom left right"),
@@ -230,7 +268,7 @@ internal object SettingsIndex {
         fun has(where: String, word: String) = where.lowercase().split(' ', '-').any { it.startsWith(word) }
         // A whole category only counts when no single setting fits, or "battery" would list everything beside it
         return entries.filter { e -> asked.all { has("${e.title} ${e.words}", it) } }
-            .ifEmpty { entries.filter { e -> asked.all { has("${e.title} ${e.words} ${e.category.title}", it) } } }
+            .ifEmpty { entries.filter { e -> asked.all { has("${e.title} ${e.words} ${e.category.path}", it) } } }
             .sortedByDescending { e -> asked.count { has(e.title, it) } }
     }
 }

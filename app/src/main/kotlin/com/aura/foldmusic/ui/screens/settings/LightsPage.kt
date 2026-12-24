@@ -103,16 +103,9 @@ internal fun LightsPage(
         SliderRow("brightness", "Brightness", gs.intensity.toFloat(), 0.15f..1.25f, Usual.brightness) { v -> controller.updateGlowSettings { it.copy(intensity = v.toDouble()) } }
         SliderRow("size", "Size", gs.thickness.toFloat(), 0.10f..1f, Usual.size) { v -> controller.updateGlowSettings { it.copy(thickness = v.toDouble()) } }
     }
-    Group("On your players", "Each has a light in the style of its time. While they lie side by side, the light above is around all of them.") {
-        Column {
-            listOf(InnerScreen.RECORD to "Warm, like the lamp next to it", InnerScreen.ITUNES to "Light and soft, or deep when iTunes is dark", InnerScreen.TAPE to "Bars like its level lamps").forEachIndexed { i, (screen, note) ->
-                if (i > 0) Line()
-                SwitchRow("light${screen.name}", screen.title, note, gs.isEnabled && screen in gs.ownLights) { v ->
-                    // One of them on its own can't shine while all lights are off
-                    controller.updateGlowSettings { it.copy(ownLights = if (v) it.ownLights + screen else it.ownLights - screen, isEnabled = it.isEnabled || v) }
-                }
-            }
-        }
+    val others = InnerScreen.entries.filter { it.hasOwnLight && it in gs.ownLights }
+    Group("Other players", "The record player, iTunes and the boombox have a light of their own, in the style of their time. While the players lie side by side, the light above is around all of them.") {
+        ActionRow("Lights of the other players", if (others.isEmpty() || !gs.isEnabled) "Off" else others.joinToString { it.title }) { onOpen(SettingsCategory.INNER_SCREEN) }
     }
     Group("Over other apps", "Keeps the glow on when you leave Aura.") {
         Box(Modifier.findable("everyApp")) {

@@ -72,11 +72,13 @@ import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
 import com.aura.foldmusic.ui.screens.settings.AboutPage
+import com.aura.foldmusic.ui.screens.settings.ActionRow
 import com.aura.foldmusic.ui.screens.settings.ArtThumb
 import com.aura.foldmusic.ui.screens.settings.BatteryPage
 import com.aura.foldmusic.ui.screens.settings.ColorsPage
 import com.aura.foldmusic.ui.screens.settings.Edge
 import com.aura.foldmusic.ui.screens.settings.Findable
+import com.aura.foldmusic.ui.screens.settings.Group
 import com.aura.foldmusic.ui.screens.settings.InnerPage
 import com.aura.foldmusic.ui.screens.settings.Label
 import com.aura.foldmusic.ui.screens.settings.LightsHeader
@@ -92,22 +94,23 @@ import com.aura.foldmusic.ui.screens.settings.OuterPage
 import com.aura.foldmusic.ui.screens.settings.PageScroll
 import com.aura.foldmusic.ui.screens.settings.Paper
 import com.aura.foldmusic.ui.screens.settings.PermissionsPage
+import com.aura.foldmusic.ui.screens.settings.PlayerPage
 import com.aura.foldmusic.ui.screens.settings.RoundButton
 import com.aura.foldmusic.ui.screens.settings.SettingsIndex
 import com.aura.foldmusic.ui.screens.settings.SoundPage
 import com.aura.foldmusic.ui.screens.settings.TentPage
 import com.aura.foldmusic.ui.screens.settings.Title
 import com.aura.foldmusic.ui.screens.settings.WallpapersPage
+import com.aura.foldmusic.ui.screens.settings.WidgetsPage
 import com.aura.foldmusic.ui.screens.settings.glyph
+import com.aura.foldmusic.ui.screens.settings.path
 import com.aura.foldmusic.ui.screens.settings.rememberKit
 import com.aura.foldmusic.ui.screens.settings.status
 import com.aura.foldmusic.versionOf
 import kotlinx.coroutines.launch
 
 /** Where you are: the list, a category, a page inside one, or the mix editor inside Colors. */
-private data class Spot(val category: SettingsCategory?, val editor: Boolean = false) {
-    val depth: Int get() = if (editor) 3 else if (category == null) 0 else if (category.within != null) 2 else 1
-}
+private data class Spot(val category: SettingsCategory?, val editor: Boolean, val depth: Int)
 
 /**
  * Settings: a short list that says what everything is set to, a search that understands plain words, and one calm
@@ -133,25 +136,30 @@ fun AuraSettingsHubView(
     val kit = rememberKit(state, controller, found)
 
     val category = state.selectedSettingsCategory
-    // The category a page was opened from, which can be another than the one it lies in
-    var from by remember { mutableStateOf<SettingsCategory?>(null) }
-    val parent = category?.within?.let { from ?: it }
+    // Where Settings came up: on the page of the player that was held, for one
+    val start = remember { category }
+    // The pages that led here one after the other. A page can be opened from another than the one it lies in
+    var trail by remember { mutableStateOf(emptyList<SettingsCategory>()) }
+    val parent = trail.lastOrNull() ?: category?.within
     val inEditor = editorOpen && category == SettingsCategory.COLORS
-    fun open(c: SettingsCategory?, key: String? = null) {
+    fun spot(c: SettingsCategory?) = Spot(c, inEditor, if (c == null) 0 else (trail.firstOrNull() ?: c).depth + trail.size + if (inEditor) 1 else 0)
+    fun open(c: SettingsCategory?, key: String? = null, path: List<SettingsCategory> = emptyList()) {
         found = key?.let { SettingsIndex.landing(it, state.glowSettings) }
-        from = category?.takeIf { it.within == null }
+        trail = path
         editorOpen = false
         controller.selectSettingsCategory(c)
     }
 
     fun back() {
-        if (inEditor) editorOpen = false else open(parent)
+        if (inEditor) editorOpen = false else open(parent, path = trail.dropLast(1))
     }
 
     @Composable
     fun Page(spot: Spot, showBack: Boolean) {
         val c = spot.category ?: return
+        val further = { next: SettingsCategory -> open(next, path = trail + c) }
         PageFrame(
+            over = c.within?.title,
             title = if (spot.editor) (if (editing == null) "New mix" else "Edit mix") else c.title,
             onBack = if (showBack || spot.depth > 1) ::back else null,
             onClose = onClose,
@@ -160,17 +168,25 @@ fun AuraSettingsHubView(
             if (spot.editor) MixEditor(state, controller, editing) { editorOpen = false }
             else when (c) {
                 SettingsCategory.MUSIC -> MusicPage(state, controller, onImportLocalAudio)
-                SettingsCategory.INNER_SCREEN -> InnerPage(state, controller) { open(it) }
-                SettingsCategory.OUTER_SCREEN -> OuterPage(state, controller) { open(it) }
+                SettingsCategory.INNER_SCREEN -> InnerPage(state, controller, further)
+                SettingsCategory.OUTER_SCREEN -> OuterPage(state, controller, further)
                 SettingsCategory.COLORS -> ColorsPage(state, controller) { mix -> editing = mix; editorOpen = true }
                 SettingsCategory.WALLPAPERS -> WallpapersPage(state, controller, onPickCustomWallpaper)
                 SettingsCategory.TENT -> TentPage(state, controller)
-                SettingsCategory.EDGE_LIGHTING -> LightsPage(state, controller, { open(it) }, onRequestOverlayPermission, onRequestAudioPermission)
+                SettingsCategory.EDGE_LIGHTING -> LightsPage(state, controller, further, onRequestOverlayPermission, onRequestAudioPermission)
                 SettingsCategory.LYRICS -> LyricsPage(state, controller, onImportLrcFile, onRequestOverlayPermission)
                 SettingsCategory.SOUND -> SoundPage(state, controller)
                 SettingsCategory.BATTERY -> BatteryPage(state, controller)
                 SettingsCategory.PERMISSIONS -> PermissionsPage(state, controller, onRequestOverlayPermission, onRequestNotificationListenerPermission, onRequestAudioPermission)
                 SettingsCategory.ABOUT -> AboutPage(state, controller)
+                SettingsCategory.WIDGETS -> WidgetsPage(state, controller)
+                SettingsCategory.INNER_RECORD, SettingsCategory.INNER_ITUNES, SettingsCategory.INNER_TAPE, SettingsCategory.INNER_PLAYER,
+                SettingsCategory.OUTER_RECORD, SettingsCategory.OUTER_IPOD, SettingsCategory.OUTER_TAPE, SettingsCategory.OUTER_MINI -> PlayerPage(c, state, controller, further)
+            }
+            // Whoever held a player is on its page at once; this leads to everything else
+            if (showBack && !spot.editor && c == start && c.within != null) Group {
+                Line()
+                ActionRow("All settings", "Screens, music, edge lights, battery and more", AuraIcons.Sliders) { open(null) }
             }
         }
     }
@@ -180,17 +196,17 @@ fun AuraSettingsHubView(
             val wide = maxWidth > 700.dp
             val listWidth = maxWidth * 0.40f
             if (wide) {
-                val shown = category ?: SettingsCategory.MUSIC
-                predictiveBack(true) { if (inEditor || parent != null) back() else onClose() }
+                val shown = category ?: SettingsCategory.entries.first()
+                predictiveBack(true) { if (inEditor || (parent != null && category != start)) back() else onClose() }
                 Row(Modifier.fillMaxSize()) {
-                    Box(Modifier.width(listWidth).fillMaxHeight()) { Home(state, query, { query = it }, parent ?: shown, null) { c, k -> open(c, k) } }
+                    Box(Modifier.width(listWidth).fillMaxHeight()) { Home(state, query, { query = it }, shown.top, null) { c, k -> open(c, k) } }
                     Box(Modifier.width(1.dp).fillMaxHeight().background(Paper.Line))
-                    Box(Modifier.weight(1f).fillMaxHeight()) { Pages(Spot(shown, inEditor)) { Page(it, false) } }
+                    Box(Modifier.weight(1f).fillMaxHeight()) { Pages(spot(shown)) { Page(it, false) } }
                 }
             } else {
-                val pull = predictiveBack(true) { if (category != null) back() else onClose() }
+                val pull = predictiveBack(true) { if (inEditor || (category != null && category != start)) back() else onClose() }
                 Pages(
-                    Spot(category, inEditor),
+                    spot(category),
                     Modifier.graphicsLayer {
                         translationX = pull() * 56.dp.toPx()
                         alpha = 1f - pull() * 0.25f
@@ -244,17 +260,20 @@ private fun Modifier.fadingTop(scroll: ScrollState) = drawWithContent {
 }
 
 @Composable
-private fun PageFrame(title: String, onBack: (() -> Unit)?, onClose: () -> Unit, header: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun PageFrame(over: String?, title: String, onBack: (() -> Unit)?, onClose: () -> Unit, header: @Composable () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val scroll = rememberScrollState()
     val page = remember(scroll) { PageScroll(scroll) }
     Column(Modifier.fillMaxSize()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.fillMaxWidth().padding(start = if (onBack != null) 16.dp else Edge, end = 16.dp, top = 16.dp, bottom = 12.dp).height(48.dp)
+            modifier = Modifier.fillMaxWidth().padding(start = if (onBack != null) 16.dp else Edge, end = 16.dp, top = 16.dp, bottom = 12.dp).heightIn(min = 48.dp)
         ) {
             if (onBack != null) RoundButton(AuraIcons.Back, "Back", onClick = onBack)
-            Title(title, Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                if (over != null) Note(over, maxLines = 1)
+                Title(title)
+            }
             RoundButton(AuraIcons.Close, "Close settings", filled = false, onClick = onClose)
         }
         header()
@@ -300,14 +319,18 @@ private fun Home(
                 }
             }
             SearchField(query, onQuery)
-            Spacer(Modifier.height(12.dp))
-            if (query.isBlank()) SettingsCategory.entries.filter { it.within == null }.forEachIndexed { i, c ->
-                if (i > 0) Line(inset = 68.dp)
-                HomeRow(c, c.title, c.status(state, library.isLoggedIn, version).orEmpty(), c == current) { onOpen(c, null) }
+            if (query.isBlank()) SettingsCategory.entries.filter { it.within == null }.groupBy { it.isScreen }.forEach { (screens, pages) ->
+                Group(if (screens) "Your screens" else "All of Aura") {
+                    pages.forEachIndexed { i, c ->
+                        if (i > 0) Line(inset = 68.dp)
+                        HomeRow(c, c.title, c.status(state, library.isLoggedIn, version), c == current) { onOpen(c, null) }
+                    }
+                }
             } else {
+                Spacer(Modifier.height(12.dp))
                 results.forEachIndexed { i, r: Findable ->
                     if (i > 0) Line(inset = 68.dp)
-                    key(r.key) { HomeRow(r.category, r.title, r.category.title, false) { focus.clearFocus(); onOpen(r.category, r.key) } }
+                    key(r.key) { HomeRow(r.category, r.title, r.category.path, false) { focus.clearFocus(); onOpen(r.category, r.key) } }
                 }
                 if (results.isEmpty()) Note("Nothing called “${query.trim()}”. Try a simpler word, like “lyrics” or “battery”.", Modifier.padding(horizontal = Edge, vertical = 20.dp))
             }

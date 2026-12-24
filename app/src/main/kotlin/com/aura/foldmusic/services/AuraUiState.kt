@@ -95,6 +95,10 @@ data class AuraUiState(
     val deck: CoverDeckStyle
         get() = glowSettings.run { outerDefault?.takeIf { innerIsOn && tapeId.isEmpty() } ?: coverDeckStyle }
 
+    /** The player inside. While the phone is closed, that is the one that comes on when it opens. */
+    val innerPlayer: InnerScreen
+        get() = if (innerIsOn) inner else glowSettings.innerDefault ?: InnerScreen.of(glowSettings.coverDeckStyle)
+
     val hasActiveTrack: Boolean
         get() = currentTrack != null
 

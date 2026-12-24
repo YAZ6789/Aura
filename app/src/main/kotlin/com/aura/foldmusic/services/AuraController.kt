@@ -787,11 +787,11 @@ class AuraController(private val context: Context) {
         _uiState.update { it.copy(selectedSettingsCategory = category, showSettingsSheet = true) }
     }
 
-    /** A finger rested on a player: Settings, and from now on nobody has to be told how to get there. */
-    fun holdForSettings() {
+    /** A finger rested on a player: its [page] of Settings, and from now on nobody has to be told how to get there. */
+    fun holdForSettings(page: SettingsCategory) {
         haptics.settingsLongPress(_uiState.value.glowSettings.hapticControls)
         updateGlowSettings { it.copy(hintShown = true) }
-        openSettings()
+        openSettings(page)
     }
 
     /** The iTunes-style Spotify library: a window over the outer screen, and one of the screens of the open phone. */

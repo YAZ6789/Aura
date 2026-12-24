@@ -6,15 +6,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
+import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.services.AuraController
 
 private const val HOLD_MS = 520L
 
 /**
- * Holding a quiet part of a player opens Settings. Keys, reels, records and lists take the finger for themselves the
+ * Holding a quiet part of a player opens its [page] of Settings. Keys, reels, records and lists take the finger for themselves the
  * moment it lands, so this only ever sees what nobody else wants.
  */
-internal fun Modifier.holdForSettings(controller: AuraController) = pointerInput(controller) {
+internal fun Modifier.holdForSettings(controller: AuraController, page: SettingsCategory) = pointerInput(controller, page) {
     awaitEachGesture {
         val first = awaitFirstDown()
         val still = try {
@@ -28,7 +29,7 @@ internal fun Modifier.holdForSettings(controller: AuraController) = pointerInput
             false
         } catch (_: PointerEventTimeoutCancellationException) { true }
         if (!still) return@awaitEachGesture
-        controller.holdForSettings()
+        controller.holdForSettings(page)
         // Lifting the finger mustn't press anything any more
         do { val e = awaitPointerEvent(PointerEventPass.Initial); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed })
     }

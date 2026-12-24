@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.LocalSeen
@@ -72,7 +73,7 @@ internal val CardInk = Color(0xFFFFF3E0)
 @Composable
 internal fun PlayerRow(
     names: List<String>, chosen: Int, state: AuraUiState, controller: AuraController, covered: Boolean, hint: String?, onHinted: () -> Unit,
-    onChoose: (Int) -> Unit, free: Boolean = true, holds: (Int) -> Boolean = { true }, looks: (Int) -> List<CardLook> = { emptyList() }, onCards: ((Boolean) -> Unit)? = null, reach: Reach = Reach.OUTER, page: @Composable (Int, AuraUiState) -> Unit
+    onChoose: (Int) -> Unit, free: Boolean = true, settings: (Int) -> SettingsCategory?, looks: (Int) -> List<CardLook> = { emptyList() }, onCards: ((Boolean) -> Unit)? = null, reach: Reach = Reach.OUTER, page: @Composable (Int, AuraUiState) -> Unit
 ) {
     val night = names.size // one turn past the last player: the night light
     val target by rememberUpdatedState(chosen)
@@ -148,7 +149,7 @@ internal fun PlayerRow(
                     .fillMaxSize()
                     .zIndex(if (inFront) 1f else 0f)
                     .graphicsLayer { switcher.place(page, this) }
-                    .then(if (page == night || !holds(page)) Modifier else Modifier.holdForSettings(controller))
+                    .then((if (page == night) null else settings(page))?.let { Modifier.holdForSettings(controller, it) } ?: Modifier)
                     .then(if (alive) Modifier else Modifier.clearAndSetSemantics {}) // not there for a screen reader either
             ) {
               Box(Modifier.fillMaxSize().graphicsLayer { clip = true; compositingStrategy = if (switcher.isPicture(page)) CompositingStrategy.Offscreen else CompositingStrategy.Auto }) {

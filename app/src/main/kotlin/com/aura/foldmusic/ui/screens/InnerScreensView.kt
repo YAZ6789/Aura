@@ -7,11 +7,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.aura.foldmusic.models.InnerScreen
+import com.aura.foldmusic.models.page
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.LocalSeen
-import com.aura.foldmusic.ui.screens.decks.DeckPlace
 import com.aura.foldmusic.ui.screens.decks.BoomboxView
+import com.aura.foldmusic.ui.screens.decks.DeckPlace
 import com.aura.foldmusic.ui.screens.decks.VinylTurntableDeck
 import com.aura.foldmusic.ui.screens.library.LibraryView
 
@@ -31,7 +32,7 @@ internal fun InnerScreensView(state: AuraUiState, inner: InnerScreen, controller
             hint = (if (inner == InnerScreen.ITUNES) "Every player has its own screen in here" else "Hold the player for Settings").takeIf { !state.glowSettings.innerHintShown },
             onHinted = { controller.updateGlowSettings { it.copy(innerHintShown = true) } },
             onChoose = { controller.show(screens[it]) }, free = !foldInfo.isFlex,
-            holds = { screens[it] == InnerScreen.RECORD || screens[it] == InnerScreen.TAPE }, // the big player does it itself, and iTunes has a button
+            settings = { screens[it].takeIf { s -> s == InnerScreen.RECORD || s == InnerScreen.TAPE }?.page }, // the big player does it itself, and iTunes has a button
             looks = { state.glowSettings.looksOf(screens[it]) }, onCards = controller::setChoosing, reach = Reach.INNER
         ) { page, shown ->
             when (screens[page]) {

@@ -145,36 +145,61 @@ enum class StageRightPanel(val label: String) {
 }
 
 @Serializable
-enum class CoverDeckStyle(val title: String, val short: String) {
-    VINYL("Record player", "Record"),
-    IPOD("iPod", "iPod"),
-    CASSETTE("Tape player", "Tape"),
+enum class CoverDeckStyle(val title: String) {
+    VINYL("Record player"),
+    IPOD("iPod"),
+    CASSETTE("Tape player"),
     /** The player of the inner screen, made small. */
-    MINI("Mini player", "Mini")
+    MINI("Mini player")
 }
 
 /** The pages of Settings. Those [within] another one are opened from there and don't stand on the first page. */
-enum class SettingsCategory(val title: String) {
-    MUSIC("Spotify and music"),
+enum class SettingsCategory(val title: String, val within: SettingsCategory? = null) {
     INNER_SCREEN("Inner screen"),
     OUTER_SCREEN("Outer screen"),
     TENT("Tent mode"),
+    MUSIC("Spotify and music"),
     EDGE_LIGHTING("Edge lighting"),
+    LYRICS("Lyrics"),
     SOUND("Sounds and vibration"),
     BATTERY("Battery"),
     PERMISSIONS("Permissions"),
     ABOUT("About Aura"),
-    WALLPAPERS("Wallpaper"),
-    LYRICS("Lyrics"),
-    COLORS("Colors");
+    INNER_RECORD("Record player", INNER_SCREEN),
+    INNER_ITUNES("iTunes", INNER_SCREEN),
+    INNER_TAPE("Boombox", INNER_SCREEN),
+    INNER_PLAYER("Big player", INNER_SCREEN),
+    OUTER_RECORD("Record player", OUTER_SCREEN),
+    OUTER_IPOD("iPod", OUTER_SCREEN),
+    OUTER_TAPE("Tape player", OUTER_SCREEN),
+    OUTER_MINI("Mini player", OUTER_SCREEN),
+    WIDGETS("Widgets", OUTER_SCREEN),
+    WALLPAPERS("Wallpaper", INNER_PLAYER),
+    COLORS("Colors", EDGE_LIGHTING);
 
-    val within: SettingsCategory?
-        get() = when (this) {
-            WALLPAPERS, LYRICS -> INNER_SCREEN
-            COLORS -> EDGE_LIGHTING
-            else -> null
-        }
+    /** What a screen of the phone shows; the others are about all of Aura. */
+    val isScreen get() = this == INNER_SCREEN || this == OUTER_SCREEN || this == TENT
+    val depth: Int get() = 1 + (within?.depth ?: 0)
+    /** The one on the first page that leads here. */
+    val top: SettingsCategory get() = within?.top ?: this
 }
+
+/** Every player has a page of its own in Settings, and holding the player opens it. */
+val InnerScreen.page: SettingsCategory
+    get() = when (this) {
+        InnerScreen.RECORD -> SettingsCategory.INNER_RECORD
+        InnerScreen.ITUNES -> SettingsCategory.INNER_ITUNES
+        InnerScreen.TAPE -> SettingsCategory.INNER_TAPE
+        InnerScreen.PLAYER -> SettingsCategory.INNER_PLAYER
+    }
+
+val CoverDeckStyle.page: SettingsCategory
+    get() = when (this) {
+        CoverDeckStyle.VINYL -> SettingsCategory.OUTER_RECORD
+        CoverDeckStyle.IPOD -> SettingsCategory.OUTER_IPOD
+        CoverDeckStyle.CASSETTE -> SettingsCategory.OUTER_TAPE
+        CoverDeckStyle.MINI -> SettingsCategory.OUTER_MINI
+    }
 
 data class GlowColorPreset(
     val id: String,

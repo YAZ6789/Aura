@@ -426,7 +426,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
     /** Holding a button; true when that does something of its own. */
     fun hold(key: Key): Boolean {
         when (key) {
-            Key.CENTER -> controller.holdForSettings()
+            Key.CENTER -> controller.holdForSettings(SettingsCategory.OUTER_IPOD)
             Key.MENU -> { controller.haptics.settingsLongPress(haptics); scrubbing = false; while (stack.size > 1) stack.removeAt(stack.lastIndex) }
             Key.PLAY -> { controller.haptics.settingsLongPress(haptics); if (state.isPlaying) controller.togglePlayPause(); asleep = true }
             Key.NEXT, Key.PREVIOUS -> {
@@ -482,7 +482,7 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
                                 if (access) "Ready to play" else "Connect Spotify",
                                 when {
                                     access -> "Press the center button to start Spotify, or play a song in any music app."
-                                    triedConnect -> "Switch greyed out? Hold the center button for Settings. The Music page there shows the fix."
+                                    triedConnect -> "Switch greyed out? Hold the center button, then All settings, Spotify and music."
                                     else -> "Turn on Aura's switch on the next screen. You don't need to log in again."
                                 },
                                 if (access) "Play Spotify" else "Press the center button"

@@ -1,6 +1,7 @@
 package com.aura.foldmusic.ui.screens.settings
 
 import android.graphics.Bitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -9,12 +10,15 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,6 +28,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -41,15 +46,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.aura.foldmusic.AuraApplication
 import com.aura.foldmusic.models.ColorLab
 import com.aura.foldmusic.models.GlowSettings
 import com.aura.foldmusic.models.RGBColor
+import com.aura.foldmusic.models.StageBackgroundMode
+import com.aura.foldmusic.models.WallpaperCatalog
 import com.aura.foldmusic.rendering.EdgeLightStateBox
 import com.aura.foldmusic.rendering.InAppEdgeLightOverlay
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.services.LiveBeat
 import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
+import com.aura.foldmusic.ui.components.AuraImageCache
 import com.aura.foldmusic.ui.components.paced
 import com.aura.foldmusic.ui.screens.decks.CassetteDesign
 import com.aura.foldmusic.ui.screens.decks.IpodControls
@@ -59,6 +68,9 @@ import com.aura.foldmusic.ui.screens.decks.LcdTheme
 import com.aura.foldmusic.ui.screens.decks.RecordStyle
 import com.aura.foldmusic.ui.screens.decks.TapeFront
 import com.aura.foldmusic.ui.screens.decks.TurntableDesign
+import androidx.compose.ui.graphics.drawscope.inset
+import com.aura.foldmusic.ui.screens.library.ClassicLook
+import com.aura.foldmusic.ui.screens.library.DarkLook
 import kotlin.math.min
 
 @Composable
@@ -359,6 +371,156 @@ internal fun TapeDrawing(design: CassetteDesign, art: Bitmap?, palette: List<Col
             door, doorSize, CornerRadius(ph * 0.04f)
         )
     }
+}
+
+// The players of the inner screen: all as wide as the open phone
+
+private const val OPEN = 1.32f
+
+/** A box in the middle, as large as fits, in the shape of the open phone; [draw] has it for itself. */
+private fun DrawScope.open(draw: DrawScope.() -> Unit) {
+    val w = min(size.width, size.height * OPEN)
+    val h = w / OPEN
+    inset((size.width - w) / 2, (size.height - h) / 2) {
+        val round = CornerRadius(h * 0.06f)
+        clipPath(Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), round)) }) { draw() }
+        drawRoundRect(Color.White.copy(alpha = 0.22f), cornerRadius = round, style = Stroke(1.dp.toPx()))
+    }
+}
+
+/** Something with its own shading, at a place given in parts of the whole. */
+private fun DrawScope.part(x: Float, y: Float, w: Float, h: Float, brush: Brush, round: Float = 0f) =
+    inset(size.width * x, size.height * y, size.width * (1 - x - w), size.height * (1 - y - h)) { drawRoundRect(brush, cornerRadius = CornerRadius(size.height * round)) }
+
+private fun DrawScope.words(color: Color, x: Float, y: Float, w: Float, h: Float = 0.022f) =
+    drawRoundRect(color, Offset(size.width * x, size.height * y), Size(size.width * w, size.height * h), CornerRadius(size.height * h / 2))
+
+/** iTunes: the metal with its display, the sources, and a cover beside its songs. */
+@Composable
+internal fun LibraryDrawing(dark: Boolean, art: Bitmap?, palette: List<Color>, modifier: Modifier) {
+    val look = if (dark) DarkLook else ClassicLook
+    val image = rememberArt(art)
+    Canvas(modifier) {
+        open {
+            drawRect(look.paper)
+            part(0f, 0f, 1f, 0.22f, look.metal)
+            val dome = Brush.verticalGradient(look.dome)
+            for ((i, r) in listOf(0.040f, 0.055f, 0.040f).withIndex()) part(0.055f + i * 0.085f - r / 2, 0.11f - r * OPEN / 2, r, r * OPEN, dome, 0.5f)
+            part(0.33f, 0.045f, 0.38f, 0.13f, look.lcd, 0.12f)
+            words(look.lcdInk, 0.43f, 0.080f, 0.18f)
+            words(look.lcdSoft, 0.38f, 0.128f, 0.28f, 0.012f)
+            drawRect(look.source, Offset(0f, size.height * 0.22f), Size(size.width * 0.24f, size.height * 0.69f))
+            drawRect(look.accent, Offset(0f, size.height * 0.365f), Size(size.width * 0.24f, size.height * 0.068f))
+            for (i in 0..6) words(if (i == 2) Color.White else look.inkSoft.copy(alpha = 0.70f), 0.035f, 0.265f + i * 0.0625f, listOf(0.10f, 0.13f, 0.15f, 0.11f, 0.14f, 0.09f, 0.12f)[i], 0.018f)
+            for (i in 0..9) {
+                val y = 0.22f + i * 0.069f
+                if (i % 2 == 1) drawRect(look.stripe, Offset(size.width * 0.24f, size.height * y), Size(size.width * 0.76f, size.height * 0.069f))
+                words(look.ink.copy(alpha = 0.80f), 0.47f, y + 0.026f, listOf(0.17f, 0.22f, 0.14f, 0.19f, 0.24f)[i % 5], 0.018f)
+                words(look.inkSoft.copy(alpha = 0.60f), 0.78f, y + 0.026f, 0.13f, 0.018f)
+            }
+            art(image, Offset(size.width * 0.265f, size.height * 0.25f), Size(size.width * 0.17f, size.width * 0.17f), palette)
+            drawLine(look.line, Offset(size.width * 0.24f, size.height * 0.22f), Offset(size.width * 0.24f, size.height * 0.91f), 1.dp.toPx())
+            part(0f, 0.91f, 1f, 0.09f, look.foot)
+        }
+    }
+}
+
+/** The boombox: a display along the top, a speaker on each side, and the tape above its keys. */
+@Composable
+internal fun BoomboxDrawing(design: CassetteDesign, art: Bitmap?, palette: List<Color>, playing: Boolean, modifier: Modifier) {
+    val body by animateColorAsState(design.body, tween(320), label = "body")
+    val accent by animateColorAsState(design.accent, tween(320), label = "accent")
+    val spin = rememberTurn(playing, 4.2f)
+    val image = rememberArt(art)
+    Canvas(modifier) {
+        open {
+            val w = size.width
+            val h = size.height
+            drawRect(Brush.verticalGradient(listOf(lerp(body, Color.White, 0.16f), body, lerp(body, Color.Black, 0.12f))))
+            part(0.14f, 0.04f, 0.72f, 0.05f, Brush.verticalGradient(listOf(Color(0xFF0B0B0D), Color(0xFF3A3D42))), 0.5f)
+            part(0.05f, 0.14f, 0.90f, 0.27f, Brush.verticalGradient(listOf(design.glass, lerp(design.glass, Color.White, 0.10f))), 0.14f)
+            words(design.glassInk, 0.09f, 0.225f, 0.20f, 0.030f)
+            words(design.glassInk.copy(alpha = 0.6f), 0.09f, 0.29f, 0.13f)
+            for ((i, len) in listOf(0.34f, 0.40f, 0.29f).withIndex()) words(design.glassInk.copy(alpha = if (i == 1) 1f else 0.45f), 0.48f, 0.19f + i * 0.068f, len, 0.026f)
+            for (x in listOf(0.205f, 0.795f)) {
+                val c = Offset(w * x, h * 0.695f)
+                val r = w * 0.155f
+                drawCircle(Color.Black.copy(alpha = 0.30f), r * 1.05f, c + Offset(0f, 2.dp.toPx()))
+                drawCircle(Brush.verticalGradient(listOf(Color(0xFFD9DCE0), Color(0xFF6B6F75)), c.y - r, c.y + r), r, c)
+                drawCircle(Color(0xFF111214), r * 0.88f, c)
+                drawCircle(Brush.radialGradient(listOf(Color(0xFF3A3C41), Color(0xFF1A1B1E)), c, r * 0.76f), r * 0.76f, c)
+                for (k in 1..3) drawCircle(Color.Black.copy(alpha = 0.35f), r * (0.36f + k * 0.10f), c, style = Stroke(1f))
+                drawCircle(Brush.radialGradient(listOf(Color(0xFF6E727A), Color(0xFF26282C)), c - Offset(r * 0.08f, r * 0.10f), r * 0.32f), r * 0.28f, c)
+            }
+            // The tape behind its door
+            part(0.385f, 0.50f, 0.23f, 0.245f, Brush.verticalGradient(listOf(Color(0xFF111214), Color(0xFF1C1D20))), 0.08f)
+            val o = Offset(w * 0.40f, h * 0.522f)
+            val t = Size(w * 0.20f, h * 0.20f)
+            drawRoundRect(design.shell, o, t, CornerRadius(h * 0.014f))
+            drawRect(Color(0xFFF2EDE1), o + Offset(t.width * 0.07f, t.height * 0.10f), Size(t.width * 0.86f, t.height * 0.62f))
+            drawRect(accent, o + Offset(t.width * 0.07f, t.height * 0.34f), Size(t.width * 0.86f, t.height * 0.32f))
+            art(image, o + Offset(t.width * 0.10f, t.height * 0.13f), Size(t.height * 0.18f, t.height * 0.18f), palette)
+            for (x in listOf(0.30f, 0.70f)) {
+                val c = o + Offset(t.width * x, t.height * 0.50f)
+                drawCircle(Color(0xFF17161A), t.height * 0.13f, c)
+                rotate(spin(), c) { for (a in 0..2) rotate(a * 120f, c) { drawLine(Color(0xFFF2EDE1), c + Offset(0f, -t.height * 0.09f), c + Offset(0f, -t.height * 0.04f), t.height * 0.035f, StrokeCap.Round) } }
+            }
+            val key = Brush.verticalGradient(listOf(lerp(design.key, Color.White, 0.22f), design.key))
+            for (i in 0..4) part(0.385f + i * 0.047f, 0.79f, 0.042f, 0.10f, key, 0.16f)
+            drawCircle(accent, h * 0.013f, Offset(w * 0.453f, h * 0.84f))
+        }
+    }
+}
+
+/** The big player: the cover melting into its wallpaper, and the words beside it. */
+@Composable
+internal fun StageDrawing(gs: GlowSettings, art: Bitmap?, palette: List<Color>, modifier: Modifier) {
+    val image = rememberArt(art)
+    val colors = if (gs.backgroundMode == StageBackgroundMode.MOTION_WALLPAPER) gs.motionWallpaper.previewColors.map { it.composeColor } else palette
+    val photo by produceState<ImageBitmap?>(null, gs.backgroundMode, gs.selectedCuratedWallpaperId, gs.customWallpaperUri) {
+        val url = when (gs.backgroundMode) {
+            StageBackgroundMode.CURATED_WALLPAPER -> WallpaperCatalog.all.firstOrNull { it.id == gs.selectedCuratedWallpaperId }?.thumbnailUrl
+            StageBackgroundMode.CUSTOM_IMAGE -> gs.customWallpaperUri
+            else -> null
+        }
+        value = url?.let { AuraImageCache.load(AuraApplication.instance, it) }?.asImageBitmap()
+    }
+    Canvas(modifier) {
+        open {
+            val w = size.width
+            val h = size.height
+            drawRect(Brush.linearGradient(listOf(lerp(colors.last(), Color.Black, 0.55f), lerp(colors.first(), Color.Black, 0.25f), lerp(colors[colors.size / 2], Color.Black, 0.60f))))
+            photo?.let { p ->
+                val k = kotlin.math.max(w / p.width, h / p.height)
+                val part = IntSize((w / k).toInt(), (h / k).toInt())
+                drawImage(p, IntOffset((p.width - part.width) / 2, (p.height - part.height) / 2), part, dstSize = IntSize(w.toInt(), h.toInt()))
+                drawRect(Color.Black, alpha = 0.40f)
+            }
+            if (gs.backgroundMode == StageBackgroundMode.ALBUM_ART_MOTION) drawIntoLayer {
+                art(image, Offset(-h * 0.06f, 0f), Size(h, h), palette)
+                drawRect(Brush.horizontalGradient(0.44f to Color.Black, 0.70f to Color.Transparent, endX = w), blendMode = BlendMode.DstIn)
+            } else clipPath(Path().apply { addRoundRect(RoundRect(Rect(Offset(w * 0.08f, h * 0.12f), Size(h * 0.46f, h * 0.46f)), CornerRadius(h * 0.05f))) }) {
+                art(image, Offset(w * 0.08f, h * 0.12f), Size(h * 0.46f, h * 0.46f), palette)
+            }
+            part(0f, 0.5f, 0.6f, 0.5f, Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))))
+            words(Color.White, 0.07f, 0.68f, 0.24f, 0.034f)
+            words(Color.White.copy(alpha = 0.6f), 0.07f, 0.735f, 0.17f)
+            words(Color.White.copy(alpha = 0.28f), 0.07f, 0.795f, 0.38f, 0.012f)
+            words(Color.White, 0.07f, 0.795f, 0.15f, 0.012f)
+            val y = h * 0.885f
+            fun arrow(x: Float, way: Float, s: Float) = drawPath(Path().apply { moveTo(x - way * s * 0.8f, y - s); lineTo(x + way * s, y); lineTo(x - way * s * 0.8f, y + s); close() }, Color.White)
+            arrow(w * 0.26f, 1f, h * 0.036f)
+            for (way in listOf(-1f, 1f)) for (step in 0..1) arrow(w * 0.26f + way * (w * 0.095f + step * h * 0.030f), way, h * 0.018f)
+            if (gs.showLyrics) for ((i, len) in listOf(0.30f, 0.24f, 0.33f, 0.27f, 0.20f).withIndex()) words(Color.White.copy(alpha = if (i == 2) 1f else 0.40f), 0.60f, 0.25f + i * 0.105f, len, 0.040f)
+        }
+    }
+}
+
+/** Draws on a layer of its own, so that parts of it can be faded out. */
+private fun DrawScope.drawIntoLayer(draw: DrawScope.() -> Unit) {
+    drawContext.canvas.saveLayer(Rect(Offset.Zero, size), Paint())
+    draw()
+    drawContext.canvas.restore()
 }
 
 /** Degrees gone round, once in [seconds] while [on]. It stays where it got to, and costs nothing standing still. */

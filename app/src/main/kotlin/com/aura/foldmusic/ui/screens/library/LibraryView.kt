@@ -141,7 +141,7 @@ fun LibraryView(state: AuraUiState, controller: AuraController, isUnfolded: Bool
             override suspend fun album(title: String, artist: String) = controller.spotify.findAlbum(title, artist)?.also(controller.spotify::visit)?.uri
             override suspend fun search(words: String) = controller.spotify.search(words)
             override fun dark(on: Boolean) = controller.updateGlowSettings { it.copy(libraryDark = on) }
-            override fun settings() = controller.openSettings()
+            override fun settings() = controller.openSettings(SettingsCategory.INNER_ITUNES.takeIf { isUnfolded })
             override fun queue(track: LibraryTrack) = controller.addToQueue(track.asTrack())
             override fun load(collection: String) = controller.spotify.loadTracks(collection)
             override fun refresh() = controller.spotify.refresh()

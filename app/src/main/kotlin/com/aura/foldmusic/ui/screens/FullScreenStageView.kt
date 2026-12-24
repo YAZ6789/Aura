@@ -107,6 +107,7 @@ import com.aura.foldmusic.models.ColorLab
 import com.aura.foldmusic.models.InnerScreen
 import com.aura.foldmusic.models.LaptopPlayer
 import com.aura.foldmusic.models.RGBColor
+import com.aura.foldmusic.models.SettingsCategory
 import com.aura.foldmusic.models.StageBackgroundMode
 import com.aura.foldmusic.models.StageClockStyle
 import com.aura.foldmusic.models.StageRightPanel
@@ -170,7 +171,7 @@ fun FullScreenStageView(
     val night = clockIsIn && state.nightClock && foldInfo.posture == FoldPosture.FLEX_TABLETOP
 
     val calm by controller.calmState.collectAsState() // for what doesn't show the time, so it isn't redrawn with the clock
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black).holdForSettings(controller)) {
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black).holdForSettings(controller, if (foldInfo.isFlex) SettingsCategory.TENT else SettingsCategory.INNER_PLAYER)) {
         // Layer 1: Dynamic Stage Backdrop
         if (!night) StageBackdropLayer(state = calm, accent = accent)
 

@@ -262,7 +262,7 @@ private fun AuraFoldRoot(activity: MainActivity) {
     var home by remember { mutableStateOf(first) }
     LaunchedEffect(isUnfolded) { if (isUnfolded) { home = first; controller.arrive() } else controller.leaveInner() }
     LaunchedEffect(foldInfo.posture) { controller.setHalfFolded(foldInfo.isFlex) }
-    val inner = if (state.innerIsOn) state.inner else first
+    val inner = state.innerPlayer
     // The inner screen keeps showing what it was showing while it leaves; nothing new is built just to be dropped
     val was = remember { arrayOf(inner) }
     if (isUnfolded) was[0] = inner

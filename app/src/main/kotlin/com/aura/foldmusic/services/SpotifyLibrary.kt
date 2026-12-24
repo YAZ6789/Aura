@@ -981,7 +981,7 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
     private fun hearRemote() { val now = remote.problem; if (_state.value.remoteProblem != now) _state.update { it.copy(remoteProblem = now) } }
 
     private fun whyNot() = when {
-        session == null -> "Log in under Settings, Music & Spotify, to like and queue songs from Aura."
+        session == null -> "Log in under Settings, Spotify and music, to like and queue songs from Aura."
         else -> (_state.value.remoteProblem ?: RemoteProblem.SILENT).words
     }
 
