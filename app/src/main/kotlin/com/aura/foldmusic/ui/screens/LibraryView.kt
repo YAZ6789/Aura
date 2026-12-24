@@ -116,6 +116,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -140,6 +141,7 @@ import com.aura.foldmusic.services.LibraryTrack
 import com.aura.foldmusic.services.SpotifyLibrary
 import com.aura.foldmusic.services.SpotifyLibraryState
 import com.aura.foldmusic.ui.components.AuraAsyncImage
+import com.aura.foldmusic.ui.components.songTouch
 import com.aura.foldmusic.ui.screens.decks.DeckTexture
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -168,6 +170,7 @@ internal data class LibraryNow(
 internal interface LibraryActions {
     fun play(collection: String, track: String? = null, shuffle: Boolean = false) {}
     fun playQueued(id: String) {}
+    fun queue(track: LibraryTrack) {}
     fun load(collection: String) {}
     fun refresh() {}
     fun clearError() {}
@@ -331,6 +334,7 @@ fun LibraryView(state: AuraUiState, controller: AuraController, isUnfolded: Bool
         object : LibraryActions {
             override fun play(collection: String, track: String?, shuffle: Boolean) = controller.playFromLibrary(collection, track, shuffle)
             override fun playQueued(id: String) = controller.selectTrack(id)
+            override fun queue(track: LibraryTrack) = controller.addToQueue(track.asTrack())
             override fun load(collection: String) = controller.spotify.loadTracks(collection)
             override fun refresh() = controller.spotify.refresh()
             override fun clearError() = controller.spotify.clearError()
@@ -949,7 +953,7 @@ private fun LibraryPane(
                 feel.tap()
                 if (sort == it) { if (descending && it != SongSort.ORDER) { sortName = SongSort.ORDER.name; descending = false } else descending = !descending }
                 else { sortName = it.name; descending = it == SongSort.ADDED }
-            }, tapped ?: playing, playing, now.isPlaying, list, unfolded, feel, play, { album = it; artist = null; opened = true }, Modifier.weight(1f))
+            }, tapped ?: playing, playing, now.isPlaying, list, unfolded, feel, play, actions::queue, { album = it; artist = null; opened = true }, Modifier.weight(1f))
             page.collections.isEmpty() -> EmptyPane(page, false, "", actions, feel, Modifier.weight(1f))
             else -> CollectionArea(page.collections, layout, key == ARTISTS, unfolded, feel, onOpen, Modifier.weight(1f))
         }
@@ -1169,7 +1173,7 @@ private data class Cover(val key: String, val title: String, val subtitle: Strin
 private fun SongArea(
     lines: List<SongLine>, all: List<SongLine>, layout: LibraryLayout, browse: Boolean, artist: String?, album: String?, onArtist: (String?) -> Unit, onAlbum: (String?) -> Unit,
     sort: SongSort, descending: Boolean, onSort: (SongSort) -> Unit, selected: String?, playing: String?, isPlaying: Boolean, list: LazyListState,
-    unfolded: Boolean, feel: Feel, onPlay: (SongLine) -> Unit, onOpenAlbum: (String) -> Unit, modifier: Modifier
+    unfolded: Boolean, feel: Feel, onPlay: (SongLine) -> Unit, onQueue: (LibraryTrack) -> Unit, onOpenAlbum: (String) -> Unit, modifier: Modifier
 ) {
     val covers = remember(lines, layout == LibraryLayout.LIST) {
         if (layout == LibraryLayout.LIST) emptyList()
@@ -1197,7 +1201,7 @@ private fun SongArea(
                     if (row >= 0) scope.launch { list.animateScrollToItem(row) }
                 }) { i -> covers.getOrNull(i)?.let { c -> lines.firstOrNull { it.track.album == c.key } }?.let(onPlay) }
             }
-            SongTable(lines, sort, descending, onSort, selected, playing, isPlaying, list, unfolded, feel, onPlay, Modifier.weight(1f))
+            SongTable(lines, sort, descending, onSort, selected, playing, isPlaying, list, unfolded, feel, onPlay, onQueue, Modifier.weight(1f))
         }
     }
 }
@@ -1207,7 +1211,7 @@ private class Columns(val artist: Boolean, val album: Boolean)
 @Composable
 private fun SongTable(
     lines: List<SongLine>, sort: SongSort, descending: Boolean, onSort: (SongSort) -> Unit, selected: String?, playing: String?, isPlaying: Boolean,
-    list: LazyListState, unfolded: Boolean, feel: Feel, onPlay: (SongLine) -> Unit, modifier: Modifier
+    list: LazyListState, unfolded: Boolean, feel: Feel, onPlay: (SongLine) -> Unit, onQueue: (LibraryTrack) -> Unit, modifier: Modifier
 ) {
     // Start at the playing song, then follow it, unless you've scrolled somewhere else yourself
     val previous = remember(list) { intArrayOf(-2) }
@@ -1235,7 +1239,7 @@ private fun SongTable(
             Box(Modifier.weight(1f).ruled(if (unfolded) 48.dp else 58.dp)) {
                 LazyColumn(Modifier.fillMaxSize().padding(end = 26.dp), list) {
                     itemsIndexed(lines, key = { _, l -> l.key }) { i, line ->
-                        SongRow(line, i, line.key == selected, line.key == playing, isPlaying, columns, unfolded, onPlay, Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null))
+                        SongRow(line, i, line.key == selected, line.key == playing, isPlaying, columns, unfolded, onPlay, onQueue, Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null))
                     }
                 }
                 val letters = remember(lines, sort) {
@@ -1284,7 +1288,7 @@ private fun HeaderCell(label: String, column: SongSort, sort: SongSort, descendi
 }
 
 @Composable
-private fun SongRow(line: SongLine, index: Int, selected: Boolean, isCurrent: Boolean, isPlaying: Boolean, columns: Columns, unfolded: Boolean, onPlay: (SongLine) -> Unit, modifier: Modifier) {
+private fun SongRow(line: SongLine, index: Int, selected: Boolean, isCurrent: Boolean, isPlaying: Boolean, columns: Columns, unfolded: Boolean, onPlay: (SongLine) -> Unit, onQueue: (LibraryTrack) -> Unit, modifier: Modifier) {
     val t = line.track
     val ink = if (selected) Color.White else Ink
     val soft = if (selected) Color.White.copy(alpha = 0.92f) else InkSoft
@@ -1292,7 +1296,7 @@ private fun SongRow(line: SongLine, index: Int, selected: Boolean, isCurrent: Bo
     Row(
         modifier.fillMaxWidth().height(if (unfolded) 48.dp else 58.dp).background(if (index % 2 == 0) Color.White else Stripe)
             .drawBehind { if (glow > 0f) drawRect(BlueSelection, alpha = glow) }
-            .clickable(onClickLabel = "Play", role = Role.Button) { onPlay(line) }.semantics { this.selected = selected },
+            .songTouch(if (line.from == QUEUE) null else ({ onQueue(t) })) { onPlay(line) }.semantics { this.selected = selected; role = Role.Button },
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.width(44.dp), Alignment.Center) {

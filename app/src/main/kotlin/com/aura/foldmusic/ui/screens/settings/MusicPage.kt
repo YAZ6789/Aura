@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +50,10 @@ import androidx.compose.ui.unit.sp
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraMediaListenerService
 import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.services.RemoteProblem
 import com.aura.foldmusic.services.SpotifyLibrary
+import com.aura.foldmusic.services.SpotifyLibraryState
+import com.aura.foldmusic.services.fingerprint
 import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
 
@@ -177,6 +181,8 @@ private fun Playlists(controller: AuraController) {
             val found = listOf(library.playlists.size to "playlists", library.albums.size to "albums").filter { it.first > 0 }.joinToString(", ") { "${it.first} ${it.second}" }
             ActionRow("Open your library", found.ifEmpty { if (library.isLoading) "Loading" else null }, AuraIcons.Playlist) { controller.openLibrary() }
             Line()
+            Control(controller, library)
+            Line()
             library.lastStart?.let { Note("Last pick: $it", Modifier.padding(horizontal = Edge, vertical = 12.dp)); Line() }
             ActionRow("Log out", library.userName.takeIf { it.isNotBlank() }?.let { "Logged in as $it" }, ending = null) { controller.spotify.logOut() }
         } else {
@@ -189,13 +195,70 @@ private fun Playlists(controller: AuraController) {
     }
 }
 
+/** Whether Spotify lets Aura like and queue songs, and the one thing that is missing when it doesn't. */
+@Composable
+private fun Control(controller: AuraController, library: SpotifyLibraryState) {
+    LaunchedEffect(Unit) { controller.spotify.checkRemote() }
+    val problem = library.remoteProblem
+    Column(Modifier.padding(horizontal = Edge, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        when (problem) {
+            null -> Note("Tap the heart to like a song. To add one to the queue, hold it in a list, or tap the + next to it on the iPod.")
+            RemoteProblem.LOG_IN_AGAIN -> {
+                Note("Log in once more, so Aura may like and queue songs for you.", color = Paper.Ink)
+                PillButton("Log in to Spotify", Modifier.fillMaxWidth()) { controller.spotify.logIn(library.clientId) }
+            }
+            RemoteProblem.REGISTER -> {
+                Note("One step is missing before Aura can like and queue songs. On Spotify's site, open your app, then Settings, Edit. Under “Android packages”, add these two and save.", color = Paper.Ink)
+                AndroidApp()
+                SpotifySite()
+            }
+            else -> Note(problem.words, color = Paper.Ink)
+        }
+        if (problem != null && problem != RemoteProblem.LOG_IN_AGAIN) PillButton("Try again", Modifier.fillMaxWidth(), strong = false) { controller.spotify.checkRemote() }
+    }
+}
+
+@Composable
+private fun SpotifySite() {
+    val context = LocalContext.current
+    PillButton("Open Spotify's site", glyph = AuraIcons.OpenOutside) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://developer.spotify.com/dashboard")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+}
+
+/** What Spotify's site wants to know about Aura as an Android app. */
+@Composable
+private fun AndroidApp() {
+    val context = LocalContext.current
+    ToCopy("Package name", context.packageName)
+    ToCopy("SHA-1 fingerprint", remember { fingerprint(context) })
+}
+
+@Composable
+private fun ToCopy(name: String, value: String) {
+    val context = LocalContext.current
+    var copied by remember { mutableStateOf(false) }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Paper.Raised).heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Note(name)
+            Text(value, color = Paper.Ink, fontSize = 15.sp)
+        }
+        RoundButton(if (copied) AuraIcons.Check else AuraIcons.Copy, "Copy: $name", filled = false) {
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(name, value))
+            copied = true
+        }
+    }
+}
+
 @Composable
 private fun SetupSteps(controller: AuraController, savedId: String, onHide: () -> Unit) {
     val kit = LocalKit.current
     val context = LocalContext.current
     val clipboard = remember { context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
     var id by rememberSaveable { mutableStateOf(savedId) }
-    var copied by remember { mutableStateOf(false) }
     val clean = id.trim()
     val valid = clean.matches(Regex("[0-9a-fA-F]{32}"))
 
@@ -203,16 +266,11 @@ private fun SetupSteps(controller: AuraController, savedId: String, onHide: () -
         Note("You do this once and it's free, but your Spotify account needs to be Premium. It takes four steps.", Modifier.padding(bottom = 18.dp))
 
         Step(1, "Open Spotify's site", "Log in with your normal Spotify account.") {
-            PillButton("Open Spotify's site", glyph = AuraIcons.OpenOutside) {
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://developer.spotify.com/dashboard")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            }
+            SpotifySite()
         }
-        Step(2, "Tap “Create app”", "Any name and description will do. Paste this address where it asks for a Redirect URI, tick “Web API”, then save.") {
-            Text(SpotifyLibrary.REDIRECT_URI, color = Paper.Ink, fontSize = 15.sp)
-            PillButton(if (copied) "Copied" else "Copy the address", glyph = if (copied) AuraIcons.Check else AuraIcons.Copy, strong = !copied) {
-                clipboard.setPrimaryClip(ClipData.newPlainText("Address", SpotifyLibrary.REDIRECT_URI))
-                copied = true
-            }
+        Step(2, "Tap “Create app”", "Any name and description will do. Tick “Web API” and “Android”. Paste each of these where the site asks for it, then save. The package name and fingerprint go under “Android packages”; if you don't see that yet, look in your app's Settings, Edit.") {
+            ToCopy("Redirect URI", SpotifyLibrary.REDIRECT_URI)
+            AndroidApp()
         }
         Step(3, "Copy the Client ID", "It's on your new app's page: a long line of letters and numbers.")
         Step(4, "Paste it here", null, last = true) {

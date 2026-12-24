@@ -1,7 +1,19 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.IntOffset
+import com.aura.foldmusic.ui.components.AuraIcon
+import com.aura.foldmusic.ui.components.AuraIcons
 import com.aura.foldmusic.ui.components.LocalSeen
 import androidx.compose.runtime.mutableFloatStateOf
+import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.PI
 import com.aura.foldmusic.ui.components.paced
@@ -220,7 +232,9 @@ internal fun LcdList(
     selected: Int,
     onTap: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    rowHeight: Dp = 27.dp
+    rowHeight: Dp = 27.dp,
+    /** Adds the highlighted song to the queue; a + at its end does it. */
+    onAdd: ((Int) -> Unit)? = null
 ) {
     val list = rememberLazyListState()
     LaunchedEffect(selected, rows.size) {
@@ -233,43 +247,62 @@ internal fun LcdList(
             list.scrollToItem(if (selected < full.first()) selected else (selected - full.size + 1).coerceAtLeast(0))
         }
     }
-    LazyColumn(state = list, modifier = modifier.fillMaxSize()) {
-        itemsIndexed(rows) { i, row ->
-            val sel = i == selected
-            val fg = if (sel) theme.onSelection else theme.ink
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(rowHeight)
-                    .then(if (sel) Modifier.background(theme.selection) else Modifier)
-                    .clickable(remember { MutableInteractionSource() }, null) { onTap(i) }
-                    .padding(horizontal = 9.dp)
-            ) {
-                row.swatch?.let { colors ->
-                    Canvas(Modifier.size(16.dp)) {
-                        drawCircle(colors.first())
-                        drawCircle(colors.last(), radius = size.minDimension * 0.26f)
-                        drawCircle(if (sel) theme.onSelection else theme.inkSoft, style = Stroke(1.dp.toPx()))
+    val finger = LocalFinger.current
+    Box(modifier.fillMaxSize()) {
+        LazyColumn(state = list, modifier = Modifier.fillMaxSize()) {
+            itemsIndexed(rows) { i, row ->
+                val sel = i == selected
+                val fg = if (sel) theme.onSelection else theme.ink
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(rowHeight)
+                        .then(if (sel) Modifier.background(theme.selection) else Modifier)
+                        .clickable(remember { MutableInteractionSource() }, null) { onTap(i) }
+                        .padding(start = 9.dp, end = if (sel && onAdd != null) finger - 4.dp else 9.dp)
+                ) {
+                    row.swatch?.let { colors ->
+                        Canvas(Modifier.size(16.dp)) {
+                            drawCircle(colors.first())
+                            drawCircle(colors.last(), radius = size.minDimension * 0.26f)
+                            drawCircle(if (sel) theme.onSelection else theme.inkSoft, style = Stroke(1.dp.toPx()))
+                        }
                     }
-                }
-                LcdText(row.label, fg, 16, Modifier.weight(1f), marquee = sel)
-                row.detail?.let { LcdText(it, if (sel) fg else theme.inkSoft, 13, Modifier.widthIn(max = if (theme.tall) 84.dp else 116.dp), weight = FontWeight.Medium) }
-                if (row.checked) {
-                    Canvas(Modifier.size(12.dp)) {
-                        drawPath(Path().apply {
-                            moveTo(0f, size.height * 0.55f); lineTo(size.width * 0.36f, size.height * 0.9f); lineTo(size.width, size.height * 0.1f)
-                        }, fg, style = Stroke(2.4.dp.toPx()))
-                    }
-                } else if (row.arrow) {
-                    Canvas(Modifier.size(6.dp, 11.dp)) {
-                        drawPath(Path().apply { moveTo(0f, 0f); lineTo(size.width, size.height / 2); lineTo(0f, size.height) }, fg, style = Stroke(2.dp.toPx()))
+                    LcdText(row.label, fg, 16, Modifier.weight(1f), marquee = sel)
+                    row.detail?.let { LcdText(it, if (sel) fg else theme.inkSoft, 13, Modifier.widthIn(max = if (theme.tall) 84.dp else 116.dp), weight = FontWeight.Medium) }
+                    if (row.checked) {
+                        Canvas(Modifier.size(12.dp)) {
+                            drawPath(Path().apply {
+                                moveTo(0f, size.height * 0.55f); lineTo(size.width * 0.36f, size.height * 0.9f); lineTo(size.width, size.height * 0.1f)
+                            }, fg, style = Stroke(2.4.dp.toPx()))
+                        }
+                    } else if (row.arrow) {
+                        Canvas(Modifier.size(6.dp, 11.dp)) {
+                            drawPath(Path().apply { moveTo(0f, 0f); lineTo(size.width, size.height / 2); lineTo(0f, size.height) }, fg, style = Stroke(2.dp.toPx()))
+                        }
                     }
                 }
             }
         }
+        if (onAdd != null) LcdAdd(theme, list, selected, Modifier.align(Alignment.TopEnd)) { onAdd(selected) }
     }
+}
+
+/** The + at the end of the highlighted row. It reaches a little over the row, because the rows are lower than a finger. */
+@Composable
+private fun LcdAdd(theme: LcdTheme, list: LazyListState, selected: Int, modifier: Modifier, onTap: () -> Unit) {
+    val finger = LocalFinger.current
+    val middle by remember(list, selected) { derivedStateOf { list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selected }?.let { it.offset + it.size / 2 } } }
+    var added by remember(selected) { mutableStateOf(false) }
+    LaunchedEffect(added) { if (added) { delay(1_500); added = false } }
+    if (middle == null) return
+    Box(
+        modifier.offset { IntOffset(0, (middle ?: 0) - finger.roundToPx() / 2) }.size(finger)
+            .clickable(remember { MutableInteractionSource() }, null, role = Role.Button) { added = true; onTap() },
+        contentAlignment = Alignment.Center
+    ) { AuraIcon(if (added) AuraIcons.Check else AuraIcons.Plus, "Add to queue", tint = theme.onSelection, size = 17.dp) }
 }
 
 /** Menus: a full-width list on the older iPods; from 2007 shared with a slowly drifting cover, below the list on the tall nano. */
@@ -338,6 +371,27 @@ internal fun LcdArt(art: ImageBitmap?, palette: List<Color>, size: Dp, theme: Lc
     }
 }
 
+/** How much of the iPod's screen a finger needs: 48 dp of the real phone, in the pixels of the iPod. */
+internal val LocalFinger = compositionLocalOf { 48.dp }
+
+private val HeartRed = Color(0xFFE8334C)
+
+/** Where the real iPod had its stars. Only for the finger: the wheel and its buttons do what they always did. */
+@Composable
+private fun LcdHeart(theme: LcdTheme, liked: Boolean, onTap: () -> Unit) {
+    val pop by animateFloatAsState(if (liked) 1f else 0f, spring(0.38f, 420f), label = "heart")
+    Box(
+        Modifier.size(LocalFinger.current).toggleable(liked, remember { MutableInteractionSource() }, null, role = Role.Checkbox) { onTap() },
+        contentAlignment = Alignment.Center
+    ) {
+        AuraIcon(
+            if (liked) AuraIcons.HeartFilled else AuraIcons.Heart, "Like this song",
+            Modifier.graphicsLayer { val s = 1f + 0.16f * pop; scaleX = s; scaleY = s },
+            tint = if (!theme.color) theme.ink else if (liked) HeartRed else theme.inkSoft, size = 21.dp
+        )
+    }
+}
+
 @Composable
 internal fun LcdNowPlaying(
     theme: LcdTheme,
@@ -346,9 +400,12 @@ internal fun LcdNowPlaying(
     palette: List<Color>,
     scrubbing: Boolean,
     ratio: Float,
-    volume: Float?
+    volume: Float?,
+    /** Null when the song can't be liked. */
+    onLike: (() -> Unit)?
 ) {
     val track = state.currentTrack
+    val heart: @Composable () -> Unit = { if (onLike != null) LcdHeart(theme, state.isLiked == true, onLike) }
     val lyrics = state.currentLyrics
     val art1 = Modifier.artSpot(CoverDeckStyle.IPOD.name)
     if (theme.tall) {
@@ -357,8 +414,14 @@ internal fun LcdNowPlaying(
         Column(Modifier.fillMaxSize().background(theme.background), horizontalAlignment = Alignment.CenterHorizontally) {
             LcdArt(art, palette, 240.dp, theme, art1, cover)
             Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp).padding(top = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                LcdText(track?.title.orEmpty(), theme.ink, 17, align = TextAlign.Center, marquee = true)
-                LcdText(track?.artist.orEmpty(), theme.inkSoft, 14, weight = FontWeight.Medium, align = TextAlign.Center)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onLike != null) Spacer(Modifier.width(LocalFinger.current)) // so the names stay in the middle
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        LcdText(track?.title.orEmpty(), theme.ink, 17, align = TextAlign.Center, marquee = true)
+                        LcdText(track?.artist.orEmpty(), theme.inkSoft, 14, weight = FontWeight.Medium, align = TextAlign.Center)
+                    }
+                    heart()
+                }
                 if (lyrics.isNotEmpty()) SungLines(theme, state, 15, 2, TextAlign.Center, Modifier.weight(1f).padding(top = 4.dp))
             }
             Box(Modifier.padding(horizontal = 10.dp)) { LcdBar(theme, state, scrubbing, ratio, volume) }
@@ -374,13 +437,19 @@ internal fun LcdNowPlaying(
         ) {
             LcdArt(art, palette, 142.dp, theme, art1.border(1.dp, if (theme.color) (if (theme.dark) Color(0x40FFFFFF) else Color(0x55000000)) else theme.ink.copy(alpha = 0.7f)))
             if (lyrics.isEmpty()) Column(Modifier.weight(1f)) {
-                LcdText(track?.title.orEmpty(), theme.ink, 18, maxLines = 3)
+                LcdText(track?.title.orEmpty(), theme.ink, 18, maxLines = if (onLike == null) 3 else 2)
                 Spacer(Modifier.height(4.dp))
-                LcdText(track?.artist.orEmpty(), theme.ink, 15, weight = FontWeight.Medium, maxLines = 2)
-                LcdText(track?.album.orEmpty(), theme.inkSoft, 14, weight = FontWeight.Medium, maxLines = 2)
+                LcdText(track?.artist.orEmpty(), theme.ink, 15, weight = FontWeight.Medium, maxLines = if (onLike == null) 2 else 1)
+                LcdText(track?.album.orEmpty(), theme.inkSoft, 14, weight = FontWeight.Medium, maxLines = if (onLike == null) 2 else 1)
+                Box(Modifier.offset(x = (-8).dp)) { heart() } // the icon in line with the words, its touch area around it
             } else Column(Modifier.weight(1f).height(142.dp)) {
-                LcdText(track?.title.orEmpty(), theme.ink, 17, marquee = true)
-                LcdText(track?.artist.orEmpty(), theme.inkSoft, 14, weight = FontWeight.Medium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        LcdText(track?.title.orEmpty(), theme.ink, 17, marquee = true)
+                        LcdText(track?.artist.orEmpty(), theme.inkSoft, 14, weight = FontWeight.Medium)
+                    }
+                    heart()
+                }
                 SungLines(theme, state, 15, 3, TextAlign.Start, Modifier.weight(1f).padding(top = 7.dp))
             }
         }

@@ -62,12 +62,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
-import kotlin.math.exp
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.min
-import kotlin.math.sin
 
 /** An album or playlist taken off the shelf, waiting for the phone to be closed or Play to be pressed. */
 data class ShelfPick(val uri: String, val title: String, val subtitle: String, val artworkUrl: String?)
@@ -215,7 +212,6 @@ class AuraController(private val context: Context) {
     private var lookUp: Job? = null
     /** Counts what was asked to be played, so an answer that comes back late gives way to a later choice. */
     private var asked = 0
-    private var lastHapticKickMs = 0L
     private var lastExternalTrackKey = ""
     private var isScrubbing = false
 
@@ -1169,8 +1165,6 @@ class AuraController(private val context: Context) {
     private var laptop = false
     private var leftLitAt = -10_000L
 
-    /** Aura is on the screen. */
-    val isInFront get() = front.value
     /** Aura was left a moment ago, with the lights all around. */
     val justLeftLit get() = SystemClock.elapsedRealtime() - leftLitAt < 1_000L
 

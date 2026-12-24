@@ -69,6 +69,7 @@ import com.aura.foldmusic.ui.components.CoverTile
 import com.aura.foldmusic.ui.components.GlassCircleButton
 import com.aura.foldmusic.ui.components.SongCover
 import com.aura.foldmusic.ui.components.SongRow
+import com.aura.foldmusic.ui.components.queueing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.YearMonth
@@ -182,12 +183,13 @@ fun StatsView(state: AuraUiState, controller: AuraController) {
                         }
                         item { Head("Songs") }
                         itemsIndexed(month.topSongs(20), key = { _, s -> "${s.title}|${s.artist}" }) { i, s ->
+                            val song = remember(s.title, s.artist) { s.asTrack() }
                             SongRow(
-                                s.title, s.artist, { click(); controller.showStats(false); controller.playByName(s.title, s.artist) },
+                                s.title, s.artist, { click(); controller.showStats(false); controller.playByName(s.title, s.artist) }, onHold = controller.queueing(song),
                                 cover = {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text("${i + 1}", Modifier.width(32.dp), color = InkSoft, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                                        SongCover(controller, remember(s.title, s.artist) { s.asTrack() }, 52.dp)
+                                        SongCover(controller, song, 52.dp)
                                     }
                                 },
                                 end = {

@@ -1,6 +1,7 @@
 package com.aura.foldmusic.services
 
 import com.aura.foldmusic.TroubleLog
+import com.aura.foldmusic.models.Track
 import kotlinx.coroutines.NonCancellable
 import android.content.ComponentName
 import android.media.browse.MediaBrowser
@@ -80,7 +81,9 @@ data class LibraryTrack(
     val mainArtist: String = artist,
     /** Where Spotify has it in its playlist or album, counting from 0; -1 when that isn't known. */
     val place: Int = -1
-)
+) {
+    fun asTrack() = Track(id = uri, title = title, artist = artist, album = album, duration = duration, remoteArtworkUrl = artworkUrl, uri = uri)
+}
 
 data class SpotifyLibraryState(
     val clientId: String = "",

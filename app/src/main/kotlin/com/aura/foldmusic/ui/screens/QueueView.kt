@@ -37,6 +37,7 @@ import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.GlassCircleButton
 import com.aura.foldmusic.ui.components.SongCover
 import com.aura.foldmusic.ui.components.SongRow
+import com.aura.foldmusic.ui.components.queueing
 
 /** Lets a list run out softly instead of being cut off above the buttons. */
 internal fun Modifier.softEnd(from: Float = 0.90f): Modifier = graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
@@ -81,7 +82,7 @@ fun QueueView(state: AuraUiState, controller: AuraController, onImportLocalAudio
                         Text(track.artist, Modifier.padding(top = 3.dp), color = Color.White.copy(alpha = 0.72f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 } else SongRow(
-                    track.title, track.artist, { play(track) }, Modifier.animateItem(), cover = { SongCover(controller, track, 54.dp) },
+                    track.title, track.artist, { play(track) }, Modifier.animateItem(), onHold = if (mine || state.hasLiveQueue) null else controller.queueing(track), cover = { SongCover(controller, track, 54.dp) },
                     end = {
                         if (i > 0 && mine) GlassCircleButton(Symbols.ArrowUpward, "Play this sooner", 44.dp, 18.dp, onClick = { controller.moveUpcomingTrackUp(track.id) })
                     }

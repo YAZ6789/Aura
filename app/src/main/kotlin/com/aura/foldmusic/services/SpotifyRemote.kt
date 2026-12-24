@@ -1,6 +1,7 @@
 package com.aura.foldmusic.services
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.SystemClock
 import com.aura.foldmusic.TroubleLog
 import com.spotify.android.appremote.api.ConnectionParams
@@ -12,6 +13,7 @@ import com.spotify.android.appremote.api.error.NotLoggedInException
 import com.spotify.android.appremote.api.error.OfflineModeException
 import com.spotify.android.appremote.api.error.UserNotAuthorizedException
 import com.spotify.protocol.client.CallResult
+import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,6 +59,12 @@ internal interface SpotifyRemote {
     /** Forgets earlier refusals, after something was changed on Spotify's side. */
     fun tryAgain()
 }
+
+/** How Spotify's site knows this copy of Aura: the SHA-1 of the key it was signed with. */
+fun fingerprint(context: Context): String = runCatching {
+    val signer = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo!!.apkContentsSigners.first()
+    MessageDigest.getInstance("SHA-1").digest(signer.toByteArray()).joinToString(":") { "%02X".format(it) }
+}.getOrDefault("")
 
 /** Connects when there is something to ask, and never lets Spotify open a window for it. */
 internal class AppRemote(private val context: Context, private val clientId: () -> String) : SpotifyRemote {

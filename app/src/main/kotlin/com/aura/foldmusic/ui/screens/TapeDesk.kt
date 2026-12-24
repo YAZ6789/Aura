@@ -88,7 +88,6 @@ import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.aura.foldmusic.models.SettingsCategory
-import com.aura.foldmusic.models.Track
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.services.HeardMonth
@@ -116,8 +115,6 @@ private val Desk = Brush.verticalGradient(listOf(Color(0xFF231D19), Color(0xFF14
 private val Pens = listOf(
     "Blue" to Color(0xFF1F3F8F), "Black" to Color(0xFF1C1C1E), "Red" to Color(0xFFC22F26), "Green" to Color(0xFF1C7A4C), "Orange" to Color(0xFFDD6B1F), "Purple" to Color(0xFF6D3FA8)
 )
-
-internal fun LibraryTrack.asTrack() = Track(id = uri, title = title, artist = artist, album = album, duration = duration, remoteArtworkUrl = artworkUrl)
 
 /** Your tapes on the shelf, side by side, after an empty one that is waiting to be filled. */
 @OptIn(ExperimentalFoundationApi::class)

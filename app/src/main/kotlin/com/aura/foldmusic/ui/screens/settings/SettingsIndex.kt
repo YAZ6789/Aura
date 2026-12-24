@@ -91,7 +91,7 @@ internal object SettingsIndex {
         add(
             SettingsCategory.MUSIC,
             Triple("spotify", "Connect your music", "spotify apple music link login permission notification access"),
-            Triple("playlists", "Your playlists", "spotify library premium account liked songs albums client id itunes"),
+            Triple("playlists", "Your playlists", "spotify library premium account liked songs albums client id itunes heart like queue remote fingerprint package"),
             Triple("listening", "Your listening", "stats statistics top songs artists month hours history"),
             Triple("files", "Songs on this phone", "import local audio files mp3 folder"),
             Triple("apps", "Open a music app", "spotify apple youtube samsung launch"),

@@ -698,17 +698,22 @@ private fun FlexTabletopStage(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 14.dp)) {
+                    // The plain controls below have their own heart, next to the song
+                    if (player != LaptopPlayer.PLAIN && canLike(state, controller)) GlassCircleButton(
+                        icon = (if (state.isLiked == true) AuraIcons.HeartFilled else AuraIcons.Heart).vector, contentDescription = likeWords(state), size = 48.dp, iconSize = 20.dp,
+                        tint = if (state.isLiked == true) LikedRed else Color.White, onClick = controller::toggleLike
+                    )
                     GlassCircleButton(
-                        icon = AuraIcons.Moon.vector, contentDescription = "Night clock", size = 44.dp, iconSize = 20.dp,
+                        icon = AuraIcons.Moon.vector, contentDescription = "Night clock", size = 48.dp, iconSize = 20.dp,
                         onClick = { controller.triggerControlHaptic(); controller.setNightClock(true) }
                     )
                     if (turned) GlassCircleButton(
-                        icon = Symbols.ScreenRotation, contentDescription = "Turn upside down", size = 44.dp, iconSize = 20.dp,
+                        icon = Symbols.ScreenRotation, contentDescription = "Turn upside down", size = 48.dp, iconSize = 20.dp,
                         onClick = { controller.triggerControlHaptic(); controller.updateGlowSettings { it.copy(flexFlipped = !it.flexFlipped) } }
                     )
                     GlassCircleButton(
                         icon = when (player.next) { LaptopPlayer.RECORD -> AuraIcons.RecordPlayer; LaptopPlayer.TAPE -> AuraIcons.Tape; LaptopPlayer.PLAIN -> AuraIcons.Sliders }.vector,
-                        contentDescription = "Show the ${player.next.title.lowercase()}", size = 44.dp, iconSize = 20.dp,
+                        contentDescription = "Show the ${player.next.title.lowercase()}", size = 48.dp, iconSize = 20.dp,
                         onClick = { controller.triggerControlHaptic(); controller.updateGlowSettings { it.copy(laptopPlayer = it.laptopPlayer.next) } }
                     )
                 }
@@ -733,6 +738,7 @@ private fun FlexTabletopStage(
                             Text(state.currentTrack?.title ?: "Nothing playing", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(state.currentTrack?.artist ?: "Start a song in Spotify or any music app", color = Color.White.copy(alpha = 0.70f), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
+                        if (canLike(state, controller)) HeartKey(state, controller)
                         AudioSpectrumView(colors = state.activeGlowColors, isPlaying = state.isPlaying, barCount = 10, maxHeight = 24.dp)
                     }
                     StageControlsBlock(state = state, controller = controller, accent = accent, showHeader = false, onArtistClick = {})
@@ -768,6 +774,23 @@ private fun RightContentStage(
     }
 }
 
+/** Whether there is a heart by the song: only for Spotify's, and once you are logged in. */
+@Composable
+private fun canLike(state: AuraUiState, controller: AuraController): Boolean {
+    val library by controller.spotify.state.collectAsState()
+    return library.isLoggedIn && controller.canLike(state)
+}
+
+private val LikedRed = Color(0xFFFF4D67)
+
+private fun likeWords(state: AuraUiState) = if (state.isLiked == true) "Remove from Liked Songs" else "Add to Liked Songs"
+
+@Composable
+private fun HeartKey(state: AuraUiState, controller: AuraController) {
+    val liked = state.isLiked == true
+    StageKey((if (liked) AuraIcons.HeartFilled else AuraIcons.Heart).vector, likeWords(state), 27, tint = if (liked) LikedRed else Color.White.copy(alpha = 0.80f), onClick = controller::toggleLike)
+}
+
 @Composable
 private fun StageControlsBlock(
     state: AuraUiState,
@@ -783,12 +806,14 @@ private fun StageControlsBlock(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier
     ) {
-        if (showHeader) {
+        if (showHeader) Row(verticalAlignment = Alignment.CenterVertically) {
+            val heart = canLike(state, controller)
+            if (heart && centered) Spacer(Modifier.size(52.dp))
             AnimatedContent(
                 targetState = state.currentTrack?.title to state.currentTrack?.artist,
                 transitionSpec = { (fadeIn(tween(320, 90)) + slideInVertically(spring(0.85f, 300f)) { it / 3 }) togetherWith (fadeOut(tween(160)) + slideOutVertically(tween(220)) { -it / 4 }) },
                 contentAlignment = if (centered) Alignment.Center else Alignment.CenterStart,
-                label = "song", modifier = Modifier.fillMaxWidth()
+                label = "song", modifier = Modifier.weight(1f)
             ) { (title, artist) ->
             Column(horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
                 Text(
@@ -810,6 +835,7 @@ private fun StageControlsBlock(
                 )
             }
             }
+            if (heart) Box(Modifier.offset(x = 12.dp)) { HeartKey(state, controller) } // the icon ends where the line below ends
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.fillMaxWidth()) {

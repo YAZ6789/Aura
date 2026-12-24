@@ -1,11 +1,13 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import com.aura.foldmusic.models.Track
 import com.aura.foldmusic.ui.components.LocalSeen
 import android.os.SystemClock
 import androidx.compose.runtime.produceState
 import com.aura.foldmusic.services.HeardMonth
 import com.aura.foldmusic.ui.components.AuraImageCache
 import com.aura.foldmusic.services.LyricsService
+import com.aura.foldmusic.ui.screens.asTrack
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.animation.AnimatedContent
@@ -123,7 +125,8 @@ internal object IpodMemory {
     }
 }
 
-private class MenuItem(val row: LcdRow, val run: () -> Unit)
+/** [song] is there when the line is a song that can be queued. */
+private class MenuItem(val row: LcdRow, val song: (() -> Track)? = null, val run: () -> Unit)
 
 /**
  * The closed Fold 8 becomes the front of an iPod: body to every edge, screen on top, working wheel below.
@@ -280,12 +283,12 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
             IpodScreen.ALBUMS -> collections(library.albums, true)
             IpodScreen.ARTISTS -> collections(library.artists, false)
             IpodScreen.SONGS -> if (p.collection.isArtist) collections(library.artistAlbums[p.collection?.uri].orEmpty(), true) else library.tracks[p.collection?.uri].orEmpty().map { t ->
-                MenuItem(LcdRow(t.title, t.artist, arrow = false)) { controller.playFromLibrary(p.collection!!.uri, t.uri); nowPlaying() }
+                MenuItem(LcdRow(t.title, t.artist, arrow = false), t::asTrack) { controller.playFromLibrary(p.collection!!.uri, t.uri); nowPlaying() }
             }
             IpodScreen.UP_NEXT -> upcoming.map { t -> MenuItem(LcdRow(t.title, t.artist, arrow = false)) { controller.selectTrack(t.id); nowPlaying() } }
             IpodScreen.EXTRAS -> listOf(go("Clock", IpodScreen.CLOCK), go("Games", IpodScreen.GAMES), MenuItem(LcdRow("Listening")) { open(IpodScreen.LISTENING, "Listening") }, MenuItem(LcdRow("Night Light")) { controller.setNightClock(true) })
             IpodScreen.TOP_SONGS -> month.topSongs(25).map { h ->
-                MenuItem(LcdRow(h.title, HeardMonth.words(h.seconds), arrow = false)) { controller.playByName(h.title, h.artist); nowPlaying() }
+                MenuItem(LcdRow(h.title, HeardMonth.words(h.seconds), arrow = false), h::asTrack) { controller.playByName(h.title, h.artist); nowPlaying() }
             }
             IpodScreen.TAPES -> tapes.filter { it.songs.isNotEmpty() }.map { t -> MenuItem(LcdRow(t.name, HeardMonth.words(t.seconds), arrow = false)) { controller.playTape(t) } }
             IpodScreen.GAMES -> GAMES.map { screen ->
@@ -467,7 +470,10 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
                     val tap: (Int) -> Unit = { i -> controller.haptics.mechanicalClick(haptics); if (shown === page) select(i) }
                     when (shown.screen) {
                         IpodScreen.NOW_PLAYING -> if (state.hasActiveTrack) {
-                            LcdNowPlaying(theme, state, art, palette, scrubbing || scrubActive, if (scrubActive) scrubRatio else liveRatio, volume.takeIf { volumeShown && !scrubbing })
+                            LcdNowPlaying(
+                                theme, state, art, palette, scrubbing || scrubActive, if (scrubActive) scrubRatio else liveRatio, volume.takeIf { volumeShown && !scrubbing },
+                                onLike = if (library.isLoggedIn && controller.canLike(state)) controller::toggleLike else null
+                            )
                         } else {
                             val access = state.isNotificationAccessEnabled
                             LcdMessage(
@@ -512,7 +518,8 @@ fun ClassicIpodDeck(state: AuraUiState, controller: AuraController) {
                                     LcdMenu(theme, lines, shown.index.coerceIn(list.indices), art, palette, skin.era >= IpodEra.CLASSIC, tap)
                                 list.isNotEmpty() -> LcdList(
                                     theme, lines, shown.index.coerceIn(list.indices), tap, Modifier.background(theme.background),
-                                    rowHeight = if (list.first().row.swatch != null) 32.dp else 27.dp
+                                    rowHeight = if (list.first().row.swatch != null) 32.dp else 27.dp,
+                                    onAdd = if (library.isLoggedIn && list.first().song != null) { i -> list.getOrNull(i)?.song?.let { controller.addToQueue(it()) } } else null
                                 )
                                 shown.screen == IpodScreen.UP_NEXT -> LcdMessage(theme, "Nothing here yet", "Songs show up here as you play them.", "Press MENU to go back")
                                 library.isLoading || (shown.screen == IpodScreen.SONGS && waiting) ->
@@ -701,7 +708,8 @@ private fun IpodLcd(skin: IpodSkin, theme: LcdTheme, modifier: Modifier, lit: Bo
                 .padding(frame)
         ) {
             BoxWithConstraints(Modifier.fillMaxSize().clip(RoundedCornerShape(radius * 0.35f))) {
-                CompositionLocalProvider(LocalDensity provides Density(constraints.maxWidth / skin.era.canvas, 1f)) {
+                val pixel = constraints.maxWidth / skin.era.canvas
+                CompositionLocalProvider(LocalFinger provides (48 * LocalDensity.current.density / pixel).dp, LocalDensity provides Density(pixel, 1f)) {
                     Box(Modifier.fillMaxSize()) { content() }
                 }
                 // Without its light a one-colour screen is still readable; a colour one goes nearly black

@@ -61,6 +61,7 @@ import com.aura.foldmusic.ui.components.AuraImageCache
 import com.aura.foldmusic.ui.components.CoverTile
 import com.aura.foldmusic.ui.components.SongCover
 import com.aura.foldmusic.ui.components.SongRow
+import com.aura.foldmusic.ui.components.queueing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -146,19 +147,21 @@ private fun ArtistPage(name: String, state: AuraUiState, controller: AuraControl
         if (yours.isNotEmpty()) {
             item("yours") { Heading("In your library") }
             items(yours, key = { "y" + it.second.uri }) { (from, t) ->
+                val song = remember(t.uri) { t.asTrack() }
                 SongRow(
                     t.title, t.album, { click(); controller.playFromLibrary(from, t.uri) }, playing = t.title.equals(state.currentTrack?.title, true),
-                    cover = { SongCover(controller, Track(id = t.uri, title = t.title, artist = t.mainArtist, album = t.album, duration = t.duration, remoteArtworkUrl = t.artworkUrl), 54.dp) }
+                    onHold = controller.queueing(song), cover = { SongCover(controller, song, 54.dp) }
                 )
             }
         }
         if (known.isNotEmpty()) {
             item("known") { Heading("Popular") }
             items(known, key = { "k" + it.id }) { s ->
+                val song = remember(s.id) { Track(id = s.id, title = s.title, artist = name, album = s.album, duration = 0.0, remoteArtworkUrl = s.artworkUrl) }
                 SongRow(
                     s.title, listOf(s.album.removeSuffix(" - Single").takeIf { !it.equals(s.title, true) }.orEmpty(), s.year).filter { it.isNotBlank() }.joinToString(", "),
                     { click(); controller.playByName(s.title, name) }, playing = s.title.equals(state.currentTrack?.title, true),
-                    cover = { SongCover(controller, Track(id = s.id, title = s.title, artist = name, album = s.album, duration = 0.0, remoteArtworkUrl = s.artworkUrl), 54.dp) }
+                    onHold = controller.queueing(song), cover = { SongCover(controller, song, 54.dp) }
                 )
             }
         }

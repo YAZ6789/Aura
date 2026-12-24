@@ -5,7 +5,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +60,13 @@ fun CoverTile(art: Bitmap?, title: String, size: Dp, modifier: Modifier = Modifi
     }
 }
 
+/** What holding [song] in a list does: it goes into Spotify's queue. Null while you aren't logged in. */
+fun AuraController.queueing(song: Track): (() -> Unit)? = if (spotify.state.value.isLoggedIn) ({ addToQueue(song) }) else null
+
+/** A song's line: a tap plays it, holding it adds it to the queue. */
+fun Modifier.songTouch(onHold: (() -> Unit)?, onClick: () -> Unit): Modifier =
+    combinedClickable(onClickLabel = "Play", onLongClickLabel = "Add to queue", onLongClick = onHold, hapticFeedbackEnabled = false, onClick = onClick)
+
 /** One song in a list on the open screen: its cover, its name and who it is by. No boxes, the covers carry it. */
 @Composable
 fun SongRow(
@@ -68,11 +75,12 @@ fun SongRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     playing: Boolean = false,
+    onHold: (() -> Unit)? = null,
     cover: @Composable () -> Unit,
     end: @Composable RowScope.() -> Unit = {}
 ) {
     Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 7.dp),
+        modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).songTouch(onHold, onClick).padding(horizontal = 6.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         cover()
