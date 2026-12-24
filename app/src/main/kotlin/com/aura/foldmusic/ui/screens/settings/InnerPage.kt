@@ -9,7 +9,6 @@ import androidx.compose.ui.unit.dp
 import com.aura.foldmusic.models.InnerScreen
 import com.aura.foldmusic.models.LaptopPlayer
 import com.aura.foldmusic.models.SettingsCategory
-import com.aura.foldmusic.models.TapeMachine
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.screens.HingeReadout
@@ -24,7 +23,6 @@ internal fun InnerPage(state: AuraUiState, controller: AuraController, onOpen: (
     PageRow(SettingsCategory.LYRICS, gs.lyricsWords(), onOpen)
 
     Group("iTunes") { Box(Modifier.findable("libraryDark")) { Segments(listOf(false to "Classic", true to "Dark"), gs.libraryDark) { v -> controller.updateGlowSettings { it.copy(libraryDark = v) } } } }
-    Group("Tape machine") { Box(Modifier.findable("tapeMachine")) { Segments(TapeMachine.entries.map { it to it.title }, gs.tapeMachine) { v -> controller.updateGlowSettings { it.copy(tapeMachine = v) } } } }
     Group("When I open the phone", "Every player of the outer screen has its own screen in here. Swipe up from the bottom edge and rest there to change.") {
         Box(Modifier.findable("innerDefault")) {
             Chips(listOf<Pair<InnerScreen?, String>>(null to "Same as outside") + InnerScreen.entries.map { it to it.title }, gs.innerDefault) { v -> controller.updateGlowSettings { it.copy(innerDefault = v) } }

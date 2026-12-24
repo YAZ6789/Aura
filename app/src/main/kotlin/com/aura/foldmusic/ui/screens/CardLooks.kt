@@ -45,7 +45,6 @@ import com.aura.foldmusic.models.GlowSettings
 import com.aura.foldmusic.models.InnerScreen
 import com.aura.foldmusic.models.MotionWallpaperPreset
 import com.aura.foldmusic.models.StageBackgroundMode
-import com.aura.foldmusic.models.TapeMachine
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.ui.screens.decks.CassetteDesign
 import com.aura.foldmusic.ui.screens.decks.IpodEra
@@ -65,7 +64,7 @@ internal class CardLook(
 internal fun GlowSettings.looksOf(deck: CoverDeckStyle): List<CardLook> = when (deck) {
     CoverDeckStyle.VINYL -> turntables()
     CoverDeckStyle.IPOD -> IpodEra.entries.flatMap { era -> era.skins.map { s -> CardLook("${era.title}, ${s.title}", listOf(s.body, s.wheel), isChosen = s.id == ipodSkinId) { it.copy(ipodSkinId = s.id) } } }
-    CoverDeckStyle.CASSETTE -> CassetteDesign.entries.map { d -> CardLook(d.title, d.swatches, isChosen = d == CassetteDesign.byId(cassetteDesignId)) { it.copy(cassetteDesignId = d.id) } }
+    CoverDeckStyle.CASSETTE -> tapes()
     CoverDeckStyle.MINI -> listOf(
         CardLook("Same as inside", letter = "=", isChosen = miniBackground == null) { it.copy(miniBackground = null) },
         CardLook("Album cover", letter = "\u266A", isChosen = miniBackground == StageBackgroundMode.ALBUM_ART_MOTION) { it.copy(miniBackground = StageBackgroundMode.ALBUM_ART_MOTION) }
@@ -80,7 +79,7 @@ internal fun GlowSettings.looksOf(screen: InnerScreen): List<CardLook> = when (s
     InnerScreen.ITUNES -> listOf(false to "Classic", true to "Dark").map { (dark, name) ->
         CardLook(name, if (dark) listOf(Color(0xFF26282C), Color(0xFF5B9BE8)) else listOf(Color(0xFFD9DCE1), Color(0xFF3F7FD0)), isChosen = libraryDark == dark) { it.copy(libraryDark = dark) }
     }
-    InnerScreen.TAPE -> TapeMachine.entries.map { m -> CardLook(m.title, letter = if (m == TapeMachine.BOOMBOX) "A" else "B", isChosen = m == tapeMachine) { it.copy(tapeMachine = m) } }
+    InnerScreen.TAPE -> tapes()
     InnerScreen.PLAYER -> listOf(CardLook("Album cover", letter = "\u266A", isChosen = backgroundMode == StageBackgroundMode.ALBUM_ART_MOTION) { it.copy(backgroundMode = StageBackgroundMode.ALBUM_ART_MOTION) }) +
         MotionWallpaperPreset.entries.map { w ->
             CardLook(w.title, paper = w, isChosen = backgroundMode == StageBackgroundMode.MOTION_WALLPAPER && motionWallpaper == w) { it.copy(backgroundMode = StageBackgroundMode.MOTION_WALLPAPER, motionWallpaper = w) }
@@ -90,6 +89,10 @@ internal fun GlowSettings.looksOf(screen: InnerScreen): List<CardLook> = when (s
 
 private fun GlowSettings.turntables() = TurntableDesign.entries.map { d ->
     CardLook(d.title, listOf(d.plinth, d.accent), isChosen = d == TurntableDesign.byId(turntableDesignId)) { it.copy(turntableDesignId = d.id) }
+}
+
+private fun GlowSettings.tapes() = CassetteDesign.entries.map { d ->
+    CardLook(d.title, d.swatches, isChosen = d == CassetteDesign.byId(cassetteDesignId)) { it.copy(cassetteDesignId = d.id) }
 }
 
 /** The looks of the player in front, in a row under its card. A tap changes the card at once. */

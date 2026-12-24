@@ -108,7 +108,6 @@ internal object SettingsIndex {
         add(
             SettingsCategory.INNER_SCREEN,
             Triple("libraryDark", "Dark iTunes", "itunes library window night mode black graphite silver classic look theme"),
-            Triple("tapeMachine", "Tape machine", "boombox studio reel to reel a b inner screen cassette tape speakers"),
             Triple("innerDefault", "When I open the phone", "default inner screen unfold first covers carousel record player itunes tape lyrics start same as outside match"),
             Triple("flex", "Half-folded mode", "flex tabletop hinge laptop book"),
             Triple("flexPlayer", "On the lower half", "half folded laptop table record player tape plain"),

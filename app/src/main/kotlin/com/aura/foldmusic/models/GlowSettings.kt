@@ -253,22 +253,13 @@ enum class ShelfTab(val title: String) { ALBUMS("Albums"), PLAYLISTS("Playlists"
 enum class InnerScreen(val title: String, val deck: CoverDeckStyle?) {
     RECORD("Record player", CoverDeckStyle.VINYL),
     ITUNES("iTunes", CoverDeckStyle.IPOD),
-    TAPE("Tape machine", CoverDeckStyle.CASSETTE),
+    TAPE("Boombox", CoverDeckStyle.CASSETTE),
     PLAYER("Big player", CoverDeckStyle.MINI),
     COVERS("Covers", null);
 
     companion object {
         fun of(deck: CoverDeckStyle) = entries.first { it.deck == deck }
     }
-}
-
-/** The two inner screens of the tape player, A and B, until one of them is chosen for good. */
-@Serializable
-enum class TapeMachine(val title: String) {
-    BOOMBOX("Boombox"),
-    STUDIO("Studio machine");
-
-    val other get() = if (this == BOOMBOX) STUDIO else BOOMBOX
 }
 
 /** What lies on the lower half when the phone stands like a laptop. */
@@ -307,7 +298,6 @@ data class GlowSettings(
     val shelfShowsPlaylists: Boolean = false,  // How this was saved before there were mixtapes
     val shelfTab: ShelfTab? = null,            // The covers you see on opening
     val innerDefault: InnerScreen? = null,     // What the open phone starts with; null goes with the player outside
-    val tapeMachine: TapeMachine = TapeMachine.BOOMBOX, // The inner screen of the tape player
     /** The iTunes window in graphite instead of silver. */
     val libraryDark: Boolean = false,
 

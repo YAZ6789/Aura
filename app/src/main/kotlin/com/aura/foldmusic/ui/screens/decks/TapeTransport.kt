@@ -1,5 +1,6 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -41,6 +42,7 @@ import com.aura.foldmusic.ui.components.paced
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
@@ -54,8 +56,12 @@ internal class TapeMotion {
     val right = mutableFloatStateOf(0f)
     val levelLeft = mutableFloatStateOf(0f)
     val levelRight = mutableFloatStateOf(0f)
-    /** How far the speakers are pushed out. */
-    val bass = mutableFloatStateOf(0f)
+    /** How far the speakers are thrown out: 1 is a hard beat, below 0 they swing back in. */
+    val boom = mutableFloatStateOf(0f)
+    /** The light of the last beat, which goes out more slowly than the cone moves. */
+    val flash = mutableFloatStateOf(0f)
+    /** The wave of the last beat, from the rim of the speaker (0) until it is gone (1). */
+    val wave = mutableFloatStateOf(1f)
     var velocity = 0f
 }
 
@@ -126,6 +132,8 @@ internal class TapeTransport(private val controller: AuraController, private val
         var held = 0f
         var ratio = 0f
         var winding = 0
+        var swing = 0f
+        var beat = 0L
         paced { dt ->
             val s = now
             val plays = s.isPlaying && s.hasActiveTrack
@@ -161,9 +169,20 @@ internal class TapeTransport(private val controller: AuraController, private val
             }
             follow(motion.levelLeft, LiveBeat.energy * 0.55f + LiveBeat.bass * 0.35f + low * 0.25f)
             follow(motion.levelRight, LiveBeat.energy * 0.65f + LiveBeat.bass * 0.15f + high * 0.40f)
-            val push = if (live) (LiveBeat.bass * 0.70f + LiveBeat.pulse * 0.45f).coerceIn(0f, 1f) else 0f
-            motion.bass.floatValue += (push - motion.bass.floatValue) * (dt * if (push > motion.bass.floatValue) 34f else 13f).coerceAtMost(1f)
-            moving() || abs(motion.velocity) > 0.01f || motion.levelLeft.floatValue > 0.004f || motion.levelRight.floatValue > 0.004f || motion.bass.floatValue > 0.004f
+            // A cone on a spring: a beat throws it out, and it swings past its place before it comes to rest
+            // Heard straight from the source on every frame, as the edge lights do, or it would come late
+            val sound = LiveBeat.sound
+            val at = SystemClock.elapsedRealtime()
+            val last = sound.lastBeat(at)
+            val hit = if (at - last < 700L) sound.beat.strength * exp(-(at - last) / 95f) else 0f
+            val push = if (live) (hit * 1.15f + sound.bass * 0.18f).coerceIn(0f, 1f) else 0f
+            var out = motion.boom.floatValue
+            repeat(4) { val t = dt / 4; swing += ((push - out) * 1_300f - swing * 26f) * t; out += swing * t }
+            motion.boom.floatValue = out.coerceIn(-0.45f, 1.15f)
+            motion.flash.floatValue = (if (live) hit else 0f).coerceAtLeast(motion.flash.floatValue * exp(-dt / 0.13f)).let { if (it < 0.01f) 0f else it }
+            if (live && last != beat) { beat = last; motion.wave.floatValue = 0f }
+            else if (motion.wave.floatValue < 1f) motion.wave.floatValue = (motion.wave.floatValue + dt / 0.40f).coerceAtMost(1f)
+            moving() || abs(motion.velocity) > 0.01f || motion.levelLeft.floatValue > 0.004f || motion.levelRight.floatValue > 0.004f || abs(motion.boom.floatValue) > 0.004f || abs(swing) > 0.05f || motion.flash.floatValue > 0f || motion.wave.floatValue < 1f
         }
     }
 }

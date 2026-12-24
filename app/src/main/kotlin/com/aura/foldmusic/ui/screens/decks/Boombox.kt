@@ -1,5 +1,6 @@
 package com.aura.foldmusic.ui.screens.decks
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,16 +26,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -48,16 +45,28 @@ import com.aura.foldmusic.models.InnerScreen
 import com.aura.foldmusic.models.formatPlaybackTime
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
+import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.ui.screens.SyncedLyricsView
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 
-/** A big portable radio in the color of your tape player: two speakers that move with the bass, all the words on its display. */
+/** The inner screen of the tape player: a big portable radio in its color, with the rack of your mixtapes under it. */
 @Composable
-internal fun Boombox(state: AuraUiState, controller: AuraController, tape: TapeTransport, onTapes: () -> Unit) {
+internal fun BoomboxView(state: AuraUiState, controller: AuraController) {
+    val tape = rememberTape(state, controller)
+    var rack by remember { mutableStateOf(false) }
+    val seen = LocalSeen.current
+    LaunchedEffect(seen) { if (!seen) rack = false }
+    BackHandler(rack) { rack = false }
+    Box(Modifier.fillMaxSize()) {
+        Boombox(state, controller, tape) { controller.haptics.heavyDeckKey(state.glowSettings.hapticControls); rack = true }
+        TapeRack(state, controller, rack) { rack = false }
+    }
+}
+
+/** Two speakers that jump with the beat, the tape between them, and all the words on its display. */
+@Composable
+private fun Boombox(state: AuraUiState, controller: AuraController, tape: TapeTransport, onTapes: () -> Unit) {
     val design = CassetteDesign.byId(state.glowSettings.cassetteDesignId)
     val colors = remember(state.albumPalette) { printed(state.albumPalette) }
     val (notice, changeLook) = rememberTapeLook(design, controller)
@@ -72,7 +81,6 @@ internal fun Boombox(state: AuraUiState, controller: AuraController, tape: TapeT
     val knob = @Composable { VolumeKnob(state.volume, metal, ink, light, Modifier.width(76.dp), controller::updateVolume) { controller.haptics.faderDetent(state.glowSettings.hapticControls) } }
     val heart = @Composable { LikeButton(state, controller, ink, metal) }
     val tapes = @Composable { TapesButton(ink, metal, onTapes) }
-    val switch = @Composable { MachineSwitch(state, controller, light, ink) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
@@ -89,18 +97,18 @@ internal fun Boombox(state: AuraUiState, controller: AuraController, tape: TapeT
             if (w > h * 1.05f) {
                 BoomDisplay(design, state, controller, notice, tape.isSideB, Modifier.fillMaxWidth().weight(0.44f))
                 val inner = w - side * 2
-                val speaker = min((h - top - bottom) * 0.42f, inner * 0.31f)
+                val speaker = min((h - top - bottom) * 0.44f, inner * 0.32f)
                 Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Speaker(design, colors, tape.motion, Modifier.size(speaker))
+                    Speaker(design, colors, light, tape.motion, Modifier.size(speaker))
                     Column(Modifier.width(inner - speaker * 2 - 36.dp).height(speaker), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
                         door(min(inner - speaker * 2 - 36.dp, (speaker - 86.dp) / 0.665f))
                         keys(Modifier.fillMaxWidth().height(76.dp))
                     }
-                    Speaker(design, colors, tape.motion, Modifier.size(speaker))
+                    Speaker(design, colors, light, tape.motion, Modifier.size(speaker))
                 }
                 Row(Modifier.fillMaxWidth().height(72.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    TapeLevels(design, tape.motion, colors, counter, 12.dp, Modifier.width(inner * 0.42f).height(58.dp))
-                    knob(); heart(); tapes(); switch()
+                    TapeLevels(design, tape.motion, colors, counter, 12.dp, Modifier.width(inner * 0.50f).height(58.dp))
+                    knob(); heart(); tapes()
                 }
             } else {
                 BoomDisplay(design, state, controller, notice, tape.isSideB, Modifier.fillMaxWidth().weight(1f))
@@ -108,17 +116,17 @@ internal fun Boombox(state: AuraUiState, controller: AuraController, tape: TapeT
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     Column(Modifier.width(104.dp).height(doorW * 0.66f), Arrangement.SpaceEvenly, Alignment.CenterHorizontally) { tapes(); heart() }
                     door(doorW)
-                    Column(Modifier.width(104.dp).height(doorW * 0.66f), Arrangement.SpaceEvenly, Alignment.CenterHorizontally) { knob(); switch() }
+                    Column(Modifier.width(104.dp).height(doorW * 0.66f), Arrangement.Center, Alignment.CenterHorizontally) { knob() }
                 }
                 keys(Modifier.fillMaxWidth().height(92.dp))
                 val speaker = min((w - side * 2) * 0.355f, h * 0.26f)
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Speaker(design, colors, tape.motion, Modifier.size(speaker))
+                    Speaker(design, colors, light, tape.motion, Modifier.size(speaker))
                     Column(Modifier.weight(1f).padding(horizontal = 14.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
                         TapeCounter(design, counter, Modifier.size(94.dp, 60.dp), light)
                         TapeMeters(design, tape.motion, colors, 8.dp, Modifier.fillMaxWidth().height(54.dp))
                     }
-                    Speaker(design, colors, tape.motion, Modifier.size(speaker))
+                    Speaker(design, colors, light, tape.motion, Modifier.size(speaker))
                 }
             }
         }
@@ -170,61 +178,5 @@ private fun BoomDisplay(design: CassetteDesign, state: AuraUiState, controller: 
             }
             SongDial(state, controller, ink, if (design.front == TapeFront.GLOW) Color(0xFFFF4A2E) else design.accent, Modifier.fillMaxWidth().height(48.dp))
         }
-    }
-}
-
-/** A speaker in a metal ring. Only the cone moves, pushed out by the bass; it is one picture that is made larger. */
-@Composable
-private fun Speaker(design: CassetteDesign, colors: List<Color>, motion: TapeMotion, modifier: Modifier) {
-    val ring = when (design) {
-        CassetteDesign.SPORT, CassetteDesign.HIFI -> Color(0xFF3A3D42)
-        CassetteDesign.WHITE -> Color(0xFFDAD7CF)
-        else -> Color(0xFFC9CDD2)
-    }
-    val paper = when (design) {
-        CassetteDesign.HIFI -> Color(0xFFB07A3A)
-        CassetteDesign.WHITE -> Color(0xFFBDBAB1)
-        CassetteDesign.CLEAR -> Color(0xFF8E9AA5)
-        else -> Color(0xFF34373C)
-    }
-    val cap = when (design) {
-        CassetteDesign.CLEAR -> colors[0]
-        CassetteDesign.CHROME, CassetteDesign.RED -> Color(0xFFC3C7CC)
-        CassetteDesign.HIFI -> Color(0xFF1C1D20)
-        else -> design.accent
-    }
-    Box(modifier.drawWithCache {
-        val r = size.minDimension / 2
-        val metal = Brush.sweepGradient(listOf(ring.darker(0.25f), ring.lighter(0.55f), ring, ring.darker(0.35f), ring.lighter(0.35f), ring.darker(0.25f)))
-        val rubber = Brush.radialGradient(0.70f to Color(0xFF0B0B0D), 0.79f to Color(0xFF3B3D42), 0.84f to Color(0xFF1A1B1E), 0.90f to Color(0xFF08080A), radius = r)
-        onDrawBehind {
-            softShadow(Offset(center.x - r * 0.98f, center.y - r * 0.98f), Size(r * 1.96f, r * 1.96f), r * 0.98f, r * 0.08f, 0.50f)
-            drawCircle(metal, r * 0.985f)
-            drawCircle(Color.White.copy(alpha = 0.45f), r * 0.98f, style = Stroke(r * 0.008f))
-            drawCircle(Color(0xFF060607), r * 0.905f)
-            for (i in 0..5) {
-                val a = (i * 60 + 30) * PI / 180
-                screw(center + Offset(cos(a).toFloat(), sin(a).toFloat()) * (r * 0.945f), r * 0.024f, i * 47f)
-            }
-            drawCircle(rubber, r * 0.895f)
-        }
-    }) {
-        Box(Modifier.fillMaxSize().graphicsLayer { val s = 1f + 0.050f * motion.bass.floatValue; scaleX = s; scaleY = s }.drawWithCache {
-            val center = size.center
-            val r = size.minDimension / 2 * 0.705f
-            // A paper cone: dark in its depth, light where it comes forward at the lower right
-            val cone = Brush.radialGradient(0f to paper.darker(0.72f), 0.36f to paper.darker(0.58f), 0.78f to paper, 1f to paper.lighter(0.16f), center = center, radius = r)
-            val sheen = Brush.sweepGradient(0f to Color.White.copy(alpha = 0.16f), 0.16f to Color.Transparent, 0.40f to Color.White.copy(alpha = 0.05f), 0.55f to Color.White.copy(alpha = 0.20f), 0.72f to Color.Transparent, 1f to Color.White.copy(alpha = 0.16f))
-            val dome = Brush.radialGradient(listOf(cap.lighter(0.62f), cap, cap.darker(0.52f)), center - Offset(r * 0.10f, r * 0.13f), r * 0.44f)
-            onDrawBehind {
-                drawCircle(cone, r)
-                for (i in 0..6) drawCircle(Color.Black.copy(alpha = 0.16f), r * (0.44f + i * 0.082f), style = Stroke(r * 0.007f))
-                drawCircle(sheen, r)
-                drawCircle(Color.Black.copy(alpha = 0.55f), r, style = Stroke(r * 0.016f))
-                roundShadow(center + Offset(0f, r * 0.05f), r * 0.33f, r * 0.13f)
-                drawCircle(dome, r * 0.33f)
-                drawCircle(Color.White.copy(alpha = 0.26f), r * 0.325f, style = Stroke(r * 0.009f))
-            }
-        })
     }
 }

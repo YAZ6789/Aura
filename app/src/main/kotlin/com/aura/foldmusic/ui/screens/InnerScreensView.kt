@@ -11,7 +11,7 @@ import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.ui.screens.decks.DeckPlace
-import com.aura.foldmusic.ui.screens.decks.TapeMachineView
+import com.aura.foldmusic.ui.screens.decks.BoomboxView
 import com.aura.foldmusic.ui.screens.decks.VinylTurntableDeck
 import com.aura.foldmusic.ui.screens.library.LibraryView
 
@@ -37,7 +37,7 @@ internal fun InnerScreensView(state: AuraUiState, inner: InnerScreen, controller
             when (screens[page]) {
                 InnerScreen.RECORD -> VinylTurntableDeck(shown, controller, DeckPlace.INNER)
                 InnerScreen.ITUNES -> LibraryView(calm, controller, isUnfolded = true)
-                InnerScreen.TAPE -> TapeMachineView(shown, controller)
+                InnerScreen.TAPE -> BoomboxView(shown, controller)
                 InnerScreen.PLAYER -> FullScreenStageView(shown, controller, foldInfo, onImportLocalAudio)
                 InnerScreen.COVERS -> ShelfView(calm, controller)
             }

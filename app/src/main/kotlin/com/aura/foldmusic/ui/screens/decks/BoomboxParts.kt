@@ -1,16 +1,11 @@
 package com.aura.foldmusic.ui.screens.decks
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -35,11 +30,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -50,15 +43,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -76,86 +64,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.aura.foldmusic.models.TapeMachine
 import com.aura.foldmusic.services.AuraController
 import com.aura.foldmusic.services.AuraUiState
 import com.aura.foldmusic.services.HeardMonth
 import com.aura.foldmusic.ui.components.AuraIcon
 import com.aura.foldmusic.ui.components.AuraIcons
-import com.aura.foldmusic.ui.components.LocalSeen
 import com.aura.foldmusic.ui.screens.canLike
 import com.aura.foldmusic.ui.screens.library.translate
 import com.aura.foldmusic.ui.screens.likeWords
 import kotlin.math.max
-
-/**
- * The inner screen of the tape player: a boombox or a studio machine, with a switch for A and B on both. They share the
- * tape, so turning one into the other never stops it.
- */
-@Composable
-internal fun TapeMachineView(state: AuraUiState, controller: AuraController) {
-    val on = state.glowSettings.hapticControls
-    val tape = rememberTape(state, controller)
-    var rack by remember { mutableStateOf(false) }
-    val seen = LocalSeen.current
-    LaunchedEffect(seen) { if (!seen) rack = false }
-    BackHandler(rack) { rack = false }
-    val open = { controller.haptics.heavyDeckKey(on); rack = true }
-    Box(Modifier.fillMaxSize()) {
-        AnimatedContent(
-            state.glowSettings.tapeMachine, label = "machine",
-            transitionSpec = {
-                val way = if (targetState > initialState) 1 else -1
-                (slideInHorizontally(spring(0.88f, 260f)) { it * way } togetherWith slideOutHorizontally(spring(0.88f, 260f)) { -it * way }) using null
-            }
-        ) { machine -> if (machine == TapeMachine.BOOMBOX) Boombox(state, controller, tape, open) else StudioMachine(state, controller, tape, open) }
-        TapeRack(state, controller, rack) { rack = false }
-    }
-}
-
-/** A rocker with A on one end and B on the other; the one that is down is lit. */
-@Composable
-internal fun MachineSwitch(state: AuraUiState, controller: AuraController, light: Color, ink: Color, modifier: Modifier = Modifier) {
-    val machine = state.glowSettings.tapeMachine
-    val lean = animateFloatAsState(if (machine == TapeMachine.BOOMBOX) -1f else 1f, spring(0.62f, 700f), label = "rocker")
-    val measurer = rememberTextMeasurer()
-    Column(modifier.clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Change to ${machine.other.title}", role = Role.Switch) {
-        controller.haptics.deckSwitchThump(state.glowSettings.hapticControls)
-        controller.updateGlowSettings { it.copy(tapeMachine = it.tapeMachine.other) }
-    }.semantics { contentDescription = "Tape machine ${if (machine == TapeMachine.BOOMBOX) "A" else "B"}, ${machine.title}" }, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(104.dp, 50.dp).drawWithCache {
-            val w = size.width
-            val h = size.height
-            val r = CornerRadius(h * 0.26f)
-            val pad = h * 0.09f
-            val half = Size((w - pad * 2) / 2, h - pad * 2)
-            val inner = CornerRadius(h * 0.19f)
-            val style = TextStyle(fontSize = (h * 0.46f).toSp(), fontWeight = FontWeight.Black)
-            val dim = listOf("A", "B").map { measurer.measure(it, style.copy(color = Color.White.copy(alpha = 0.42f))) }
-            val lit = listOf("A", "B").map { measurer.measure(it, style.copy(color = light.lighter(0.55f), shadow = Shadow(light, blurRadius = h * 0.30f))) }
-            val key = Path().apply { addRoundRect(RoundRect(Rect(Offset(pad, pad), Size(half.width * 2, half.height)), inner)) }
-            onDrawBehind {
-                val t = lean.value
-                drawRoundRect(Color.White.copy(alpha = 0.32f), Offset(0f, h * 0.025f), size, r)
-                drawRoundRect(Color(0xFF08080A), cornerRadius = r)
-                clipPath(key) {
-                    for (i in 0..1) {
-                        val down = ((if (i == 0) -t else t) + 1f) / 2f
-                        val x = pad + half.width * i
-                        // The end that is down lies in shade, the other one stands up into the light
-                        drawRect(Brush.verticalGradient(listOf(lerp(Color(0xFF5A5D63), Color(0xFF111215), down), lerp(Color(0xFF34363B), Color(0xFF26282C), down)), pad, pad + half.height), Offset(x, pad), half)
-                        if (down > 0f) drawRect(Brush.radialGradient(listOf(light.copy(alpha = 0.50f * down.coerceAtMost(1f)), Color.Transparent), Offset(x + half.width / 2, h / 2), half.width * 0.62f), Offset(x, pad), half)
-                        val at = Offset(x + (half.width - dim[i].size.width) / 2, (h - dim[i].size.height) / 2)
-                        drawText(dim[i], topLeft = at, alpha = (1f - down).coerceIn(0f, 1f))
-                        drawText(lit[i], topLeft = at, alpha = down.coerceIn(0f, 1f))
-                    }
-                    drawRect(Color.Black.copy(alpha = 0.55f), Offset(w / 2 - h * 0.012f, pad), Size(h * 0.024f, half.height))
-                }
-            }
-        })
-        Text(machine.title.uppercase(), Modifier.padding(top = 5.dp), color = ink, fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, maxLines = 1)
-    }
-}
 
 /** Opens the rack with your mixtapes. */
 @Composable
@@ -194,7 +111,7 @@ private fun RoundButton(name: String, does: String, ink: Color, metal: Color, on
 
 /** The mixtapes you made, standing side by side. A tap puts one in and plays it. */
 @Composable
-private fun TapeRack(state: AuraUiState, controller: AuraController, open: Boolean, onClose: () -> Unit) {
+internal fun TapeRack(state: AuraUiState, controller: AuraController, open: Boolean, onClose: () -> Unit) {
     val on = state.glowSettings.hapticControls
     val dim by animateFloatAsState(if (open) 0.55f else 0f, tween(280), label = "dim")
     if (open || dim > 0f) Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = dim) }.clickable(remember { MutableInteractionSource() }, null, enabled = open, onClickLabel = "Close", onClick = onClose))
