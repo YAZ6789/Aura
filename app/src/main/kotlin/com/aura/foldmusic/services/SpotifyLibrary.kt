@@ -1,24 +1,40 @@
 package com.aura.foldmusic.services
 
-import com.aura.foldmusic.TroubleLog
-import com.aura.foldmusic.models.Track
-import kotlinx.coroutines.NonCancellable
 import android.content.ComponentName
-import android.media.browse.MediaBrowser
-import android.service.media.MediaBrowserService
 import android.content.Context
 import android.content.Intent
+import android.media.browse.MediaBrowser
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.service.media.MediaBrowserService
 import android.util.Base64
+import com.aura.foldmusic.R
+import com.aura.foldmusic.TroubleLog
+import com.aura.foldmusic.models.Track
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import kotlin.math.abs
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,21 +56,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import java.io.File
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
-import java.security.KeyStore
-import com.aura.foldmusic.R
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.util.concurrent.ConcurrentHashMap
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
-import kotlin.math.abs
 
 /** A playlist, album, artist or "Liked Songs" that can be opened and played. */
 @Serializable
@@ -918,6 +919,9 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
     private suspend fun start(collection: String, track: String?, shuffle: Boolean): String? {
         refusal = null
         var before = phone()?.heard()
+        val count = _state.value.find(collection)?.trackCount ?: 0
+        // A shuffled list begins anywhere, also when Spotify turns out not to shuffle it
+        val any = if (shuffle && track == null && count > 1) Random.nextInt(count) else null
         phone()?.hushOthers()
         // Without music access there's nothing to listen with, so a yes from Spotify has to do
         suspend fun switched(ms: Long, unheard: Boolean = false): Boolean {
@@ -942,11 +946,11 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
             return false
         }
         suspend fun byRemote(): Boolean {
-            val order = remoteOrder(collection, track, songsOf(collection), _state.value.find(collection)?.trackCount ?: 0) ?: return false
-            if (!mayControl() || !remote.play(order.uri, order.index, shuffle).also { hearRemote() } || !switched(4_000, unheard = true)) return false
+            val order = remoteOrder(collection, track, songsOf(collection), count) ?: return false
+            if (!mayControl() || !remote.play(order.uri, order.index ?: any, shuffle).also { hearRemote() } || !switched(4_000, unheard = true)) return false
             return order.index == null || rightSong(songsOf(collection).first { it.uri == track })
         }
-        suspend fun account() = session != null && playHere(collection, track, shuffle) && switched(5_000, unheard = true)
+        suspend fun account() = session != null && playHere(collection, track, shuffle, any) && switched(5_000, unheard = true)
 
         opening.join()
         if (byRemote()) return "Started by Spotify's remote control."
@@ -956,7 +960,7 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
         suspend fun app() = listOf(false, true).any { asItem -> phone()?.ask(uri, asItem) == true && switched(1_200) }
         if (app()) return "Started by the Spotify app."
         // Wake Spotify quietly and give it some seconds. Its window never opens by itself.
-        if (wake()) repeat(if (before == null) 5 else 2) {
+        if (before == null && wake()) repeat(5) {
             delay(900)
             if (account()) return "Started through your Spotify account, after waking Spotify."
         }
@@ -1050,7 +1054,7 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
         }.onFailure { browser = null }.isSuccess
     }
 
-    private suspend fun playHere(collection: String, track: String?, shuffle: Boolean): Boolean = try {
+    private suspend fun playHere(collection: String, track: String?, shuffle: Boolean, at: Int?): Boolean = try {
         val names = listOf(Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME).orEmpty(), Build.MODEL.orEmpty())
         val now = phone()?.heard()
         // Straight through: a song shouldn't wait in line behind playlists that are still loading
@@ -1058,7 +1062,7 @@ class SpotifyLibrary internal constructor(private val context: Context, private 
         if (device == null) false else {
             val on = "device_id=" + URLEncoder.encode(device, "UTF-8")
             if (shuffle) runCatching { request("/me/player/shuffle?state=true&$on", "PUT", null) }.onFailure { if (it is CancellationException) throw it }
-            request("/me/player/play?$on", "PUT", playBody(collection, track, shuffle, songsOf(collection)))
+            request("/me/player/play?$on", "PUT", playBody(collection, track, shuffle, songsOf(collection), at))
             true
         }
     } catch (e: CancellationException) {
@@ -1088,8 +1092,8 @@ internal fun remoteOrder(collection: String, track: String?, songs: List<Library
     return if (place < 0) null else RemoteOrder(collection, place)
 }
 
-/** Liked Songs and mixtapes can't be played as a collection through the API, so their [songs] are sent as a list instead. */
-internal fun playBody(collection: String, track: String?, shuffle: Boolean, songs: List<LibraryTrack>): JsonObject = buildJsonObject {
+/** Liked Songs and mixtapes can't be played as a collection through the API, so their [songs] are sent as a list instead. [at] is where a list without a chosen song begins. */
+internal fun playBody(collection: String, track: String?, shuffle: Boolean, songs: List<LibraryTrack>, at: Int? = null): JsonObject = buildJsonObject {
     if (collection == SpotifyLibrary.LIKED || collection.startsWith("aura:")) {
         val uris = songs.map { it.uri }.filter { it.startsWith("spotify:track:") }
         val from = uris.indexOf(track).coerceAtLeast(0)
@@ -1098,6 +1102,6 @@ internal fun playBody(collection: String, track: String?, shuffle: Boolean, song
     } else {
         put("context_uri", JsonPrimitive(collection))
         // Artists don't take a starting song
-        if (track != null && !collection.startsWith("spotify:artist:")) put("offset", buildJsonObject { put("uri", JsonPrimitive(track)) })
+        if (!collection.startsWith("spotify:artist:") && (track != null || at != null)) put("offset", buildJsonObject { if (track != null) put("uri", JsonPrimitive(track)) else put("position", JsonPrimitive(at)) })
     }
 }

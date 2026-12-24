@@ -50,6 +50,7 @@ internal interface SpotifyRemote {
     suspend fun like(uri: String, on: Boolean): Boolean
     /** Plays a song, or a playlist or album from the song at [index]. */
     suspend fun play(uri: String, index: Int?, shuffle: Boolean): Boolean
+    suspend fun shuffle(on: Boolean): Boolean
     suspend fun resume(): Boolean
     /** Whether Spotify lets Aura in at all. */
     suspend fun reach(): Boolean
@@ -85,9 +86,15 @@ internal class AppRemote(private val context: Context, private val clientId: () 
     override suspend fun like(uri: String, on: Boolean) = ask { if (on) it.userApi.addToLibrary(uri) else it.userApi.removeFromLibrary(uri) } != null
 
     override suspend fun play(uri: String, index: Int?, shuffle: Boolean): Boolean {
-        if (shuffle && ask { it.playerApi.setShuffle(true) } == null) return false
-        return ask { if (index == null) it.playerApi.play(uri) else it.playerApi.skipToIndex(uri, index) } != null
+        // Spotify may refuse to shuffle as long as nothing is on that can be shuffled. That is no reason not to play:
+        // it is asked once more when the list has started.
+        val mixed = !shuffle || shuffle(true)
+        val started = ask { if (index == null) it.playerApi.play(uri) else it.playerApi.skipToIndex(uri, index) } != null
+        if (started && !mixed) scope.launch { delay(900); shuffle(true) }
+        return started
     }
+
+    override suspend fun shuffle(on: Boolean) = ask(1_500) { it.playerApi.setShuffle(on) } != null
 
     override suspend fun resume() = ask { it.playerApi.resume() } != null
 
@@ -111,10 +118,10 @@ internal class AppRemote(private val context: Context, private val clientId: () 
         }
     }
 
-    private suspend fun <T : Any> ask(order: (SpotifyAppRemote) -> CallResult<T>): T? {
+    private suspend fun <T : Any> ask(ms: Long = 4_000, order: (SpotifyAppRemote) -> CallResult<T>): T? {
         val to = connected() ?: return null
         problem = null
-        val answer = withTimeoutOrNull(4_000) {
+        val answer = withTimeoutOrNull(ms) {
             suspendCancellableCoroutine<T?> { waiting ->
                 fun refused() { problem = RemoteProblem.SILENT; if (waiting.isActive) waiting.resume(null) }
                 runCatching { order(to).setResultCallback { if (waiting.isActive) waiting.resume(it) }.setErrorCallback { refused() } }.onFailure { refused() }

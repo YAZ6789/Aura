@@ -107,6 +107,8 @@ class AuraController(private val context: Context) {
     /** The song that was on when something else was picked, and how long its reports are ignored. */
     private var waitingPast: String? = null
     private var waitingUntilMs = 0L
+    /** Something was picked and Spotify hasn't started it yet. Until then there is only the old song to pause or skip, and nobody means that one. */
+    private var isStarting = false
     private var waitingFrom = 0.0
     private var lyricsLookedUpWithLength = false
 
@@ -349,6 +351,7 @@ class AuraController(private val context: Context) {
                 if (SystemClock.elapsedRealtime() < waitingUntilMs && !restarted) return@launch
             }
             waitingPast = null
+            isStarting = false
             val isNewTrack = key != lastExternalTrackKey
 
             if (isNewTrack) {
@@ -458,6 +461,7 @@ class AuraController(private val context: Context) {
             }
             return
         }
+        if (isStarting) return say("Spotify is still starting it.")
 
         val listener = AuraMediaListenerService.instance
         if (listener != null) {
@@ -484,6 +488,7 @@ class AuraController(private val context: Context) {
             }
             return
         }
+        if (isStarting) return
         val listener = AuraMediaListenerService.instance
         if (listener != null) listener.skipNext() else dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
     }
@@ -497,6 +502,7 @@ class AuraController(private val context: Context) {
             }
             return
         }
+        if (isStarting) return
         val listener = AuraMediaListenerService.instance
         if (listener != null) listener.skipPrevious() else dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
     }
@@ -914,6 +920,7 @@ class AuraController(private val context: Context) {
         waitingPast = lastExternalTrackKey.takeIf { it.isNotEmpty() } ?: waitingPast
         waitingFrom = clock.now()
         waitingUntilMs = SystemClock.elapsedRealtime() + 40_000L // Spotify's answer normally ends the wait long before this
+        isStarting = true
         lastExternalTrackKey = ""
         clock.set(0.0, 0f)
         _uiState.update {
@@ -933,6 +940,7 @@ class AuraController(private val context: Context) {
         spotify.play(collection, track, shuffle) { started ->
             // Either way the wait is over: the new song shows, or the old one comes back with a word about why
             waitingPast = null
+            isStarting = false
             if (!started) _uiState.update { it.copy(isFetchingLyrics = false) }
             if (!started) say(spotify.state.value.error ?: "Spotify didn't start the music. Open Spotify once, then pick it again.")
             AuraMediaListenerService.instance?.refreshSessions()
